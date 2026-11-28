@@ -18081,10 +18081,10 @@ index 000000000..ce8acd265
 +} // namespace deluge::dsp
 diff --git a/src/deluge/dsp/tb303/open303.cpp b/src/deluge/dsp/tb303/open303.cpp
 new file mode 100644
-index 000000000..137fe7626
+index 000000000..2e5d2294b
 --- /dev/null
 +++ b/src/deluge/dsp/tb303/open303.cpp
-@@ -0,0 +1,616 @@
+@@ -0,0 +1,732 @@
 +/*
 + * Copyright © 2026 Synthstrom Audible Limited
 + *
@@ -18313,11 +18313,13 @@ index 000000000..137fe7626
 +
 +void TeeBeeFilter::setResonance(float percent) {
 +	float r = 0.01f * percent;
++	resonancePos_ = std::clamp(r, 0.f, 1.f);
++	setHot(hot_);
 +	resonanceSkewed = (1.f - std::exp(-3.f * r)) / (1.f - std::exp(-3.f));
 +}
 +
 +TeeBeeFilter::Coefficients TeeBeeFilter::coefficientsFor(float cutoff) const {
-+	float wc = twoPiOverSampleRate * std::clamp(cutoff, 200.f, 20000.f);
++	float wc = twoPiOverSampleRate * std::clamp(cutoff, lowestCutoff_, 20000.f);
 +	float r = resonanceSkewed;
 +
 +	if (mode_ != FilterMode::LP18) {
@@ -18358,8 +18360,7 @@ index 000000000..137fe7626
 +Open303::Open303() {
 +	constexpr float oversampledRate = kSampleRate * kOversampling;
 +	filter.setSampleRate(oversampledRate);
-+	highpass1.setup(OnePole::HIGHPASS, 44.486f, oversampledRate);
-+	highpass2.setup(OnePole::HIGHPASS, 24.167f, kSampleRate);
++	setBass(false);
 +	allpass.setup(OnePole::ALLPASS, 14.008f, kSampleRate);
 +	notch.setupNotch(7.5164f, 4.7f, kSampleRate);
 +	ampDeClicker.setupLowpass(200.f, 0.70710678f, kSampleRate);
@@ -18369,8 +18370,18 @@ index 000000000..137fe7626
 +	reset();
 +}
 +
++void Open303::setBass(bool fish) {
++	// The Devil Fish's bass: 32 Hz down 1 dB rather than 5. Open303's input and output highpasses, lowered.
++	fishBass = fish;
++	highpass1.setup(OnePole::HIGHPASS, fish ? 12.f : 44.486f, kSampleRate * kOversampling);
++	highpass2.setup(OnePole::HIGHPASS, fish ? 12.f : 24.167f, kSampleRate);
++}
++
 +void Open303::setControls(Controls const& newControls) {
 +	bool resonanceChanged = newControls.resonance != controls.resonance;
++	if (newControls.hiResonance != controls.hiResonance || newControls.fishRange != controls.fishRange) {
++		filterJump = true;
++	}
 +	// Open303 applies these at once, so the filter jumps to them rather than gliding. The cutoff knob counts too, as it
 +	// moves the envelope's scaling and offset.
 +	if (resonanceChanged || newControls.cutoff != controls.cutoff || newControls.envMod != controls.envMod
@@ -18382,8 +18393,14 @@ index 000000000..137fe7626
 +		filter.setResonance(controls.resonance);
 +	}
 +	filter.setMode(controls.filterMode);
++	filter.setHot(controls.hiResonance);
++	filter.setLimited(controls.hiResonance || controls.filterFm != 0.f);
++	filter.setLowestCutoff(controls.fishRange ? 40.f : 200.f);
++	if (controls.fishRange != fishBass) {
++		setBass(controls.fishRange);
++	}
 +	setDrive(controls.drive);
-+	mainEnvCoeff = std::exp(-1.f / (0.001f * (accented ? 0.5f : 1.f) * controls.decay * kSampleRate));
++	mainEnvCoeff = std::exp(-1.f / (0.001f * (accented ? controls.accentDecay : controls.decay) * kSampleRate));
 +	pitchSlewCoeff = leakyCoeff(controls.slideTime, kSampleRate);
 +	ampDecayCoeff = envelopeCoeff(controls.ampDecay, kSampleRate);
 +	calculateEnvModScalerAndOffset();
@@ -18402,6 +18419,14 @@ index 000000000..137fe7626
 +
 +	float e = 0.01f * controls.envMod;
 +	float c = std::log(controls.cutoff / c0) / std::log(c1 / c0);
++	if (controls.fishRange) {
++		// The Devil Fish's env mod: from none at all, the 303's least near the middle, its most near three quarters,
++		// and on up to about 2.5 times that
++		c = std::clamp(c, 0.f, 1.f);
++		envScaler = 2.5f * e * e * e * ((1.f - c) * (sLoF + sLoC) + c * (sHiF + sHiC));
++		envOffset = oF * c + oC;
++		return;
++	}
 +	float sLo = sLoF * e + sLoC;
 +	float sHi = sHiF * e + sHiC;
 +	envScaler = (1.f - c) * sLo + c * sHi;
@@ -18425,8 +18450,16 @@ index 000000000..137fe7626
 +void Open303::setAccentState(bool accent) {
 +	accented = accent;
 +	accentGain = accent ? 0.01f * controls.accent : 0.f;
-+	// Accented notes' filter decay is half the knob's, 200 ms at the default, as on a 303
-+	mainEnvCoeff = std::exp(-1.f / (0.001f * (accent ? 0.5f : 1.f) * controls.decay * kSampleRate));
++	// Accented notes' filter decay is the ACC DECAY knob's: by default half the Decay knob's, 200 ms at its default,
++	// as on a 303
++	mainEnvCoeff = std::exp(-1.f / (0.001f * (accent ? controls.accentDecay : controls.decay) * kSampleRate));
++	if (accent) {
++		// The FAST and SLOW sweeps hold the accent level past the note, as the sweep circuit's capacitor does. FAST
++		// kicks hard from rest, less with each accent close behind.
++		sweepAmount = 0.01f * controls.accent;
++		sweepKickNow = (controls.sweepSpeed == SweepSpeed::FAST) ? 2.5f / (1.f + sweepFatigue) : 2.f;
++		sweepFatigue = std::min(sweepFatigue + 1.f, 4.f);
++	}
 +	ampReleaseCoeff = envelopeCoeff(accent ? 50.f : 1.f, kSampleRate);
 +	// The accent's jump in envelope, or a new note's, lands at once, as on Open303
 +	filterJump = true;
@@ -18443,8 +18476,18 @@ index 000000000..137fe7626
 +		antiAlias.reset();
 +		ampDeClicker.reset();
 +		driveLowIn = driveLowOut = driveTone = 0.f;
++		mufflerLow = 0.f;
++		fmLast = 0.f;
 +	}
 +	setAccentState(accent);
++	// Devil Fish soft attack: plain notes fade in, accents stay instant
++	if (!accent && controls.softAttack > 0.f) {
++		attackRamp = 0.f;
++		attackStep = 1.f / (0.001f * controls.softAttack * kSampleRate);
++	}
++	else {
++		attackRamp = 1.f;
++	}
 +	oscFreq = noteToFrequency(note);
 +	pitchSlew = oscFreq;
 +	mainEnv = 1.f / mainEnvCoeff;
@@ -18528,6 +18571,11 @@ index 000000000..137fe7626
 +	antiAlias.reset();
 +	ampDeClicker.reset();
 +	driveLowIn = driveLowOut = driveTone = 0.f;
++	mufflerLow = 0.f;
++	fmLast = 0.f;
++	attackRamp = 1.f;
++	sweepFatigue = 0.f;
++	sweepAmount = 0.f;
 +}
 +
 +template <FilterMode mode>
@@ -18556,6 +18604,29 @@ index 000000000..137fe7626
 +	const float sawLevel = 1.f - blend;
 +	const float squareLevel = 0.5f * blend;
 +
++	// Devil Fish. The accent sweep: off, Open303's (NORMAL), or a charge that outlasts the note (FAST, SLOW).
++	enum : uint8_t { kSweepOff, kSweepNormal, kSweepHeld } sweepMode =
++	    !controls.accentSweep                         ? kSweepOff
++	    : controls.sweepSpeed == SweepSpeed::NORMAL ? kSweepNormal
++	                                                  : kSweepHeld;
++	const bool fast = controls.sweepSpeed == SweepSpeed::FAST;
++	const float sweepKick = sweepKickNow;
++	const float sweepUp = leakyCoeff(fast ? 3.f : 60.f, kSampleRate);
++	const float sweepDown = leakyCoeff(fast ? 15.f : 400.f, kSampleRate);
++	// The FAST sweep cools off over about a quarter second: -1 / (250 ms) in log2 per sample
++	constexpr float kFatigueLog2 = -1.4426950f / (0.25f * kSampleRate);
++	// The VCA: the main envelope lifts it, and more on an accent while the sweep circuit is in
++	const float vcaEnvelope = 0.45f + ((sweepMode != kSweepOff) ? 4.f * accentGain : 0.f);
++	// Filter tracking, from the note through the slide, centred on C2 as on the Devil Fish's bottom octave
++	const bool tracking = controls.tracking != 0.f;
++	// Filter FM from the VCA's output, at audio rate, so the coefficients are worked out every sample
++	const bool fmOn = controls.filterFm != 0.f;
++	const float fmDepth = controls.filterFm;
++	const Muffler muffler = controls.muffler;
++	const bool muffled = muffler != Muffler::OFF;
++	constexpr float kMufflerCoeff = 2.f * kPiF * 200.f / (kSampleRate * kOversampling);
++	float mLow = mufflerLow;
++
 +	// The state the oversampled loop works on, in locals so it can stay in registers. It goes back at the end.
 +	uint32_t phaseNow = phase;
 +	uint32_t increment = phaseIncrement;
@@ -18573,27 +18644,51 @@ index 000000000..137fe7626
 +		// the filter coefficients are worked out for the block's last sample only, and glide there from the last
 +		// block's.
 +		std::array<float, kControlInterval> envelope;
++		std::array<float, kControlInterval> cutoffs; // Each sample's, for the filter FM
 +		float firstCutoff = 0.f;
++		float exponent = 0.f;
++		const float trackExp = tracking ? controls.tracking * std::log2(pitchSlew * (1.f / 65.406f)) : 0.f;
 +		for (int32_t i = 0; i < n; i++) {
 +			cutoffNow += cutoffStep;
 +			mainEnv *= mainEnvCoeff;
-+			rc2 = ((accentGain > 0.f) ? mainEnv : 0.f) * (1.f - rc2Coeff) + rc2Coeff * rc2;
++			float sweep = 0.f;
++			if (sweepMode == kSweepNormal) {
++				rc2 = ((accentGain > 0.f) ? mainEnv : 0.f) * (1.f - rc2Coeff) + rc2Coeff * rc2;
++				sweep = accentGain * rc2;
++			}
++			else if (sweepMode == kSweepHeld) {
++				float target = (accentGain > 0.f) ? sweepKick * mainEnv : 0.f;
++				rc2 = target + ((target > rc2) ? sweepUp : sweepDown) * (rc2 - target);
++				sweep = sweepAmount * rc2;
++			}
 +			envelope[i] = mainEnv;
++			exponent = envScaler * (mainEnv - envOffset) + sweep + trackExp;
++			if (fmOn) {
++				cutoffs[i] = cutoffNow * fastExp2(exponent);
++			}
 +			if (i == 0 && filterJump) {
-+				firstCutoff = cutoffNow * fastExp2(envScaler * (mainEnv - envOffset) + accentGain * rc2);
++				firstCutoff = cutoffNow * fastExp2(exponent);
 +			}
 +		}
++		if (sweepFatigue > 0.f) {
++			sweepFatigue *= fastExp2((float)n * kFatigueLog2);
++		}
 +		done += n;
-+		const float lastCutoff = cutoffNow * fastExp2(envScaler * (mainEnv - envOffset) + accentGain * rc2);
 +
-+		// Asked of filter rather than ladder, which has the same settings, so ladder never has its address taken
-+		TeeBeeFilter::Coefficients target = filter.coefficientsFor(lastCutoff);
-+		if (filterJump) {
-+			ladder.jumpTo(filter.coefficientsFor(firstCutoff), target, n);
++		if (fmOn) {
 +			filterJump = false;
 +		}
 +		else {
-+			ladder.glideTo(target, n);
++			const float lastCutoff = cutoffNow * fastExp2(exponent);
++			// Asked of filter rather than ladder, which has the same settings, so ladder never has its address taken
++			TeeBeeFilter::Coefficients target = filter.coefficientsFor(lastCutoff);
++			if (filterJump) {
++				ladder.jumpTo(filter.coefficientsFor(firstCutoff), target, n);
++				filterJump = false;
++			}
++			else {
++				ladder.glideTo(target, n);
++			}
 +		}
 +
 +		for (int32_t i = 0; i < n; i++) {
@@ -18616,7 +18711,11 @@ index 000000000..137fe7626
 +			}
 +			amp = ampEnv;
 +			if (ampNoteOn) {
-+				amp += (0.45f + 4.f * accentGain) * envelope[i];
++				amp += vcaEnvelope * envelope[i];
++			}
++			if (attackRamp < 1.f) {
++				attackRamp = std::min(attackRamp + attackStep, 1.f);
++				amp *= attackRamp;
 +			}
 +			amp = ampDeClicker.process(amp);
 +
@@ -18626,6 +18725,11 @@ index 000000000..137fe7626
 +			const float* saw = wavetables::tables[wavetables::SAW][table];
 +			const float* square = wavetables::tables[wavetables::SQUARE][table];
 +
++			if (fmOn) {
++				float swing = std::clamp(fmDepth * fmLast, -8.f, 8.f);
++				TeeBeeFilter::Coefficients c = filter.coefficientsFor(cutoffs[i] * fastExp2(swing));
++				ladder.jumpTo(c, c, 1);
++			}
 +			ladder.step();
 +			float out = 0.f;
 +			for (int32_t j = 0; j < kOversampling; j++) {
@@ -18652,14 +18756,25 @@ index 000000000..137fe7626
 +					tone += toneCoeff * (x - tone);
 +					out = tone * drivePost;
 +				}
++				else if (muffled) {
++					out *= amp;
++				}
++				if (muffled) {
++					// The bass goes round the clipper
++					mLow += kMufflerCoeff * (out - mLow);
++					float high = out - mLow;
++					high = (muffler == Muffler::HARD) ? muffle<Muffler::HARD>(high) : muffle<Muffler::SOFT>(high);
++					out = mLow + high;
++				}
 +				out = decimator.process(out);
 +			}
 +			out = allpass.process(out);
 +			out = highpass2.process(out);
 +			out = notch.process(out);
-+			if (!driven) {
++			if (!driven && !muffled) {
 +				out *= amp;
 +			}
++			fmLast = out;
 +			out *= gain;
 +			*sample++ += (int32_t)std::clamp(out, -2147483520.f, 2147483520.f);
 +		}
@@ -18674,6 +18789,7 @@ index 000000000..137fe7626
 +	driveLowIn = lowIn;
 +	driveLowOut = lowOut;
 +	driveTone = tone;
++	mufflerLow = mLow;
 +	cutoffNow = controls.cutoff;
 +}
 +
@@ -18703,10 +18819,10 @@ index 000000000..137fe7626
 +} // namespace deluge::dsp::tb303
 diff --git a/src/deluge/dsp/tb303/open303.h b/src/deluge/dsp/tb303/open303.h
 new file mode 100644
-index 000000000..065bfc2ba
+index 000000000..8e0e1b5d2
 --- /dev/null
 +++ b/src/deluge/dsp/tb303/open303.h
-@@ -0,0 +1,343 @@
+@@ -0,0 +1,427 @@
 +/*
 + * Copyright © 2026 Synthstrom Audible Limited
 + *
@@ -18768,6 +18884,11 @@ index 000000000..065bfc2ba
 +/// The filter models. DIRT is ours rather than Open303's: the TB-303 ladder with a saturating input stage.
 +enum class FilterMode : uint8_t { CLASSIC, LP18, DIRT };
 +
++/// Devil Fish: the accent sweep circuit's speed. NORMAL is the 303's (and Open303's).
++enum class SweepSpeed : uint8_t { FAST, NORMAL, SLOW };
++/// Devil Fish: the muffler, a clipper after the VCA that leaves the bass alone
++enum class Muffler : uint8_t { OFF, SOFT, HARD };
++
 +/// The front panel, plus Devil Fish style extras. Times are in ms and amounts in percent, as on Open303.
 +struct Controls {
 +	float cutoff = 500.f;    // Hz, 314 to 2394 on the panel
@@ -18781,6 +18902,17 @@ index 000000000..065bfc2ba
 +	float ampSustain = 0.f;  // 0 to 1
 +	float drive = 0.f;       // 0 to 1, an overdrive after the filter
 +	FilterMode filterMode = FilterMode::DIRT;
++
++	// Robin Whittle's Devil Fish mods. Each default is the stock 303.
++	float accentDecay = 200.f; // ms, the filter envelope's decay on accented notes
++	float softAttack = 0.f;    // ms, the VCA's attack on plain notes (0 = instant)
++	float tracking = 0.f;      // Filter key tracking, 1 = the cutoff follows the note an octave per octave
++	float filterFm = 0.f;      // Octaves of cutoff per unit of VCA output, either sign
++	SweepSpeed sweepSpeed = SweepSpeed::NORMAL;
++	bool accentSweep = true;  // The accent sweep circuit in (filter and VCA lift on accents)
++	bool hiResonance = false; // Feedback doubled, so the filter self-oscillates
++	bool fishRange = false;   // Env mod from zero to 3x and fuller bass (the cutoff range is the caller's)
++	Muffler muffler = Muffler::OFF;
 +};
 +
 +class OnePole {
@@ -18862,6 +18994,18 @@ index 000000000..065bfc2ba
 +	void setSampleRate(float sampleRate);
 +	void setResonance(float percent);
 +	void setMode(FilterMode mode) { mode_ = mode; }
++	/// Shikaka Piranha's high resonance (the Devil Fish's): extra feedback, up to twice as much at the top of the
++	/// resonance knob, through its own limiter, so the filter whistles and self-oscillates from the middle frequencies
++	/// up at a set level without swamping the note
++	void setHot(bool hot) {
++		hot_ = hot;
++		hotAmount_ = hot ? resonancePos_ * resonancePos_ : 0.f;
++	}
++	/// A safety limiter in the CLASSIC and LP18 loops, which are linear: on with high resonance or filter FM, where
++	/// the feedback could otherwise run away
++	void setLimited(bool limited) { limited_ = limited; }
++	/// The lowest cutoff the coefficients go to: Open303's 200 Hz, lower on the Devil Fish range
++	void setLowestCutoff(float hz) { lowestCutoff_ = hz; }
 +	FilterMode mode() const { return mode_; }
 +	Coefficients coefficientsFor(float cutoff) const;
 +
@@ -18891,7 +19035,14 @@ index 000000000..065bfc2ba
 +	template <FilterMode mode>
 +	[[gnu::always_inline]] inline float process(float in) {
 +		if constexpr (mode == FilterMode::CLASSIC) {
-+			float y0 = in - feedbackHighpass.process(now.k * y4);
++			float feedback = feedbackHighpass.process(now.k * y4);
++			if (hot_) {
++				feedback += hotClip(hotAmount_ * feedback, 0.1f);
++			}
++			float y0 = in - feedback;
++			if (limited_) {
++				y0 = hotClip(y0, 2.f);
++			}
 +			y1 += 2.f * now.b0 * (y0 - y1 + y2);
 +			y2 += now.b0 * (y1 - 2.f * y2 + y3);
 +			y3 += now.b0 * (y2 - 2.f * y3 + y4);
@@ -18902,7 +19053,12 @@ index 000000000..065bfc2ba
 +			// The classic ladder, with the input and the resonance meeting in a saturating stage, as at a diode
 +			// ladder's input pair. A plain note sits in the soft part of the curve, and loud resonance squashes and
 +			// growls instead of ringing clean.
-+			float y0 = dirt(0.5f * in - feedbackHighpass.process(now.k * y4));
++			float feedback = feedbackHighpass.process(now.k * y4);
++			float y0 = dirt(0.5f * in - feedback);
++			// The extra feedback goes round the saturating stage, so the whistle can't squash the note there
++			if (hot_) {
++				y0 -= hotClip(hotAmount_ * feedback, 0.05f);
++			}
 +			y1 += 2.f * now.b0 * (y0 - y1 + y2);
 +			y2 += now.b0 * (y1 - 2.f * y2 + y3);
 +			y3 += now.b0 * (y2 - 2.f * y3 + y4);
@@ -18910,7 +19066,14 @@ index 000000000..065bfc2ba
 +			return 4.f * now.g * y4;
 +		}
 +		else {
-+			float y0 = 0.125f * in - feedbackHighpass.process(now.k * y4);
++			float feedback = feedbackHighpass.process(now.k * y4);
++			if (hot_) {
++				feedback += hotClip(hotAmount_ * feedback, 0.008f);
++			}
++			float y0 = 0.125f * in - feedback;
++			if (limited_) {
++				y0 = hotClip(y0, 0.25f);
++			}
 +			y1 = y0 + now.a1 * (y0 - y1);
 +			y2 = y1 + now.a1 * (y1 - y2);
 +			y3 = y2 + now.a1 * (y2 - y3);
@@ -18930,12 +19093,24 @@ index 000000000..065bfc2ba
 +		return x - (4.f / 27.f) * x * x * x - kBiasOut;
 +	}
 +
++	/// Tanh-like, flat at +-limit from 3 times that. On the extra feedback, its limit sets how loud the
++	/// self-oscillation gets: it settles where the limited extra makes up what the normal feedback lacks.
++	[[gnu::always_inline]] static inline float hotClip(float x, float limit) {
++		x = std::clamp(x * (1.f / limit), -3.f, 3.f);
++		return limit * x * (27.f + x * x) / (27.f + 9.f * x * x);
++	}
++
 +	Coefficients now{0.f, 0.f, 0.f, 1.f};
 +	Coefficients step_{};
 +	float y1 = 0.f, y2 = 0.f, y3 = 0.f, y4 = 0.f;
 +	float resonanceSkewed = 0.f;
 +	float twoPiOverSampleRate = 0.f;
 +	FilterMode mode_ = FilterMode::DIRT;
++	bool hot_ = false;
++	bool limited_ = false;
++	float hotAmount_ = 0.f;    // The extra feedback, as a share of the normal
++	float resonancePos_ = 0.f; // The resonance knob, 0 to 1
++	float lowestCutoff_ = 200.f;
 +	OnePole feedbackHighpass;
 +};
 +
@@ -18990,6 +19165,21 @@ index 000000000..065bfc2ba
 +		x = std::clamp(x + kBias, -3.f, 3.f);
 +		return x * (27.f + x * x) / (27.f + 9.f * x * x) - kBiasOut;
 +	}
++	/// The muffler's clipper, on what's left above its bass split. A plain note's top end peaks near 0.9 and an
++	/// accent's near 2.8: SOFT rounds off from about 0.6, so it barely touches plain notes and squashes accents, and
++	/// HARD squares off at 0.7 for the buzz.
++	template <Muffler kind>
++	[[gnu::always_inline]] static inline float muffle(float x) {
++		if constexpr (kind == Muffler::HARD) {
++			return std::clamp(x, -0.7f, 0.7f);
++		}
++		else {
++			constexpr float t = 1.2f;
++			x = std::clamp(x * (1.f / t), -3.f, 3.f);
++			return t * x * (27.f + x * x) / (27.f + 9.f * x * x);
++		}
++	}
++	void setBass(bool fish);
 +	float noteToFrequency(int32_t note) const;
 +
 +	Controls controls;
@@ -19041,6 +19231,16 @@ index 000000000..065bfc2ba
 +	float pitchSlewCoeff = 0.f;
 +	float rc2 = 0.f;
 +	float rc2Coeff = 0.f;
++
++	// Devil Fish
++	float attackRamp = 1.f;   // The soft attack's ramp, 0 to 1
++	float attackStep = 0.f;   // Per sample
++	float sweepFatigue = 0.f; // FAST sweep: how worked up it is by recent accents, which makes the next one smaller
++	float sweepAmount = 0.f;  // FAST / SLOW sweep: the accent knob at the last accent, so the sweep outlasts it
++	float sweepKickNow = 2.f; // FAST / SLOW sweep: how high this accent charges it
++	float fmLast = 0.f;       // The VCA's last output, for the filter FM
++	float mufflerLow = 0.f;   // The muffler's bass, which goes round the clipper
++	bool fishBass = false;    // The input highpasses are set for the FISH range
 +
 +	TeeBeeFilter filter;
 +	Biquad ampDeClicker;
@@ -20609,7 +20809,7 @@ index 000000000..2ddbac357
 +extern SynthCategoryMenu synthCategoryMenu;
 +} // namespace deluge::gui::context_menu
 diff --git a/src/deluge/gui/l10n/english.json b/src/deluge/gui/l10n/english.json
-index 683a26648..ad2379f7f 100644
+index 683a26648..e235574b2 100644
 --- a/src/deluge/gui/l10n/english.json
 +++ b/src/deluge/gui/l10n/english.json
 @@ -47,6 +47,8 @@
@@ -20852,7 +21052,7 @@ index 683a26648..ad2379f7f 100644
      "STRING_FOR_DEFAULT_SWING": "Default swing",
      "STRING_FOR_KEY": "Key",
      "STRING_FOR_DEFAULT_KEY": "Default key",
-@@ -849,6 +1040,36 @@
+@@ -849,6 +1040,50 @@
      "STRING_FOR_SUBTRACTIVE": "Subtractive",
      "STRING_FOR_FM": "Fm",
      "STRING_FOR_RINGMOD": "Ringmod",
@@ -20870,6 +21070,20 @@ index 683a26648..ad2379f7f 100644
 +    "STRING_FOR_TB303_FILTER_DIRT": "Dirt",
 +    "STRING_FOR_TB303_DRIVE": "Drive",
 +    "STRING_FOR_TB303_AMP_DECAY": "Amp decay",
++    "STRING_FOR_TB303_ACCENT_DECAY": "Accent decay",
++    "STRING_FOR_TB303_SOFT_ATTACK": "Soft attack",
++    "STRING_FOR_TB303_TRACKING": "Filter tracking",
++    "STRING_FOR_TB303_FILTER_FM": "Filter FM",
++    "STRING_FOR_TB303_CLIPPER": "Clipper",
++    "STRING_FOR_TB303_CLIPPER_SOFT": "Soft",
++    "STRING_FOR_TB303_CLIPPER_HARD": "Hard",
++    "STRING_FOR_TB303_SWEEP": "Sweep speed",
++    "STRING_FOR_TB303_SWEEP_NORMAL": "Normal",
++    "STRING_FOR_TB303_ACCENT_SWEEP": "Accent sweep",
++    "STRING_FOR_TB303_HI_RESO": "High resonance",
++    "STRING_FOR_TB303_RANGE": "Range",
++    "STRING_FOR_TB303_SHIKAKA_PIRANHA": "Shikaka Piranha",
++    "STRING_FOR_TB303_RANGE_SHIK": "Shik",
 +    "STRING_FOR_LXR_KIT": "LXR",
 +    "STRING_FOR_CYCLES_KIT": "Cycles",
 +    "STRING_FOR_NEW_CYCLES_KIT_CREATED": "New Cycles kit created",
@@ -20889,7 +21103,7 @@ index 683a26648..ad2379f7f 100644
      "STRING_FOR_NOTE_RANGE": "Note range",
      "STRING_FOR_HPF_TO_LPF": "Hpf > Lpf",
      "STRING_FOR_LPF_TO_HPF": "Lpf > Hpf",
-@@ -878,6 +1099,7 @@
+@@ -878,6 +1113,7 @@
      "STRING_FOR_LOOP_TOO_LONG": "Loop too long",
      "STRING_FOR_LOOP_DOUBLED": "Loop doubled",
      "STRING_FOR_WAVEFOLD": "Wavefold",
@@ -20897,7 +21111,7 @@ index 683a26648..ad2379f7f 100644
      "STRING_FOR_MOD_MATRIX": "Mod matrix",
      "STRING_FOR_CHECKSUM_FAIL": "Checksum fail",
      "STRING_FOR_WRONG_SIZE": "Wrong size?",
-@@ -997,9 +1219,155 @@
+@@ -997,9 +1233,155 @@
      "STRING_FOR_DEFAULT_CLIP_TYPE": "Clip Type",
      "STRING_FOR_DEFAULT_NEW_CLIP_TYPE": "New Clip Type",
      "STRING_FOR_DEFAULT_USE_LAST_CLIP_TYPE": "Use Last Clip Type",
@@ -21118,7 +21332,7 @@ index 000000000..87187d520
 +
 +} // namespace deluge::l10n
 diff --git a/src/deluge/gui/l10n/g_english.cpp b/src/deluge/gui/l10n/g_english.cpp
-index 0032e81ac..06ade8192 100644
+index 0032e81ac..6517ec956 100644
 --- a/src/deluge/gui/l10n/g_english.cpp
 +++ b/src/deluge/gui/l10n/g_english.cpp
 @@ -60,6 +60,8 @@ PLACE_SDRAM_DATA Language english{
@@ -21361,7 +21575,7 @@ index 0032e81ac..06ade8192 100644
          {STRING_FOR_DEFAULT_SWING, "Default swing"},
          {STRING_FOR_KEY, "Key"},
          {STRING_FOR_DEFAULT_KEY, "Default key"},
-@@ -862,6 +1053,36 @@ PLACE_SDRAM_DATA Language english{
+@@ -862,6 +1053,50 @@ PLACE_SDRAM_DATA Language english{
          {STRING_FOR_SUBTRACTIVE, "Subtractive"},
          {STRING_FOR_FM, "Fm"},
          {STRING_FOR_RINGMOD, "Ringmod"},
@@ -21379,6 +21593,20 @@ index 0032e81ac..06ade8192 100644
 +        {STRING_FOR_TB303_FILTER_DIRT, "Dirt"},
 +        {STRING_FOR_TB303_DRIVE, "Drive"},
 +        {STRING_FOR_TB303_AMP_DECAY, "Amp decay"},
++        {STRING_FOR_TB303_ACCENT_DECAY, "Accent decay"},
++        {STRING_FOR_TB303_SOFT_ATTACK, "Soft attack"},
++        {STRING_FOR_TB303_TRACKING, "Filter tracking"},
++        {STRING_FOR_TB303_FILTER_FM, "Filter FM"},
++        {STRING_FOR_TB303_CLIPPER, "Clipper"},
++        {STRING_FOR_TB303_CLIPPER_SOFT, "Soft"},
++        {STRING_FOR_TB303_CLIPPER_HARD, "Hard"},
++        {STRING_FOR_TB303_SWEEP, "Sweep speed"},
++        {STRING_FOR_TB303_SWEEP_NORMAL, "Normal"},
++        {STRING_FOR_TB303_ACCENT_SWEEP, "Accent sweep"},
++        {STRING_FOR_TB303_HI_RESO, "High resonance"},
++        {STRING_FOR_TB303_RANGE, "Range"},
++        {STRING_FOR_TB303_SHIKAKA_PIRANHA, "Shikaka Piranha"},
++        {STRING_FOR_TB303_RANGE_SHIK, "Shik"},
 +        {STRING_FOR_LXR_KIT, "LXR"},
 +        {STRING_FOR_CYCLES_KIT, "Cycles"},
 +        {STRING_FOR_NEW_CYCLES_KIT_CREATED, "New Cycles kit created"},
@@ -21398,7 +21626,7 @@ index 0032e81ac..06ade8192 100644
          {STRING_FOR_NOTE_RANGE, "Note range"},
          {STRING_FOR_HPF_TO_LPF, "Hpf > Lpf"},
          {STRING_FOR_LPF_TO_HPF, "Lpf > Hpf"},
-@@ -891,6 +1112,7 @@ PLACE_SDRAM_DATA Language english{
+@@ -891,6 +1126,7 @@ PLACE_SDRAM_DATA Language english{
          {STRING_FOR_LOOP_TOO_LONG, "Loop too long"},
          {STRING_FOR_LOOP_DOUBLED, "Loop doubled"},
          {STRING_FOR_WAVEFOLD, "Wavefold"},
@@ -21406,7 +21634,7 @@ index 0032e81ac..06ade8192 100644
          {STRING_FOR_MOD_MATRIX, "Mod matrix"},
          {STRING_FOR_CHECKSUM_FAIL, "Checksum fail"},
          {STRING_FOR_WRONG_SIZE, "Wrong size?"},
-@@ -1010,10 +1232,156 @@ PLACE_SDRAM_DATA Language english{
+@@ -1010,10 +1246,156 @@ PLACE_SDRAM_DATA Language english{
          {STRING_FOR_DEFAULT_CLIP_TYPE, "Clip Type"},
          {STRING_FOR_DEFAULT_NEW_CLIP_TYPE, "New Clip Type"},
          {STRING_FOR_DEFAULT_USE_LAST_CLIP_TYPE, "Use Last Clip Type"},
@@ -21564,10 +21792,10 @@ index 0032e81ac..06ade8192 100644
  };
  } // namespace deluge::l10n::built_in
 diff --git a/src/deluge/gui/l10n/g_seven_segment.cpp b/src/deluge/gui/l10n/g_seven_segment.cpp
-index 2024bd2f7..74151ee17 100644
+index 2024bd2f7..0a41d5420 100644
 --- a/src/deluge/gui/l10n/g_seven_segment.cpp
 +++ b/src/deluge/gui/l10n/g_seven_segment.cpp
-@@ -323,6 +323,44 @@ PLACE_SDRAM_DATA Language seven_segment{
+@@ -323,6 +323,58 @@ PLACE_SDRAM_DATA Language seven_segment{
          {STRING_FOR_PLAY_DIRECTION, "DIRECTION"},
          {STRING_FOR_SWING_AMOUNT, "SWIA"},
          {STRING_FOR_SWING_INTERVAL, "SWII"},
@@ -21593,6 +21821,20 @@ index 2024bd2f7..74151ee17 100644
 +        {STRING_FOR_TB303_FILTER_DIRT, "DIRT"},
 +        {STRING_FOR_TB303_DRIVE, "DRIV"},
 +        {STRING_FOR_TB303_AMP_DECAY, "ADEC"},
++        {STRING_FOR_TB303_ACCENT_DECAY, "ACDY"},
++        {STRING_FOR_TB303_SOFT_ATTACK, "SOFT"},
++        {STRING_FOR_TB303_TRACKING, "TRAK"},
++        {STRING_FOR_TB303_FILTER_FM, "FFM"},
++        {STRING_FOR_TB303_CLIPPER, "CLIP"},
++        {STRING_FOR_TB303_CLIPPER_SOFT, "SOFT"},
++        {STRING_FOR_TB303_CLIPPER_HARD, "HARD"},
++        {STRING_FOR_TB303_SWEEP, "SWP"},
++        {STRING_FOR_TB303_SWEEP_NORMAL, "NORM"},
++        {STRING_FOR_TB303_ACCENT_SWEEP, "ASWP"},
++        {STRING_FOR_TB303_HI_RESO, "HRES"},
++        {STRING_FOR_TB303_RANGE, "RANG"},
++        {STRING_FOR_TB303_SHIKAKA_PIRANHA, "SHIK"},
++        {STRING_FOR_TB303_RANGE_SHIK, "SHIK"},
 +        {STRING_FOR_LXR_KIT, "LXR"},
 +        {STRING_FOR_CYCLES_KIT, "CYCL"},
 +        {STRING_FOR_NEW_CYCLES_KIT_CREATED, "CYCL"},
@@ -21612,7 +21854,7 @@ index 2024bd2f7..74151ee17 100644
          {STRING_FOR_SHORTCUTS_VERSION, "SHOR"},
          {STRING_FOR_KEYBOARD_FOR_TEXT, "KEYB"},
          {STRING_FOR_LOOP_MARGINS, "MARGINS"},
-@@ -442,6 +480,9 @@ PLACE_SDRAM_DATA Language seven_segment{
+@@ -442,6 +494,9 @@ PLACE_SDRAM_DATA Language seven_segment{
          {STRING_FOR_COMMUNITY_FEATURE_ALTERNATIVE_PLAYBACK_START_BEHAVIOUR, "STAR"},
          {STRING_FOR_COMMUNITY_FEATURE_GRID_VIEW_LOOP_PADS, "LOOP"},
          {STRING_FOR_COMMUNITY_FEATURE_ALTERNATIVE_TAP_TEMPO_BEHAVIOUR, "TAPT"},
@@ -21622,7 +21864,7 @@ index 2024bd2f7..74151ee17 100644
          {STRING_FOR_COMMUNITY_FEATURE_TRIM_FROM_START_OF_AUDIO_CLIP, "TRIM"},
          {STRING_FOR_COMMUNITY_FEATURE_SHOW_BATTERY_LEVEL, "BATT"},
          {STRING_FOR_COMMUNITY_FEATURE_SHORTCUT_OVERLAY, "OVER"},
-@@ -452,6 +493,166 @@ PLACE_SDRAM_DATA Language seven_segment{
+@@ -452,6 +507,166 @@ PLACE_SDRAM_DATA Language seven_segment{
          {STRING_FOR_CANT_DELETE_FINAL_CLIP, "CANT"},
          {STRING_FOR_NEW_SYNTH_CREATED, "NEW"},
          {STRING_FOR_NEW_FM_SYNTH_CREATED, "NEWX"},
@@ -21789,7 +22031,7 @@ index 2024bd2f7..74151ee17 100644
          {STRING_FOR_NEW_KIT_CREATED, "NEW"},
          {STRING_FOR_CAN_ONLY_IMPORT_WHOLE_FOLDER_INTO_BRAND_NEW_KIT, "CANT"},
          {STRING_FOR_CANT_IMPORT_WHOLE_FOLDER_INTO_AUDIO_CLIP, "CANT"},
-@@ -461,6 +662,20 @@ PLACE_SDRAM_DATA Language seven_segment{
+@@ -461,6 +676,20 @@ PLACE_SDRAM_DATA Language seven_segment{
          {STRING_FOR_CANT_CONVERT_TYPE, "CANT"},
          {STRING_FOR_TARGET_FULL, "FULL"},
          {STRING_FOR_WAVEFOLD, "FOLD"},
@@ -21810,7 +22052,7 @@ index 2024bd2f7..74151ee17 100644
          {STRING_FOR_LOOP_TOO_SHORT, "CANT"},
          {STRING_FOR_LOOP_HALVED, "HALF"},
          {STRING_FOR_LOOP_TOO_LONG, "CANT"},
-@@ -563,8 +778,154 @@ PLACE_SDRAM_DATA Language seven_segment{
+@@ -563,8 +792,154 @@ PLACE_SDRAM_DATA Language seven_segment{
          {STRING_FOR_NOTE_ROW_EDITOR_FILL, "FILL"},
          {STRING_FOR_DEFAULT_NEW_CLIP_TYPE, "TYPE"},
          {STRING_FOR_DEFAULT_USE_LAST_CLIP_TYPE, "LAST"},
@@ -22061,10 +22303,10 @@ index 63586cdc2..9963afd88 100644
 +int32_t recentLookupByContent(std::string_view text, size_t depth = 16);
  } // namespace deluge::l10n
 diff --git a/src/deluge/gui/l10n/seven_segment.json b/src/deluge/gui/l10n/seven_segment.json
-index bc5dd6c8c..b203b4596 100644
+index bc5dd6c8c..c63ebfcf0 100644
 --- a/src/deluge/gui/l10n/seven_segment.json
 +++ b/src/deluge/gui/l10n/seven_segment.json
-@@ -334,6 +334,44 @@
+@@ -334,6 +334,58 @@
          "STRING_FOR_PLAY_DIRECTION": "DIRECTION",
          "STRING_FOR_SWING_AMOUNT": "SWIA",
          "STRING_FOR_SWING_INTERVAL": "SWII",
@@ -22090,6 +22332,20 @@ index bc5dd6c8c..b203b4596 100644
 +        "STRING_FOR_TB303_FILTER_DIRT": "DIRT",
 +        "STRING_FOR_TB303_DRIVE": "DRIV",
 +        "STRING_FOR_TB303_AMP_DECAY": "ADEC",
++        "STRING_FOR_TB303_ACCENT_DECAY": "ACDY",
++        "STRING_FOR_TB303_SOFT_ATTACK": "SOFT",
++        "STRING_FOR_TB303_TRACKING": "TRAK",
++        "STRING_FOR_TB303_FILTER_FM": "FFM",
++        "STRING_FOR_TB303_CLIPPER": "CLIP",
++        "STRING_FOR_TB303_CLIPPER_SOFT": "SOFT",
++        "STRING_FOR_TB303_CLIPPER_HARD": "HARD",
++        "STRING_FOR_TB303_SWEEP": "SWP",
++        "STRING_FOR_TB303_SWEEP_NORMAL": "NORM",
++        "STRING_FOR_TB303_ACCENT_SWEEP": "ASWP",
++        "STRING_FOR_TB303_HI_RESO": "HRES",
++        "STRING_FOR_TB303_RANGE": "RANG",
++        "STRING_FOR_TB303_SHIKAKA_PIRANHA": "SHIK",
++        "STRING_FOR_TB303_RANGE_SHIK": "SHIK",
 +        "STRING_FOR_LXR_KIT": "LXR",
 +        "STRING_FOR_CYCLES_KIT": "CYCL",
 +        "STRING_FOR_NEW_CYCLES_KIT_CREATED": "CYCL",
@@ -22109,7 +22365,7 @@ index bc5dd6c8c..b203b4596 100644
          "STRING_FOR_SHORTCUTS_VERSION": "SHOR",
          "STRING_FOR_KEYBOARD_FOR_TEXT": "KEYB",
          "STRING_FOR_LOOP_MARGINS": "MARGINS",
-@@ -457,6 +495,9 @@
+@@ -457,6 +509,9 @@
          "STRING_FOR_COMMUNITY_FEATURE_ALTERNATIVE_PLAYBACK_START_BEHAVIOUR": "STAR",
          "STRING_FOR_COMMUNITY_FEATURE_GRID_VIEW_LOOP_PADS": "LOOP",
          "STRING_FOR_COMMUNITY_FEATURE_ALTERNATIVE_TAP_TEMPO_BEHAVIOUR": "TAPT",
@@ -22119,7 +22375,7 @@ index bc5dd6c8c..b203b4596 100644
          "STRING_FOR_COMMUNITY_FEATURE_TRIM_FROM_START_OF_AUDIO_CLIP": "TRIM",
          "STRING_FOR_COMMUNITY_FEATURE_SHOW_BATTERY_LEVEL": "BATT",
          "STRING_FOR_COMMUNITY_FEATURE_SHORTCUT_OVERLAY": "OVER",
-@@ -468,6 +509,166 @@
+@@ -468,6 +523,166 @@
          "STRING_FOR_CANT_DELETE_FINAL_CLIP": "CANT",
          "STRING_FOR_NEW_SYNTH_CREATED": "NEW",
          "STRING_FOR_NEW_FM_SYNTH_CREATED": "NEWX",
@@ -22286,7 +22542,7 @@ index bc5dd6c8c..b203b4596 100644
          "STRING_FOR_NEW_KIT_CREATED": "NEW",
  
          "STRING_FOR_CAN_ONLY_IMPORT_WHOLE_FOLDER_INTO_BRAND_NEW_KIT": "CANT",
-@@ -480,6 +681,33 @@
+@@ -480,6 +695,33 @@
          "STRING_FOR_TARGET_FULL": "FULL",
  
          "STRING_FOR_WAVEFOLD": "FOLD",
@@ -22320,7 +22576,7 @@ index bc5dd6c8c..b203b4596 100644
  
          "STRING_FOR_LOOP_TOO_SHORT": "CANT",
          "STRING_FOR_LOOP_HALVED": "HALF",
-@@ -605,9 +833,155 @@
+@@ -605,9 +847,155 @@
  
          "STRING_FOR_DEFAULT_NEW_CLIP_TYPE": "TYPE",
          "STRING_FOR_DEFAULT_USE_LAST_CLIP_TYPE": "LAST",
@@ -22478,7 +22734,7 @@ index bc5dd6c8c..b203b4596 100644
      }
  }
 diff --git a/src/deluge/gui/l10n/strings.h b/src/deluge/gui/l10n/strings.h
-index 2039f041f..478899f50 100644
+index 2039f041f..a1a3ae665 100644
 --- a/src/deluge/gui/l10n/strings.h
 +++ b/src/deluge/gui/l10n/strings.h
 @@ -64,6 +64,8 @@ enum class String : size_t {
@@ -22721,7 +22977,7 @@ index 2039f041f..478899f50 100644
  	STRING_FOR_DEFAULT_SWING,
  	STRING_FOR_KEY,
  	STRING_FOR_DEFAULT_KEY,
-@@ -925,6 +1116,36 @@ enum class String : size_t {
+@@ -925,6 +1116,50 @@ enum class String : size_t {
  	STRING_FOR_SUBTRACTIVE,
  	STRING_FOR_FM,
  	STRING_FOR_RINGMOD,
@@ -22739,6 +22995,20 @@ index 2039f041f..478899f50 100644
 +	STRING_FOR_TB303_FILTER_DIRT,
 +	STRING_FOR_TB303_DRIVE,
 +	STRING_FOR_TB303_AMP_DECAY,
++	STRING_FOR_TB303_ACCENT_DECAY,
++	STRING_FOR_TB303_SOFT_ATTACK,
++	STRING_FOR_TB303_TRACKING,
++	STRING_FOR_TB303_FILTER_FM,
++	STRING_FOR_TB303_CLIPPER,
++	STRING_FOR_TB303_CLIPPER_SOFT,
++	STRING_FOR_TB303_CLIPPER_HARD,
++	STRING_FOR_TB303_SWEEP,
++	STRING_FOR_TB303_SWEEP_NORMAL,
++	STRING_FOR_TB303_ACCENT_SWEEP,
++	STRING_FOR_TB303_HI_RESO,
++	STRING_FOR_TB303_RANGE,
++	STRING_FOR_TB303_SHIKAKA_PIRANHA,
++	STRING_FOR_TB303_RANGE_SHIK,
 +	STRING_FOR_LXR_KIT,
 +	STRING_FOR_CYCLES_KIT,
 +	STRING_FOR_NEW_CYCLES_KIT_CREATED,
@@ -22758,7 +23028,7 @@ index 2039f041f..478899f50 100644
  	STRING_FOR_NOTE_RANGE,
  	STRING_FOR_LPF_TO_HPF,
  	STRING_FOR_HPF_TO_LPF,
-@@ -961,6 +1182,7 @@ enum class String : size_t {
+@@ -961,6 +1196,7 @@ enum class String : size_t {
  	STRING_FOR_LOOP_DOUBLED,
  
  	STRING_FOR_WAVEFOLD,
@@ -22766,7 +23036,7 @@ index 2039f041f..478899f50 100644
  	STRING_FOR_MOD_MATRIX,
  
  	STRING_FOR_CHECKSUM_FAIL,
-@@ -1135,6 +1357,8 @@ enum class String : size_t {
+@@ -1135,6 +1371,8 @@ enum class String : size_t {
  	STRING_FOR_DEFAULT_CLIP_TYPE,
  	STRING_FOR_DEFAULT_NEW_CLIP_TYPE,
  	STRING_FOR_DEFAULT_USE_LAST_CLIP_TYPE,
@@ -22775,7 +23045,7 @@ index 2039f041f..478899f50 100644
  
  	// string for favourites feature
  	STRING_FOR_FAVOURITES_EMPTY,
-@@ -1145,6 +1369,152 @@ enum class String : size_t {
+@@ -1145,6 +1383,152 @@ enum class String : size_t {
  
  	STRING_FOR_CHORD_KEYBOARD_MODE_ROW,
  	STRING_FOR_CHORD_KEYBOARD_MODE_COLUMN,
@@ -26377,7 +26647,7 @@ index 000000000..bb20e6814
 +
 +} // namespace deluge::gui::menu_item::swing
 diff --git a/src/deluge/gui/menu_item/synth_mode.h b/src/deluge/gui/menu_item/synth_mode.h
-index 02acbd45b..aa4c0d252 100644
+index 02acbd45b..dd0fecd90 100644
 --- a/src/deluge/gui/menu_item/synth_mode.h
 +++ b/src/deluge/gui/menu_item/synth_mode.h
 @@ -16,33 +16,184 @@
@@ -26481,7 +26751,7 @@ index 02acbd45b..aa4c0d252 100644
 +		Sound* sound = static_cast<Sound*>(modControllable);
 +		return sound->sources[0].oscType != OscType::DX7;
 +	}
-+
+ 
 +	/// The list as it stands for the sound being edited: on a kit row plain subtractive reads as Sample, and there is
 +	/// no 303 (it's a mono synth, played from a clip's mono sequencer)
 +	static deluge::vector<Entry> entries() {
@@ -26552,7 +26822,7 @@ index 02acbd45b..aa4c0d252 100644
 +		}
 +		return list;
 +	}
- 
++
 +private:
 +	void setSynthMode(::SynthMode current_value) {
  		// If affect-entire button held, do whole kit
@@ -26569,7 +26839,7 @@ index 02acbd45b..aa4c0d252 100644
  					if (soundDrum->sources[0].oscType <= kLastRingmoddableOscType
  					    && soundDrum->sources[1].oscType <= kLastRingmoddableOscType) {
  						soundDrum->setSynthMode(current_value, currentSong);
-@@ -51,25 +202,20 @@ public:
+@@ -51,25 +202,26 @@ public:
  			}
  		}
  		// Or, the normal case of just one sound
@@ -26578,7 +26848,13 @@ index 02acbd45b..aa4c0d252 100644
 +		else if (soundEditor.currentSound->synthMode != current_value) {
 +			Sound* sound = soundEditor.currentSound;
 +			bool becoming303 = current_value == ::SynthMode::TB303;
++			bool leaving303 = sound->isTb303() && !becoming303;
 +			sound->setSynthMode(current_value, currentSong);
++			// The Devil Fish knobs sit on oscillator params (noise level, pulse widths, osc 2 wave position): put them
++			// back, so a 303 with a soft attack doesn't turn into a noisy patch
++			if (leaving303 && !sound->isTb303()) {
++				Sound::clearTb303FishParams(soundEditor.currentParamManager);
++			}
 +			// A fresh 303 starts on an acid sound. Its clips play from the mono sequencer while it's a 303.
 +			if (becoming303 && sound->isTb303()) {
 +				sound->setupTb303Defaults(soundEditor.currentParamManager);
@@ -26610,10 +26886,10 @@ index 02acbd45b..aa4c0d252 100644
  } // namespace deluge::gui::menu_item
 diff --git a/src/deluge/gui/menu_item/tb303/settings.h b/src/deluge/gui/menu_item/tb303/settings.h
 new file mode 100644
-index 000000000..8dbafabac
+index 000000000..d0823a157
 --- /dev/null
 +++ b/src/deluge/gui/menu_item/tb303/settings.h
-@@ -0,0 +1,72 @@
+@@ -0,0 +1,145 @@
 +/*
 + * Copyright © 2026 Synthstrom Audible Limited
 + *
@@ -26675,6 +26951,79 @@ index 000000000..8dbafabac
 +	bool isRelevant(ModControllableAudio* modControllable, int32_t whichThing) const override {
 +		return isTb303(modControllable);
 +	}
++};
++
++/// Shikaka Piranha's switches (after the Devil Fish mod's), each a setting of the sound
++enum class FishSwitch : uint8_t { CLIPPER, SWEEP, ACCENT_SWEEP, HI_RESO, RANGE };
++
++/// Every switch's options, in its setting's order
++inline deluge::vector<std::string_view> fishSwitchOptions(FishSwitch which) {
++	using enum l10n::String;
++	switch (which) {
++	case FishSwitch::CLIPPER:
++		return {l10n::getView(STRING_FOR_OFF), l10n::getView(STRING_FOR_TB303_CLIPPER_SOFT),
++		        l10n::getView(STRING_FOR_TB303_CLIPPER_HARD)};
++	case FishSwitch::SWEEP:
++		return {l10n::getView(STRING_FOR_FAST), l10n::getView(STRING_FOR_TB303_SWEEP_NORMAL),
++		        l10n::getView(STRING_FOR_SLOW)};
++	case FishSwitch::RANGE:
++		return {l10n::getView(STRING_FOR_TB303), l10n::getView(STRING_FOR_TB303_RANGE_SHIK)};
++	default:
++		return {l10n::getView(STRING_FOR_OFF), l10n::getView(STRING_FOR_ON)};
++	}
++}
++
++inline int32_t fishSwitchValue(Sound* sound, FishSwitch which) {
++	switch (which) {
++	case FishSwitch::CLIPPER:
++		return static_cast<int32_t>(sound->tb303Muffler);
++	case FishSwitch::SWEEP:
++		return static_cast<int32_t>(sound->tb303Sweep);
++	case FishSwitch::ACCENT_SWEEP:
++		return sound->tb303AccentSweep ? 1 : 0;
++	case FishSwitch::HI_RESO:
++		return sound->tb303HiReso ? 1 : 0;
++	case FishSwitch::RANGE:
++		return sound->tb303FishRange ? 1 : 0;
++	}
++	return 0;
++}
++
++inline void setFishSwitch(Sound* sound, FishSwitch which, int32_t value) {
++	switch (which) {
++	case FishSwitch::CLIPPER:
++		sound->tb303Muffler = static_cast<deluge::dsp::tb303::Muffler>(std::clamp<int32_t>(value, 0, 2));
++		break;
++	case FishSwitch::SWEEP:
++		sound->tb303Sweep = static_cast<deluge::dsp::tb303::SweepSpeed>(std::clamp<int32_t>(value, 0, 2));
++		break;
++	case FishSwitch::ACCENT_SWEEP:
++		sound->tb303AccentSweep = value != 0;
++		break;
++	case FishSwitch::HI_RESO:
++		sound->tb303HiReso = value != 0;
++		break;
++	case FishSwitch::RANGE:
++		sound->tb303FishRange = value != 0;
++		break;
++	}
++}
++
++class Switch final : public Selection {
++public:
++	Switch(l10n::String name, FishSwitch which) : Selection(name), which_(which) {}
++	void readCurrentValue() override { this->setValue(fishSwitchValue(soundEditor.currentSound, which_)); }
++	void writeCurrentValue() override { setFishSwitch(soundEditor.currentSound, which_, this->getValue()); }
++	deluge::vector<std::string_view> getOptions(OptType optType) override {
++		(void)optType;
++		return fishSwitchOptions(which_);
++	}
++	bool isRelevant(ModControllableAudio* modControllable, int32_t whichThing) const override {
++		return isTb303(modControllable);
++	}
++
++private:
++	FishSwitch which_;
 +};
 +
 +class Menu final : public Submenu {
@@ -27582,7 +27931,7 @@ index f4e341a9b..0063cf875 100644
  
  extern LoadInstrumentPresetUI loadInstrumentPresetUI;
 diff --git a/src/deluge/gui/ui/menus.cpp b/src/deluge/gui/ui/menus.cpp
-index 7bbd559f6..a1ba0a3bd 100644
+index 7bbd559f6..9ca5ea824 100644
 --- a/src/deluge/gui/ui/menus.cpp
 +++ b/src/deluge/gui/ui/menus.cpp
 @@ -33,8 +33,10 @@
@@ -27910,7 +28259,7 @@ index 7bbd559f6..a1ba0a3bd 100644
                                              }};
  
  PLACE_SDRAM_BSS ToggleBool defaultUseSharps{STRING_FOR_DEFAULT_UI_SHARPS, STRING_FOR_DEFAULT_UI_SHARPS,
-@@ -1469,14 +1556,858 @@ PLACE_SDRAM_DATA std::array<MenuItem*, 3> dxMenuItems = {
+@@ -1469,14 +1556,924 @@ PLACE_SDRAM_DATA std::array<MenuItem*, 3> dxMenuItems = {
  };
  PLACE_SDRAM_BSS menu_item::Submenu dxMenu{STRING_FOR_DX_1, dxMenuItems};
  
@@ -28723,10 +29072,29 @@ index 7bbd559f6..a1ba0a3bd 100644
 +PLACE_SDRAM_BSS tb303::Param tb303AmpDecayMenu{STRING_FOR_TB303_AMP_DECAY, STRING_FOR_TB303_AMP_DECAY,
 +                                               kTb303AmpDecayParam};
 +PLACE_SDRAM_BSS tb303::Filter tb303FilterMenu{STRING_FOR_TB303_FILTER};
++// Shikaka Piranha: the Devil Fish mod's knobs and switches
++PLACE_SDRAM_BSS tb303::Param tb303AccentDecayMenu{STRING_FOR_TB303_ACCENT_DECAY, STRING_FOR_TB303_ACCENT_DECAY,
++                                                  kTb303AccentDecayParam};
++PLACE_SDRAM_BSS tb303::Param tb303SoftAttackMenu{STRING_FOR_TB303_SOFT_ATTACK, STRING_FOR_TB303_SOFT_ATTACK,
++                                                 kTb303SoftAttackParam};
++PLACE_SDRAM_BSS tb303::Param tb303TrackingMenu{STRING_FOR_TB303_TRACKING, STRING_FOR_TB303_TRACKING,
++                                               kTb303TrackingParam};
++PLACE_SDRAM_BSS tb303::Param tb303FilterFmMenu{STRING_FOR_TB303_FILTER_FM, STRING_FOR_TB303_FILTER_FM,
++                                               kTb303FilterFmParam};
++PLACE_SDRAM_BSS tb303::Switch tb303ClipperMenu{STRING_FOR_TB303_CLIPPER, tb303::FishSwitch::CLIPPER};
++PLACE_SDRAM_BSS tb303::Switch tb303SweepMenu{STRING_FOR_TB303_SWEEP, tb303::FishSwitch::SWEEP};
++PLACE_SDRAM_BSS tb303::Switch tb303AccentSweepMenu{STRING_FOR_TB303_ACCENT_SWEEP, tb303::FishSwitch::ACCENT_SWEEP};
++PLACE_SDRAM_BSS tb303::Switch tb303HiResoMenu{STRING_FOR_TB303_HI_RESO, tb303::FishSwitch::HI_RESO};
++PLACE_SDRAM_BSS tb303::Switch tb303RangeMenu{STRING_FOR_TB303_RANGE, tb303::FishSwitch::RANGE};
++PLACE_SDRAM_BSS tb303::Menu tb303ShikakaMenu{
++    STRING_FOR_TB303_SHIKAKA_PIRANHA,
++    {&tb303AccentDecayMenu, &tb303SoftAttackMenu, &tb303TrackingMenu, &tb303FilterFmMenu, &tb303ClipperMenu,
++     &tb303SweepMenu, &tb303AccentSweepMenu, &tb303HiResoMenu, &tb303RangeMenu},
++};
 +PLACE_SDRAM_BSS tb303::Menu tb303Menu{
 +    STRING_FOR_TB303_SETTINGS,
 +    {&tb303CutoffMenu, &tb303ResonanceMenu, &tb303EnvModMenu, &tb303DecayMenu, &tb303AccentMenu, &tb303WaveformMenu,
-+     &tb303SlideMenu, &tb303DriveMenu, &tb303AmpDecayMenu, &tb303FilterMenu},
++     &tb303SlideMenu, &tb303DriveMenu, &tb303AmpDecayMenu, &tb303FilterMenu, &tb303ShikakaMenu},
 +};
 +
 +// In 303 mode these pads take over from the FM operators' and the LPF's. The params sit where the automation view's
@@ -28741,10 +29109,33 @@ index 7bbd559f6..a1ba0a3bd 100644
 +	MenuItem* item;
 +};
 +PLACE_SDRAM_DATA Tb303Shortcut tb303Shortcuts[] = {
-+    {8, 7, &tb303CutoffMenu},   {8, 6, &tb303ResonanceMenu}, {4, 0, &tb303EnvModMenu},   {5, 0, &tb303DecayMenu},
-+    {2, 4, &tb303AccentMenu},   {2, 3, &tb303WaveformMenu},  {2, 5, &tb303DriveMenu},    {2, 6, &tb303AmpDecayMenu},
-+    {3, 5, &tb303WaveformMenu}, {4, 5, &tb303SlideMenu},     {5, 5, &tb303FilterMenu},   {12, 7, &tb303DecayMenu},
-+    {12, 6, &tb303EnvModMenu},  {8, 4, &tb303DriveMenu},     {8, 2, &tb303AmpDecayMenu}, {9, 2, &tb303DecayMenu},
++    {8, 7, &tb303CutoffMenu},
++    {8, 6, &tb303ResonanceMenu},
++    {4, 0, &tb303EnvModMenu},
++    {5, 0, &tb303DecayMenu},
++    {2, 4, &tb303AccentMenu},
++    {2, 3, &tb303WaveformMenu},
++    {2, 5, &tb303DriveMenu},
++    {2, 6, &tb303AmpDecayMenu},
++    {3, 5, &tb303WaveformMenu},
++    {4, 5, &tb303SlideMenu},
++    {5, 5, &tb303FilterMenu},
++    {12, 7, &tb303DecayMenu},
++    {12, 6, &tb303EnvModMenu},
++    {8, 4, &tb303DriveMenu},
++    {8, 2, &tb303AmpDecayMenu},
++    {9, 2, &tb303DecayMenu},
++    // Shikaka Piranha's, on the oscillator pads the 303 has no use for: each knob on the pad of the param it sits on
++    // where it can be
++    {3, 6, &tb303AccentDecayMenu},
++    {2, 7, &tb303SoftAttackMenu},
++    {3, 4, &tb303TrackingMenu},
++    {3, 3, &tb303FilterFmMenu},
++    {3, 7, &tb303ClipperMenu},
++    {3, 1, &tb303SweepMenu},
++    {3, 0, &tb303AccentSweepMenu},
++    {3, 2, &tb303HiResoMenu},
++    {2, 2, &tb303RangeMenu},
 +};
 +
 +MenuItem* tb303ShortcutAt(int32_t x, int32_t y) {
@@ -28754,6 +29145,30 @@ index 7bbd559f6..a1ba0a3bd 100644
 +		}
 +	}
 +	return nullptr;
++}
++
++bool tb303ShikakaPad(int32_t x, int32_t y) {
++	const MenuItem* item = tb303ShortcutAt(x, y);
++	for (const MenuItem* shikaka :
++	     {static_cast<MenuItem*>(&tb303AccentDecayMenu), static_cast<MenuItem*>(&tb303SoftAttackMenu),
++	      static_cast<MenuItem*>(&tb303TrackingMenu), static_cast<MenuItem*>(&tb303FilterFmMenu),
++	      static_cast<MenuItem*>(&tb303ClipperMenu), static_cast<MenuItem*>(&tb303SweepMenu),
++	      static_cast<MenuItem*>(&tb303AccentSweepMenu), static_cast<MenuItem*>(&tb303HiResoMenu),
++	      static_cast<MenuItem*>(&tb303RangeMenu)}) {
++		if (item == shikaka) {
++			return true;
++		}
++	}
++	return false;
++}
++
++bool tb303ShortcutColumn(int32_t x) {
++	for (Tb303Shortcut& shortcut : tb303Shortcuts) {
++		if (shortcut.x == x) {
++			return true;
++		}
++	}
++	return false;
 +}
 +
 +bool tb303ShortcutFor(MenuItem* item, int32_t* x, int32_t* y) {
@@ -28769,7 +29184,7 @@ index 7bbd559f6..a1ba0a3bd 100644
  PLACE_SDRAM_BSS bend_range::PerFinger drumBendRangeMenu{STRING_FOR_BEND_RANGE}; // The single option available for Drums
  PLACE_SDRAM_BSS patched_param::Integer volumeMenu{STRING_FOR_VOLUME_LEVEL, STRING_FOR_MASTER_LEVEL,
                                                    params::GLOBAL_VOLUME_POST_FX, BAR};
-@@ -1518,8 +2449,11 @@ PLACE_SDRAM_BSS Submenu soundEditorRootDrumActionsMenu{
+@@ -1518,8 +2515,11 @@ PLACE_SDRAM_BSS Submenu soundEditorRootDrumActionsMenu{
  PLACE_SDRAM_BSS Submenu soundEditorRootMenu{
      STRING_FOR_SOUND,
      {
@@ -28781,7 +29196,7 @@ index 7bbd559f6..a1ba0a3bd 100644
          &arpMenu,
          &randomizerMenu,
          &audioCompMenu,
-@@ -1544,6 +2478,8 @@ PLACE_SDRAM_BSS Submenu soundEditorRootMenu{
+@@ -1544,6 +2544,8 @@ PLACE_SDRAM_BSS Submenu soundEditorRootMenu{
          &drumBendRangeMenu,
          &patchCablesMenu,
          &sequenceDirectionMenu,
@@ -28790,7 +29205,7 @@ index 7bbd559f6..a1ba0a3bd 100644
          &outputMidiSubmenu,
      },
  };
-@@ -1551,6 +2487,10 @@ PLACE_SDRAM_BSS Submenu soundEditorRootMenu{
+@@ -1551,6 +2553,10 @@ PLACE_SDRAM_BSS Submenu soundEditorRootMenu{
  PLACE_SDRAM_BSS Submenu soundEditorRootMenuDrum{
      STRING_FOR_SOUND,
      {
@@ -28801,7 +29216,7 @@ index 7bbd559f6..a1ba0a3bd 100644
          &soundEditorRootDrumActionsMenu,
          &soundMasterMenu,
          &arpMenu,
-@@ -1577,7 +2517,6 @@ PLACE_SDRAM_BSS Submenu soundEditorRootMenuDrum{
+@@ -1577,7 +2583,6 @@ PLACE_SDRAM_BSS Submenu soundEditorRootMenuDrum{
          &drumBendRangeMenu,
          &patchCablesMenu,
          &sequenceDirectionMenu,
@@ -28809,7 +29224,7 @@ index 7bbd559f6..a1ba0a3bd 100644
      },
  };
  
-@@ -1668,8 +2607,13 @@ PLACE_SDRAM_BSS note_row::IterancePreset noteRowIteranceMenu{STRING_FOR_NOTE_ROW
+@@ -1668,8 +2673,13 @@ PLACE_SDRAM_BSS note_row::IterancePreset noteRowIteranceMenu{STRING_FOR_NOTE_ROW
  PLACE_SDRAM_BSS note_row::Fill noteRowFillMenu{STRING_FOR_NOTE_ROW_EDITOR_FILL};
  
  // Root menu for Note Row Editor
@@ -28823,7 +29238,7 @@ index 7bbd559f6..a1ba0a3bd 100644
                                                           &sequenceDirectionMenu,
                                                           &noteRowProbabilityMenu,
                                                           &noteRowIteranceMenu,
-@@ -1697,12 +2641,16 @@ PLACE_SDRAM_BSS menu_item::Submenu soundEditorRootMenuMIDIOrCV{
+@@ -1697,12 +2707,16 @@ PLACE_SDRAM_BSS menu_item::Submenu soundEditorRootMenuMIDIOrCV{
      STRING_FOR_MIDI_INST_MENU_TITLE,
      {
          &soundEditorRootActionsMenuMIDIOrCV,
@@ -28840,7 +29255,7 @@ index 7bbd559f6..a1ba0a3bd 100644
          &mpeyToModWheelMenu,
          &midiMPEMenu,
          &sequenceDirectionMenu,
-@@ -1713,6 +2661,8 @@ PLACE_SDRAM_BSS menu_item::Submenu soundEditorRootMenuMIDIOrCV{
+@@ -1713,6 +2727,8 @@ PLACE_SDRAM_BSS menu_item::Submenu soundEditorRootMenuMIDIOrCV{
  PLACE_SDRAM_BSS menu_item::Submenu soundEditorRootMenuMidiDrum{
      STRING_FOR_MIDI,
      {
@@ -28849,7 +29264,7 @@ index 7bbd559f6..a1ba0a3bd 100644
          &soundEditorRootDrumActionsMenu,
          &arpMenuMIDIOrCV,
          &randomizerMenu,
-@@ -1833,6 +2783,8 @@ PLACE_SDRAM_BSS menu_item::Submenu soundEditorRootMenuSongView{
+@@ -1833,6 +2849,8 @@ PLACE_SDRAM_BSS menu_item::Submenu soundEditorRootMenuSongView{
          &globalFiltersMenu,
          &globalFXMenu,
          &swingIntervalMenu,
@@ -28858,7 +29273,7 @@ index 7bbd559f6..a1ba0a3bd 100644
          &activeScaleMenu,
          &songThresholdRecordingSubmenu,
          &configureSongMacrosMenu,
-@@ -1882,12 +2834,13 @@ PLACE_SDRAM_BSS Submenu settingsActionsSubmenu{
+@@ -1882,12 +2900,13 @@ PLACE_SDRAM_BSS Submenu settingsActionsSubmenu{
  PLACE_SDRAM_BSS menu_item::Submenu soundEditorRootMenuKitGlobalFX{
      STRING_FOR_KIT_GLOBAL_FX,
      {
@@ -28873,7 +29288,7 @@ index 7bbd559f6..a1ba0a3bd 100644
          &globalSidechainMenu,
      },
  };
-@@ -1909,6 +2862,7 @@ PLACE_SDRAM_BSS Submenu settingsRootMenu{
+@@ -1909,6 +2928,7 @@ PLACE_SDRAM_BSS Submenu settingsRootMenu{
          &runtimeFeatureSettingsMenu,
          &batteryLevelMenu,
          &voiceUsageMenu,
@@ -28881,7 +29296,7 @@ index 7bbd559f6..a1ba0a3bd 100644
          &firmwareVersionMenu,
      },
  };
-@@ -1925,7 +2879,7 @@ PLACE_SDRAM_DATA MenuItem* paramShortcutsForSounds[][kDisplayHeight] = {
+@@ -1925,7 +2945,7 @@ PLACE_SDRAM_DATA MenuItem* paramShortcutsForSounds[][kDisplayHeight] = {
      {&modulator0Volume,		&modulator0TransposeMenu,	comingSoonMenu,                 comingSoonMenu,                 &modulator0PhaseMenu,	&modulator0FeedbackMenu,	comingSoonMenu,					&sequenceDirectionMenu             },
      {&modulator1Volume,		&modulator1TransposeMenu,	comingSoonMenu,                 comingSoonMenu,                 &modulator1PhaseMenu,	&modulator1FeedbackMenu,	&modulatorDestMenu,				&stutterRateMenu                   },
      {&volumeMenu,			&masterTransposeMenu,		&vibratoMenu,                   &panMenu,                       &synthModeMenu,			&srrMenu,					&bitcrushMenu,					&clippingMenu                      },
@@ -28890,7 +29305,7 @@ index 7bbd559f6..a1ba0a3bd 100644
      {&env1ReleaseMenu,		&env1SustainMenu,			&env1DecayMenu,                 &env1AttackMenu,                &lpfMorphMenu,			&lpfModeMenu,				&lpfResMenu,					&lpfFreqMenu                       },
      {&env2ReleaseMenu,		&env2SustainMenu,			&env2DecayMenu,                 &env2AttackMenu,                &hpfMorphMenu,			&hpfModeMenu,				&hpfResMenu,					&hpfFreqMenu                       },
      {&sidechainReleaseMenu,	&sidechainSyncMenu,			&sidechainVolumeShortcutMenu,   &sidechainAttackMenu,           &sidechainShapeMenu,	&sidechainSendMenu,			&bassMenu,						&bassFreqMenu                      },
-@@ -1943,7 +2897,7 @@ PLACE_SDRAM_DATA MenuItem* paramShortcutsForSoundsSecondLayer[][kDisplayHeight]
+@@ -1943,7 +2963,7 @@ PLACE_SDRAM_DATA MenuItem* paramShortcutsForSoundsSecondLayer[][kDisplayHeight]
      {nullptr,	        nullptr,	            nullptr,	        nullptr,	        nullptr,	                nullptr,	nullptr,	nullptr              },
      {nullptr,	        nullptr,	            nullptr,	        nullptr,	        nullptr,	                nullptr,	nullptr,	nullptr              },
      {nullptr,	        nullptr,	            nullptr,	        nullptr,	        nullptr,	                nullptr,	nullptr,	&stutterDirectionMenu},
@@ -28899,7 +29314,7 @@ index 7bbd559f6..a1ba0a3bd 100644
      {nullptr,	        &voice::polyphonicVoiceCountMenu, nullptr,  nullptr,	        &unison::stereoSpreadMenu,  &compRatio,	nullptr,	nullptr              },
      {&env3ReleaseMenu,	&env3SustainMenu,	    &env3DecayMenu,	    &env3AttackMenu,	nullptr,	                nullptr,	nullptr,	nullptr              },
      {&env4ReleaseMenu,	&env4SustainMenu,	    &env4DecayMenu,	    &env4AttackMenu,	nullptr,	                nullptr,	nullptr,	nullptr              },
-@@ -1951,10 +2905,32 @@ PLACE_SDRAM_DATA MenuItem* paramShortcutsForSoundsSecondLayer[][kDisplayHeight]
+@@ -1951,10 +2971,32 @@ PLACE_SDRAM_DATA MenuItem* paramShortcutsForSoundsSecondLayer[][kDisplayHeight]
      {nullptr,	        nullptr,	            nullptr,	        nullptr,	        nullptr,					nullptr,	nullptr,	nullptr              },
      {&lfo3RateMenu,	    &lfo3SyncMenu,	        &lfo3TypeMenu,	    nullptr,	        nullptr,	                nullptr,	nullptr,	nullptr              },
      {&lfo4RateMenu,	    &lfo4SyncMenu,	        &lfo4TypeMenu,	    nullptr,	        nullptr,	                nullptr,	nullptr,	nullptr              },
@@ -28933,7 +29348,7 @@ index 7bbd559f6..a1ba0a3bd 100644
  PLACE_SDRAM_DATA MenuItem* paramShortcutsForAudioClips[kDisplayWidth][kDisplayHeight] = {
      {nullptr,                 &audioClipReverseMenu,   nullptr,                    &sample0PitchSpeedMenu,       nullptr,             &file0SelectorMenu,  &audioClipInterpolationMenu,&audioClipSampleMarkerEditorMenuEnd},
      {nullptr,                 &audioClipReverseMenu,   nullptr,                    &sample0PitchSpeedMenu,       nullptr,             &file0SelectorMenu,  &audioClipInterpolationMenu,&audioClipSampleMarkerEditorMenuEnd},
-@@ -2000,7 +2976,7 @@ PLACE_SDRAM_DATA MenuItem* paramShortcutsForKitGlobalFX[][kDisplayHeight] = {
+@@ -2000,7 +3042,7 @@ PLACE_SDRAM_DATA MenuItem* paramShortcutsForKitGlobalFX[][kDisplayHeight] = {
      {nullptr,                 nullptr,                 nullptr,                        nullptr,                        nullptr,                     nullptr,                nullptr,                  nullptr                            },
      {nullptr,                 nullptr,                 nullptr,                        nullptr,                        nullptr,                     nullptr,                nullptr,                  nullptr                            },
      {nullptr,                 nullptr,                 nullptr,                        nullptr,                        nullptr,                     nullptr,                nullptr,                  nullptr             				 },
@@ -28942,7 +29357,7 @@ index 7bbd559f6..a1ba0a3bd 100644
      {nullptr,              	 nullptr,                 nullptr,                        nullptr,                        nullptr,                     &threshold,             nullptr,                  nullptr                            },
      {nullptr,                 nullptr,                 nullptr,                        nullptr,                        &globalLPFMorphMenu,         &lpfModeMenu,           &globalLPFResMenu,        &globalLPFFreqMenu                 },
      {nullptr,                 nullptr,                 nullptr,                        nullptr,                        &globalHPFMorphMenu,         &hpfModeMenu,           &globalHPFResMenu,        &globalHPFFreqMenu                 },
-@@ -2024,7 +3000,7 @@ PLACE_SDRAM_BSS deluge::vector<HorizontalMenu*> horizontalMenusChainForSound = {
+@@ -2024,7 +3066,7 @@ PLACE_SDRAM_BSS deluge::vector<HorizontalMenu*> horizontalMenusChainForSound = {
  PLACE_SDRAM_BSS deluge::vector<HorizontalMenu*> horizontalMenusChainForKit = {
  	&kitClipMasterMenu,
  	&globalFiltersMenuGroup, &globalEQMenu, &globalModFXMenu,
@@ -28952,7 +29367,7 @@ index 7bbd559f6..a1ba0a3bd 100644
  	&arpMenuGroupKit, &randomizerMenu
  };
 diff --git a/src/deluge/gui/ui/menus.h b/src/deluge/gui/ui/menus.h
-index 09efdfd62..1e1f3586e 100644
+index 09efdfd62..1f815330b 100644
 --- a/src/deluge/gui/ui/menus.h
 +++ b/src/deluge/gui/ui/menus.h
 @@ -4,6 +4,7 @@
@@ -28988,7 +29403,7 @@ index 09efdfd62..1e1f3586e 100644
  extern gui::menu_item::osc::AudioRecorder sample0RecorderMenu;
  extern gui::menu_item::osc::AudioRecorder sample1RecorderMenu;
  extern gui::menu_item::audio_clip::SampleMarkerEditor audioClipSampleMarkerEditorMenuStart;
-@@ -113,7 +118,42 @@ extern gui::menu_item::source::patched_param::ModulatorLevel modulator1Volume;
+@@ -113,7 +118,46 @@ extern gui::menu_item::source::patched_param::ModulatorLevel modulator1Volume;
  extern MenuItem* midiOrCVParamShortcuts[kDisplayHeight];
  extern MenuItem* gateDrumParamShortcuts[kDisplayHeight];
  extern MenuItem* paramShortcutsForSounds[kDisplayWidth][kDisplayHeight];
@@ -28997,6 +29412,10 @@ index 09efdfd62..1e1f3586e 100644
 +MenuItem* companionSettingItem(int32_t which, int32_t& source);
 +/// In 303 mode, the menu item that takes over a shortcut pad, or nullptr
 +MenuItem* tb303ShortcutAt(int32_t x, int32_t y);
++/// Whether a 303 shortcut pad is one of Shikaka Piranha's (the Devil Fish style controls)
++bool tb303ShikakaPad(int32_t x, int32_t y);
++/// Whether any of a column's pads is a 303 shortcut (kept lit for Pad Guides)
++bool tb303ShortcutColumn(int32_t x);
 +/// Whether a shortcut pad item is the vibrato pad (LFO 1 to pitch)
 +bool isVibratoShortcut(MenuItem const* item);
 +/// The shortcut pad of a 303 mode menu item, if it has one
@@ -29205,7 +29624,7 @@ index c7f05939d..61dfc6092 100644
  
  extern SavePatternUI savePatternUI;
 diff --git a/src/deluge/gui/ui/sound_editor.cpp b/src/deluge/gui/ui/sound_editor.cpp
-index 1cd5b7410..3a18f7210 100644
+index 1cd5b7410..dc4eaa120 100644
 --- a/src/deluge/gui/ui/sound_editor.cpp
 +++ b/src/deluge/gui/ui/sound_editor.cpp
 @@ -2,7 +2,10 @@
@@ -29315,15 +29734,14 @@ index 1cd5b7410..3a18f7210 100644
  	if (should_render_shortcut_overlay()) {
  		*cols = 0xFFFFFFFF;
  		*rows = 0;
-@@ -497,6 +558,15 @@ bool SoundEditor::getGreyoutColsAndRows(uint32_t* cols, uint32_t* rows) {
+@@ -497,6 +558,14 @@ bool SoundEditor::getGreyoutColsAndRows(uint32_t* cols, uint32_t* rows) {
  		}
  		else {
  			*cols = 0xFFFFFFFE;
 +			// Pad Guides: the drum synth layout's columns stay lit, the glow greys their empty pads itself
 +			if (const Sound* glowSound = InstrumentClipView::padGuidesGlowSound(); glowSound != nullptr) {
-+				const auto engine = glowSound->sources[0].drumPatch().engine();
 +				for (int32_t x = 0; x < kDisplayWidth; x++) {
-+					if (drumLayoutColumn(engine, x)) {
++					if (InstrumentClipView::padGuidesColumn(glowSound, x)) {
 +						*cols &= ~(1u << (kDisplayWidth + kSideBarWidth - 1 - x));
 +					}
 +				}
@@ -29331,7 +29749,7 @@ index 1cd5b7410..3a18f7210 100644
  		}
  		break;
  	case UIType::PERFORMANCE:
-@@ -1010,9 +1080,15 @@ ActionResult SoundEditor::exitCompletely() {
+@@ -1010,9 +1079,15 @@ ActionResult SoundEditor::exitCompletely() {
  
  bool SoundEditor::findPatchedParam(int32_t paramLookingFor, int32_t* xout, int32_t* yout, bool* isSecondLayerParamOut) {
  	bool found = false;
@@ -29348,7 +29766,7 @@ index 1cd5b7410..3a18f7210 100644
  				*isSecondLayerParamOut = false;
  				*xout = x;
  				*yout = y;
-@@ -1065,6 +1141,17 @@ void SoundEditor::updateSourceBlinks(MenuItem* currentItem) {
+@@ -1065,6 +1140,17 @@ void SoundEditor::updateSourceBlinks(MenuItem* currentItem) {
  
  void SoundEditor::setupShortcutsBlinkFromTable(MenuItem const* const currentItem,
                                                 MenuItem const* const items[kDisplayWidth][kDisplayHeight]) {
@@ -29366,7 +29784,7 @@ index 1cd5b7410..3a18f7210 100644
  	for (auto x = 0; x < kDisplayWidth; ++x) {
  		for (auto y = 0; y < kDisplayHeight; ++y) {
  			if (items[x][y] == currentItem) {
-@@ -1149,14 +1236,20 @@ void SoundEditor::updatePadLightsFor(MenuItem* currentItem) {
+@@ -1149,14 +1235,20 @@ void SoundEditor::updatePadLightsFor(MenuItem* currentItem) {
  			}
  
  			// First, see if there's a shortcut for the actual MenuItem we're currently on
@@ -29389,7 +29807,7 @@ index 1cd5b7410..3a18f7210 100644
  						if (x == 10 && y < 6 && editingReverbSidechain()) {
  							goto stopThat;
  						}
-@@ -1468,7 +1561,7 @@ std::tuple<MenuItem*, bool> SoundEditor::get_basic_shortcut_action(int32_t x, in
+@@ -1468,7 +1560,7 @@ std::tuple<MenuItem*, bool> SoundEditor::get_basic_shortcut_action(int32_t x, in
  		}
  	}
  	else if (not editingNothing()) {
@@ -29398,7 +29816,7 @@ index 1cd5b7410..3a18f7210 100644
  		do_sound_checks = true;
  	}
  	return {item, do_sound_checks};
-@@ -1476,7 +1569,119 @@ std::tuple<MenuItem*, bool> SoundEditor::get_basic_shortcut_action(int32_t x, in
+@@ -1476,7 +1568,119 @@ std::tuple<MenuItem*, bool> SoundEditor::get_basic_shortcut_action(int32_t x, in
  
  static const uint32_t shortcutPadUIModes[] = {UI_MODE_AUDITIONING, UI_MODE_HOLDING_AFFECT_ENTIRE_IN_SOUND_EDITOR, 0};
  
@@ -29518,7 +29936,7 @@ index 1cd5b7410..3a18f7210 100644
  	// a bunch of other views call this, in which case we actually want to know if we *would* edit kit affect entire
  	// if we were to open a menu. There's a weird edge case in kits otherwise where trying to open a kit param that
  	// doesn't exist in the current selected drum row (like if a filter is off or different modfx) otherwise
-@@ -1614,10 +1819,17 @@ ActionResult SoundEditor::potentialShortcutPadAction(int32_t x, int32_t y, bool
+@@ -1614,10 +1818,17 @@ ActionResult SoundEditor::potentialShortcutPadAction(int32_t x, int32_t y, bool
  			        (x == 15 && y >= 1 && y <= 3))) {
  				//< randomizer shortcuts
  
@@ -29537,7 +29955,7 @@ index 1cd5b7410..3a18f7210 100644
  
  				// Replace the current shortcut with a second layer shortcut if the pad was pressed twice
  				secondLayerShortcutsToggled =
-@@ -1626,7 +1838,7 @@ ActionResult SoundEditor::potentialShortcutPadAction(int32_t x, int32_t y, bool
+@@ -1626,7 +1837,7 @@ ActionResult SoundEditor::potentialShortcutPadAction(int32_t x, int32_t y, bool
  				        ? !secondLayerShortcutsToggled
  				        : false;
  
@@ -29546,7 +29964,7 @@ index 1cd5b7410..3a18f7210 100644
  					if (const auto secondLayerItem = paramShortcutsForSoundsSecondLayer[x][y];
  					    secondLayerItem != nullptr) {
  						item = secondLayerItem;
-@@ -1634,6 +1846,19 @@ ActionResult SoundEditor::potentialShortcutPadAction(int32_t x, int32_t y, bool
+@@ -1634,6 +1845,19 @@ ActionResult SoundEditor::potentialShortcutPadAction(int32_t x, int32_t y, bool
  				}
  			}
  		}
@@ -29566,7 +29984,7 @@ index 1cd5b7410..3a18f7210 100644
  
  		if (item) {
  			if (item == comingSoonMenu) {
-@@ -1658,7 +1883,11 @@ ActionResult SoundEditor::potentialShortcutPadAction(int32_t x, int32_t y, bool
+@@ -1658,7 +1882,11 @@ ActionResult SoundEditor::potentialShortcutPadAction(int32_t x, int32_t y, bool
  
  			// Special shortcut for Note Row Editor menu: [audition pad] + [sequence direction pad]
  			Clip* currentClip = getCurrentClip();
@@ -29579,7 +29997,7 @@ index 1cd5b7410..3a18f7210 100644
  			    && runtimeFeatureSettings.get(HorizontalMenus) == On
  			    && instrumentClipView.getNumNoteRowsAuditioning() == 1) {
  
-@@ -1675,6 +1904,18 @@ ActionResult SoundEditor::potentialShortcutPadAction(int32_t x, int32_t y, bool
+@@ -1675,6 +1903,18 @@ ActionResult SoundEditor::potentialShortcutPadAction(int32_t x, int32_t y, bool
  			if (!setupSuccess && item == &modulator0Volume && currentSource->oscType == OscType::DX7) {
  				item = &dxParam;
  				setupSuccess = setup(currentClip, item, thingIndex);
@@ -29598,7 +30016,7 @@ index 1cd5b7410..3a18f7210 100644
  			}
  
  			if (!setupSuccess) {
-@@ -1682,6 +1923,12 @@ ActionResult SoundEditor::potentialShortcutPadAction(int32_t x, int32_t y, bool
+@@ -1682,6 +1922,12 @@ ActionResult SoundEditor::potentialShortcutPadAction(int32_t x, int32_t y, bool
  			}
  
  			enterOrUpdateSoundEditor(on);
@@ -29611,7 +30029,7 @@ index 1cd5b7410..3a18f7210 100644
  		}
  	}
  
-@@ -1727,13 +1974,19 @@ ActionResult SoundEditor::padAction(int32_t x, int32_t y, int32_t on) {
+@@ -1727,13 +1973,19 @@ ActionResult SoundEditor::padAction(int32_t x, int32_t y, int32_t on) {
  		return ActionResult::REMIND_ME_OUTSIDE_CARD_ROUTINE;
  	}
  
@@ -29636,7 +30054,7 @@ index 1cd5b7410..3a18f7210 100644
  	}
  
  	if (rootUI == &keyboardScreen) {
-@@ -2094,7 +2347,10 @@ doMIDIOrCV:
+@@ -2094,7 +2346,10 @@ doMIDIOrCV:
  
  	// This isn't a very nice solution, but we have to set currentParamManager before calling
  	// checkPermissionToBeginSession(), because in a minority of cases, like "patch cable strength" / "modulation
@@ -29648,7 +30066,7 @@ index 1cd5b7410..3a18f7210 100644
  	currentParamManager = newParamManager;
  	// And we also have to set currentModControllable before focusing on the child item in a horizontal menu
  	currentModControllable = newModControllable;
-@@ -2112,6 +2368,10 @@ doMIDIOrCV:
+@@ -2112,6 +2367,10 @@ doMIDIOrCV:
  	    horizontal_menu_child->checkPermissionToBeginSession(newModControllable, sourceIndex, &newRange);
  
  	if (result == MenuPermission::NO) {
@@ -29659,7 +30077,7 @@ index 1cd5b7410..3a18f7210 100644
  		display->displayPopup(deluge::l10n::get(deluge::l10n::String::STRING_FOR_PARAMETER_NOT_APPLICABLE));
  		return false;
  	}
-@@ -2170,6 +2430,7 @@ doMIDIOrCV:
+@@ -2170,6 +2429,7 @@ doMIDIOrCV:
  	navigationDepth = 0;
  	shouldGoUpOneLevelOnBegin = false;
  	menuItemNavigationRecord[navigationDepth] = newItem;
@@ -30414,7 +30832,7 @@ index 663b5da50..8b06dfd4d 100644
  	                                          int32_t numParams);
  	void getLastSelectedNonGlobalParamArrayPosition(Clip* clip);
 diff --git a/src/deluge/gui/views/instrument_clip_view.cpp b/src/deluge/gui/views/instrument_clip_view.cpp
-index 75e1a7340..4c5096bad 100644
+index 75e1a7340..2158317cd 100644
 --- a/src/deluge/gui/views/instrument_clip_view.cpp
 +++ b/src/deluge/gui/views/instrument_clip_view.cpp
 @@ -17,15 +17,22 @@
@@ -30867,7 +31285,7 @@ index 75e1a7340..4c5096bad 100644
  void InstrumentClipView::doubleClipLengthAction() {
  
  	// If too big...
-@@ -1768,13 +1968,432 @@ bool InstrumentClipView::createNewInstrument(OutputType newOutputType, bool is_d
+@@ -1768,13 +1968,463 @@ bool InstrumentClipView::createNewInstrument(OutputType newOutputType, bool is_d
  
  			ModelStackWithNoteRow* modelStackWithNoteRow = modelStack->addNoteRow(0, noteRow);
  
@@ -30967,26 +31385,36 @@ index 75e1a7340..4c5096bad 100644
 +struct PadGuidesGlowState {
 +	const Sound* sound; ///< Compared, never read: nullptr while nothing glows
 +	deluge::dsp::drum_synth::Engine engine;
++	bool tb303;       ///< A 303's pads (tb303ShortcutAt), not a drum synth layout
 +	bool overOverlay; ///< Drawn over the SHIFT shortcut overlay, not over the clip
 +	bool onPads;      ///< Drawn in the image the pads show, not in a transition's store
 +	uint8_t level;    ///< The pulse level the pads were last drawn at
 +	RGB glow;
++	RGB altGlow;                             ///< On a 303, Shikaka Piranha's pads
 +	uint16_t pads[kDisplayHeight];           ///< Bit x of pads[y]: that pad glows
++	uint16_t alt[kDisplayHeight];            ///< Bit x of alt[y]: that pad glows altGlow
 +	RGB base[kDisplayHeight][kDisplayWidth]; ///< What is under each glowing pad
 +};
 +PLACE_SDRAM_BSS PadGuidesGlowState padGuidesGlow;
 +
 +/// A glowing pad at one point of the pulse. Over the shortcut overlay the pad is all glow, dim to full. Over the clip
 +/// the glow fades in and out of what is on the pad, so notes still show.
-+RGB padGuidesPulseColour(const PadGuidesGlowState& state, RGB base) {
++RGB padGuidesPulseColour(const PadGuidesGlowState& state, RGB base, bool alt = false) {
++	const RGB glow = alt ? state.altGlow : state.glow;
 +	if (state.overOverlay) {
-+		return state.glow.adjust(state.level, 1);
++		return glow.adjust(state.level, 1);
 +	}
-+	return RGB::blend(state.glow, base, state.level * 180); // 14% to 70% glow
++	return RGB::blend(glow, base, state.level * 180); // 14% to 70% glow
++}
++
++/// Whether a pad holds one of a Pad Guides sound's controls: a drum synth's layout pads, or a 303's
++bool padGuidesPad(bool tb303, deluge::dsp::drum_synth::Engine engine, int32_t x, int32_t y) {
++	return tb303 ? tb303ShortcutAt(x, y) != nullptr : drumLayoutItemAt(engine, x, y) != nullptr;
 +}
 +
 +/// Pad Guides: while SHIFT is held on a drum synth (the synth, or the kit's selected row), the pads of its layout glow
-+/// and pulse: soft pink on a drum engine, purple on a synth engine (RINGS, BROPHET, BRUNO106). The pulse is the one a
++/// and pulse: soft pink on a drum engine, purple on a synth engine (RINGS, BROPHET, BRUNO106) and on a 303, whose
++/// Shikaka Piranha pads glow Bribery pink. The pulse is the one a
 +/// synth track's section pad has in song view (see beatPulseBrightness), and tells these pads from the stock shortcut
 +/// colours when the SHIFT shortcut overlay is on: there the glow is drawn over the overlay (overOverlay) and left out
 +/// of its greyout (see isPadGuidesGlowPad). With no overlay it is blended over the clip.
@@ -31002,11 +31430,14 @@ index 75e1a7340..4c5096bad 100644
 +	constexpr int32_t kFullGreyout = 6500000;
 +	constexpr RGB kDrumGlow{255, 40, 90};
 +	constexpr RGB kSynthGlow{150, 40, 255};
++	constexpr RGB kShikakaGlow{255, 31, 214};
 +	const auto engine = sound->sources[0].drumPatch().engine();
-+	const bool sameAsBefore = state.sound == sound && state.engine == engine && state.overOverlay == overOverlay
-+	                          && state.onPads == (image == PadLEDs::image);
++	const bool tb303 = sound->isTb303();
++	const bool sameAsBefore = state.sound == sound && state.engine == engine && state.tb303 == tb303
++	                          && state.overOverlay == overOverlay && state.onPads == (image == PadLEDs::image);
 +	if (!sameAsBefore) {
 +		memset(state.pads, 0, sizeof(state.pads));
++		memset(state.alt, 0, sizeof(state.alt));
 +	}
 +	// Rows drawn on their own join the pulse where the other rows are
 +	if (!sameAsBefore || (whichRows & kAllRows) == kAllRows) {
@@ -31014,27 +31445,37 @@ index 75e1a7340..4c5096bad 100644
 +	}
 +	state.sound = sound;
 +	state.engine = engine;
++	state.tb303 = tb303;
 +	state.overOverlay = overOverlay;
 +	state.onPads = image == PadLEDs::image;
-+	state.glow = isSynthLayout(engine) ? kSynthGlow : kDrumGlow;
++	state.glow = (tb303 || isSynthLayout(engine)) ? kSynthGlow : kDrumGlow;
++	state.altGlow = kShikakaGlow;
 +	// In the sound editor the layout's columns are left out of its greyout (see SoundEditor::getGreyoutColsAndRows),
 +	// so grey their empty pads without a setting here, as the rest of the grid is. The overlay greys every pad itself.
 +	const bool greyEmptyPads = !overOverlay && getCurrentUI() == &soundEditor;
 +	for (int32_t x = 0; x < kDisplayWidth; x++) {
-+		if (!drumLayoutColumn(engine, x)) {
++		if (!InstrumentClipView::padGuidesColumn(sound, x)) {
 +			continue;
 +		}
 +		for (int32_t y = 0; y < kDisplayHeight; y++) {
 +			if (!(whichRows & (1 << y))) {
 +				continue;
 +			}
-+			if (drumLayoutItemAt(engine, x, y) != nullptr) {
++			if (padGuidesPad(tb303, engine, x, y)) {
++				const bool alt = tb303 && tb303ShikakaPad(x, y);
 +				state.base[y][x] = overOverlay ? deluge::gui::colours::black : image[y][x];
 +				state.pads[y] |= (1 << x);
-+				image[y][x] = padGuidesPulseColour(state, state.base[y][x]);
++				if (alt) {
++					state.alt[y] |= (1 << x);
++				}
++				else {
++					state.alt[y] &= ~(1 << x);
++				}
++				image[y][x] = padGuidesPulseColour(state, state.base[y][x], alt);
 +			}
 +			else {
 +				state.pads[y] &= ~(1 << x);
++				state.alt[y] &= ~(1 << x);
 +				if (greyEmptyPads) {
 +					image[y][x] = image[y][x].greyOut(kFullGreyout);
 +				}
@@ -31043,6 +31484,13 @@ index 75e1a7340..4c5096bad 100644
 +	}
 +}
 +} // namespace
++
++bool InstrumentClipView::padGuidesColumn(const Sound* sound, int32_t x) {
++	if (sound->isTb303()) {
++		return tb303ShortcutColumn(x);
++	}
++	return drumLayoutColumn(sound->sources[0].drumPatch().engine(), x);
++}
 +
 +void InstrumentClipView::renderPadGuidesGlow(uint32_t whichRows, RGB image[][kDisplayWidth + kSideBarWidth]) {
 +	renderDrumSynthShiftGlow(whichRows, image, true);
@@ -31078,8 +31526,8 @@ index 75e1a7340..4c5096bad 100644
 +	if (sound != state.sound || sound->sources[0].drumPatch().engine() != state.engine) {
 +		return;
 +	}
-+	// The layouts sit in columns 2 to 5: two column messages
-+	if (uartGetTxBufferSpace(UART_ITEM_PIC_PADS) <= kNumBytesInColUpdateMessage * 3) {
++	// The layouts sit in columns 2 to 5: two column messages. A 303's pads reach four column pairs.
++	if (uartGetTxBufferSpace(UART_ITEM_PIC_PADS) <= kNumBytesInColUpdateMessage * (state.tb303 ? 5 : 3)) {
 +		return;
 +	}
 +	lastTime = AudioEngine::audioSampleTimer;
@@ -31095,7 +31543,8 @@ index 75e1a7340..4c5096bad 100644
 +		for (int32_t y = 0; y < kDisplayHeight; y++) {
 +			for (int32_t x = pair; x < pair + 2; x++) {
 +				if ((state.pads[y] & (1 << x)) != 0) {
-+					PadLEDs::image[y][x] = padGuidesPulseColour(state, state.base[y][x]);
++					PadLEDs::image[y][x] =
++					    padGuidesPulseColour(state, state.base[y][x], (state.alt[y] & (1 << x)) != 0);
 +					any = true;
 +				}
 +			}
@@ -31134,7 +31583,7 @@ index 75e1a7340..4c5096bad 100644
 +		return nullptr;
 +	}
 +	const Sound* sound = soundEditor.shortcutSound();
-+	return isDrumSynth(sound) ? sound : nullptr;
++	return (isDrumSynth(sound) || (sound != nullptr && sound->isTb303())) ? sound : nullptr;
 +}
 +
 +bool InstrumentClipView::createNewDrumSynthKit(deluge::dsp::drum_synth::PresetKit type) {
@@ -31304,7 +31753,7 @@ index 75e1a7340..4c5096bad 100644
  }
  
  bool InstrumentClipView::changeOutputType(OutputType newOutputType) {
-@@ -1784,6 +2403,11 @@ bool InstrumentClipView::changeOutputType(OutputType newOutputType) {
+@@ -1784,6 +2434,11 @@ bool InstrumentClipView::changeOutputType(OutputType newOutputType) {
  	}
  
  	if (InstrumentClipMinder::changeOutputType(newOutputType)) {
@@ -31316,7 +31765,7 @@ index 75e1a7340..4c5096bad 100644
  		recalculateColours();
  		uiNeedsRendering(getRootUI());
  		return true;
-@@ -1796,6 +2420,21 @@ void InstrumentClipView::selectEncoderAction(int8_t offset) {
+@@ -1796,6 +2451,21 @@ void InstrumentClipView::selectEncoderAction(int8_t offset) {
  
  	exitedShortcutOverview = true;
  	uiNeedsRendering(this);
@@ -31338,7 +31787,7 @@ index 75e1a7340..4c5096bad 100644
  	// User may be trying to edit noteCode...
  	if (currentUIMode == UI_MODE_AUDITIONING) {
  		if (Buttons::isButtonPressed(deluge::hid::button::SELECT_ENC)) {
-@@ -1883,6 +2522,9 @@ const uint32_t auditionPadActionUIModes[] = {UI_MODE_AUDITIONING,
+@@ -1883,6 +2553,9 @@ const uint32_t auditionPadActionUIModes[] = {UI_MODE_AUDITIONING,
                                               UI_MODE_HOLDING_LOAD_BUTTON,
                                               0};
  
@@ -31348,7 +31797,7 @@ index 75e1a7340..4c5096bad 100644
  ActionResult InstrumentClipView::padAction(int32_t x, int32_t y, int32_t velocity) {
  
  	// Drum Randomizer
-@@ -1900,6 +2542,22 @@ ActionResult InstrumentClipView::padAction(int32_t x, int32_t y, int32_t velocit
+@@ -1900,6 +2573,22 @@ ActionResult InstrumentClipView::padAction(int32_t x, int32_t y, int32_t velocit
  		}
  	}
  
@@ -31371,7 +31820,7 @@ index 75e1a7340..4c5096bad 100644
  	// Edit pad action...
  	if (x < kDisplayWidth) {
  		if (sdRoutineLock) {
-@@ -2132,19 +2790,24 @@ ActionResult InstrumentClipView::potentiallyRandomizeDrumSample(Kit* kit, Drum*
+@@ -2132,19 +2821,24 @@ ActionResult InstrumentClipView::potentiallyRandomizeDrumSample(Kit* kit, Drum*
  	if (path == &nothing) {
  		return ActionResult::NOT_DEALT_WITH;
  	}
@@ -31401,7 +31850,7 @@ index 75e1a7340..4c5096bad 100644
  
  	// Select random audio file from directory
  	int32_t fileCount = 0;
-@@ -2164,10 +2827,7 @@ ActionResult InstrumentClipView::potentiallyRandomizeDrumSample(Kit* kit, Drum*
+@@ -2164,10 +2858,7 @@ ActionResult InstrumentClipView::potentiallyRandomizeDrumSample(Kit* kit, Drum*
  		soundDrum->killAllVoices();
  
  		afh->setAudioFile(nullptr);
@@ -31413,7 +31862,7 @@ index 75e1a7340..4c5096bad 100644
  		afh->filePath.concatenate("/");
  		afh->filePath.concatenate(chosenFilename);
  		afh->loadFile(false, true, true, 1, nullptr, false);
-@@ -2179,7 +2839,6 @@ ActionResult InstrumentClipView::potentiallyRandomizeDrumSample(Kit* kit, Drum*
+@@ -2179,7 +2870,6 @@ ActionResult InstrumentClipView::potentiallyRandomizeDrumSample(Kit* kit, Drum*
  		}
  		soundDrum->drumName = chosenFilename;
  		kit->beenEdited();
@@ -31421,7 +31870,7 @@ index 75e1a7340..4c5096bad 100644
  
  		// we've randomized a drum sample
  		return ActionResult::ACTIONED_AND_CAUSED_CHANGE;
-@@ -2607,9 +3266,21 @@ void InstrumentClipView::editPadAction(bool state, uint8_t yDisplay, uint8_t xDi
+@@ -2607,9 +3297,21 @@ void InstrumentClipView::editPadAction(bool state, uint8_t yDisplay, uint8_t xDi
  					numEditPadPressesPerNoteRowOnScreen[yDisplay]++;
  					enterUIMode(UI_MODE_NOTES_PRESSED);
  
@@ -31443,7 +31892,7 @@ index 75e1a7340..4c5096bad 100644
  						// If we're cross-screen-editing, create other corresponding notes too
  						if (clip->wrapEditing) {
  							Error error = noteRow->addCorrespondingNotes(
-@@ -2631,10 +3302,10 @@ void InstrumentClipView::editPadAction(bool state, uint8_t yDisplay, uint8_t xDi
+@@ -2631,10 +3333,10 @@ void InstrumentClipView::editPadAction(bool state, uint8_t yDisplay, uint8_t xDi
  
  					// Can only set the mod region after setting the selected drum! Otherwise the params' currentValues
  					// don't end up right
@@ -31458,7 +31907,7 @@ index 75e1a7340..4c5096bad 100644
  
  					// Now that we're holding a note down, get set up for if the user wants to edit its MPE values.
  					for (int32_t t = 0; t < MPE_RECORD_LENGTH_FOR_NOTE_EDITING; t++) {
-@@ -2700,8 +3371,27 @@ void InstrumentClipView::editPadAction(bool state, uint8_t yDisplay, uint8_t xDi
+@@ -2700,8 +3402,27 @@ void InstrumentClipView::editPadAction(bool state, uint8_t yDisplay, uint8_t xDi
  
  				int32_t wrapEditLevel = clip->getWrapEditLevel();
  
@@ -31488,7 +31937,7 @@ index 75e1a7340..4c5096bad 100644
  
  				noteRow->clearMPEUpUntilNextNote(modelStackWithNoteRow, squareStart, wrapEditLevel, true);
  
-@@ -2775,6 +3465,10 @@ void InstrumentClipView::endAllEditPadPresses() {
+@@ -2775,6 +3496,10 @@ void InstrumentClipView::endAllEditPadPresses() {
  
  void InstrumentClipView::checkIfAllEditPadPressesEnded(bool mayRenderSidebar) {
  	if (numEditPadPresses == 0) {
@@ -31499,7 +31948,7 @@ index 75e1a7340..4c5096bad 100644
  		view.setModRegion();
  		exitUIMode(UI_MODE_NOTES_PRESSED);
  		actionLogger.closeAction(ActionType::NOTE_EDIT);
-@@ -3704,6 +4398,10 @@ ModelStackWithNoteRow* InstrumentClipView::get_note_edit_row(ModelStackWithTimel
+@@ -3704,6 +4429,10 @@ ModelStackWithNoteRow* InstrumentClipView::get_note_edit_row(ModelStackWithTimel
  }
  
  bool InstrumentClipView::enterNoteEditor() {
@@ -31510,7 +31959,7 @@ index 75e1a7340..4c5096bad 100644
  	// check if you're holding one or more notes and we have a valid left-most note pressed
  	if (numEditPadPresses > 0 && getLeftMostNotePressed()) {
  		dontDeleteNotesOnDepress();
-@@ -3872,6 +4570,10 @@ ActionResult InstrumentClipView::handleNoteEditorButtonAction(deluge::hid::Butto
+@@ -3872,6 +4601,10 @@ ActionResult InstrumentClipView::handleNoteEditorButtonAction(deluge::hid::Butto
  
  // if you've selected a single note row and pressed the select encoder, you can enter the note row editor menu
  bool InstrumentClipView::enterNoteRowEditor() {
@@ -31521,7 +31970,7 @@ index 75e1a7340..4c5096bad 100644
  	if (getNumNoteRowsAuditioning() == 1) {
  		InstrumentClip* clip = getCurrentInstrumentClip();
  
-@@ -4957,6 +5659,25 @@ void InstrumentClipView::sendAuditionNote(bool on, uint8_t yDisplay, uint8_t vel
+@@ -4957,6 +5690,25 @@ void InstrumentClipView::sendAuditionNote(bool on, uint8_t yDisplay, uint8_t vel
  	else {
  		int32_t yNote = getCurrentInstrumentClip()->getYNoteFromYDisplay(yDisplay, currentSong);
  
@@ -31547,7 +31996,7 @@ index 75e1a7340..4c5096bad 100644
  		if (on) {
  			((MelodicInstrument*)instrument)
  			    ->beginAuditioningForNote(modelStack, yNote, velocity, zeroMPEValues, MIDI_CHANNEL_NONE,
-@@ -5198,6 +5919,12 @@ void InstrumentClipView::setSelectedDrum(Drum* drum, bool shouldRedrawStuff, Kit
+@@ -5198,6 +5950,12 @@ void InstrumentClipView::setSelectedDrum(Drum* drum, bool shouldRedrawStuff, Kit
  		}
  	}
  
@@ -31560,7 +32009,7 @@ index 75e1a7340..4c5096bad 100644
  	if (shouldRedrawStuff) {
  		// make sure the clip we're displaying actually belongs to this kit
  		// if you selected a clip and then sent a midi note to a kit that is part of a different clip, well
-@@ -5420,6 +6147,11 @@ Drum* InstrumentClipView::getAuditionedDrum(int32_t velocity, int32_t yDisplay,
+@@ -5420,6 +6178,11 @@ Drum* InstrumentClipView::getAuditionedDrum(int32_t velocity, int32_t yDisplay,
  						AudioEngine::mustUpdateReverbParamsBeforeNextRender = true;
  					}
  				}
@@ -31572,7 +32021,7 @@ index 75e1a7340..4c5096bad 100644
  				if (display->haveOLED()) {
  					deluge::hid::display::OLED::removePopup();
  				}
-@@ -5642,7 +6374,7 @@ void InstrumentClipView::potentiallyRefreshNoteRowMenu() {
+@@ -5642,7 +6405,7 @@ void InstrumentClipView::potentiallyRefreshNoteRowMenu() {
  // sub-function of AuditionPadAction
  // pad is released, end previous audition pad press
  void InstrumentClipView::finishAuditioningRow(int32_t yDisplay, ModelStackWithNoteRow* modelStack,
@@ -31581,7 +32030,7 @@ index 75e1a7340..4c5096bad 100644
  	if (auditionPadIsPressed[yDisplay]) {
  		bool auditionNoteWasSounding = lastAuditionedVelocityOnScreen[yDisplay] != 255;
  		auditionPadIsPressed[yDisplay] = 0;
-@@ -5657,8 +6389,8 @@ void InstrumentClipView::finishAuditioningRow(int32_t yDisplay, ModelStackWithNo
+@@ -5657,8 +6420,8 @@ void InstrumentClipView::finishAuditioningRow(int32_t yDisplay, ModelStackWithNo
  			sendAuditionNote(false, yDisplay, 64, 0);
  		}
  	}
@@ -31592,7 +32041,7 @@ index 75e1a7340..4c5096bad 100644
  	actionLogger.closeAction(ActionType::EUCLIDEAN_NUM_EVENTS_EDIT);
  	actionLogger.closeAction(ActionType::NOTEROW_ROTATE);
  }
-@@ -6312,6 +7044,11 @@ drawNormally:
+@@ -6312,6 +7075,11 @@ drawNormally:
  			}
  
  			NoteRow* noteRow = getCurrentInstrumentClip()->getNoteRowOnScreen(yDisplay, currentSong);
@@ -31604,7 +32053,7 @@ index 75e1a7340..4c5096bad 100644
  			if (noteRow != nullptr && noteRow->drum != nullptr && noteRow->drum == getCurrentKit()->selectedDrum) {
  
  				int32_t totalColour =
-@@ -6415,13 +7152,17 @@ ActionResult InstrumentClipView::verticalEncoderAction(int32_t offset, bool inCa
+@@ -6415,13 +7183,17 @@ ActionResult InstrumentClipView::verticalEncoderAction(int32_t offset, bool inCa
  	// If encoder button pressed
  	else if (Buttons::isButtonPressed(deluge::hid::button::Y_ENC)) {
  		// User may be trying to move a noteCode...
@@ -31623,7 +32072,7 @@ index 75e1a7340..4c5096bad 100644
  			editNoteRepeat(offset);
  		}
  
-@@ -6437,6 +7178,13 @@ ActionResult InstrumentClipView::verticalEncoderAction(int32_t offset, bool inCa
+@@ -6437,6 +7209,13 @@ ActionResult InstrumentClipView::verticalEncoderAction(int32_t offset, bool inCa
  		commandShiftColour(offset);
  	}
  
@@ -31637,7 +32086,7 @@ index 75e1a7340..4c5096bad 100644
  	// If neither button is pressed, we'll do vertical scrolling
  	else {
  		if (isUIModeWithinRange(verticalScrollUIModes)) {
-@@ -6720,6 +7468,11 @@ shiftAllColour:
+@@ -6720,6 +7499,11 @@ shiftAllColour:
  static const uint32_t noteNudgeUIModes[] = {UI_MODE_NOTES_PRESSED, UI_MODE_HOLDING_HORIZONTAL_ENCODER_BUTTON, 0};
  
  ActionResult InstrumentClipView::horizontalEncoderAction(int32_t offset) {
@@ -31649,7 +32098,7 @@ index 75e1a7340..4c5096bad 100644
  	exitedShortcutOverview = true;
  	uiNeedsRendering(this);
  	if (sdRoutineLock) {
-@@ -6849,8 +7602,8 @@ void InstrumentClipView::commandStartQuantize(int8_t offset, NudgeMode mode) {
+@@ -6849,8 +7633,8 @@ void InstrumentClipView::commandStartQuantize(int8_t offset, NudgeMode mode) {
  
  ActionResult InstrumentClipView::commandStopQuantize(int32_t y) {
  	ActionResult res;
@@ -31660,7 +32109,7 @@ index 75e1a7340..4c5096bad 100644
  		InstrumentClip* clip = getCurrentInstrumentClip();
  		Output* output = clip->output;
  		OutputType outputType = output->type;
-@@ -7383,7 +8136,7 @@ abandonModRegion:
+@@ -7383,7 +8167,7 @@ abandonModRegion:
  		// view.setModRegion(newPos, max((uint32_t)distanceToNextNote + lastNote->pos - firstNote->pos,
  		// squareWidth));
  		// // This is what happens with initial press, kinda different...
@@ -31669,7 +32118,7 @@ index 75e1a7340..4c5096bad 100644
  	}
  
  	uiNeedsRendering(this, 0xFFFFFFFF, 0);
-@@ -7408,13 +8161,20 @@ void InstrumentClipView::graphicsRoutine() {
+@@ -7408,13 +8192,20 @@ void InstrumentClipView::graphicsRoutine() {
  		return;
  	}
  
@@ -31691,7 +32140,7 @@ index 75e1a7340..4c5096bad 100644
  	                           || currentUIMode == UI_MODE_EXPLODE_ANIMATION
  	                           || currentUIMode == UI_MODE_IMPLODE_ANIMATION || playbackHandler.ticksLeftInCountIn);
  
-@@ -7587,6 +8347,21 @@ void InstrumentClipView::notifyPlaybackBegun() {
+@@ -7587,6 +8378,21 @@ void InstrumentClipView::notifyPlaybackBegun() {
  bool InstrumentClipView::renderMainPads(uint32_t whichRows, RGB image[][kDisplayWidth + kSideBarWidth],
                                          uint8_t occupancyMask[][kDisplayWidth + kSideBarWidth],
                                          bool drawUndefinedArea) {
@@ -31713,7 +32162,7 @@ index 75e1a7340..4c5096bad 100644
  	if (!image) {
  		return true;
  	}
-@@ -7596,14 +8371,23 @@ bool InstrumentClipView::renderMainPads(uint32_t whichRows, RGB image[][kDisplay
+@@ -7596,14 +8402,23 @@ bool InstrumentClipView::renderMainPads(uint32_t whichRows, RGB image[][kDisplay
  	}
  
  	if (maybeRenderShortcutsOverview(whichRows, image, occupancyMask, drawUndefinedArea)) {
@@ -31737,7 +32186,7 @@ index 75e1a7340..4c5096bad 100644
  	PadLEDs::renderingLock = false;
  
  	return true;
-@@ -7646,6 +8430,9 @@ void InstrumentClipView::performActualRender(uint32_t whichRows, RGB* image,
+@@ -7646,6 +8461,9 @@ void InstrumentClipView::performActualRender(uint32_t whichRows, RGB* image,
  				                   occupancyMaskOfRow, true, modelStackWithNoteRow->getLoopLength(),
  				                   clip->allowNoteTails(modelStackWithNoteRow), renderWidth, xScroll, xZoom, 0,
  				                   renderWidth, false);
@@ -31747,7 +32196,7 @@ index 75e1a7340..4c5096bad 100644
  			}
  
  			if (drawUndefinedArea) {
-@@ -7694,6 +8481,12 @@ void InstrumentClipView::modEncoderAction(int32_t whichModEncoder, int32_t offse
+@@ -7694,6 +8512,12 @@ void InstrumentClipView::modEncoderAction(int32_t whichModEncoder, int32_t offse
  
  	InstrumentClip* clip = getCurrentInstrumentClip();
  
@@ -31760,7 +32209,7 @@ index 75e1a7340..4c5096bad 100644
  	char modelStackMemory[MODEL_STACK_MAX_SIZE];
  	ModelStack* modelStack = setupModelStackWithSong(modelStackMemory, currentSong);
  
-@@ -8415,3 +9208,380 @@ void InstrumentClipView::blinkSelectedNoteRow(int32_t whichMainRows) {
+@@ -8415,3 +9239,380 @@ void InstrumentClipView::blinkSelectedNoteRow(int32_t whichMainRows) {
  	uiNeedsRendering(getRootUI(), whichMainRows, 0xFFFFFFFF);
  	uiTimerManager.setTimer(TimerName::NOTE_ROW_BLINK, 180);
  }
@@ -32142,7 +32591,7 @@ index 75e1a7340..4c5096bad 100644
 +	}
 +}
 diff --git a/src/deluge/gui/views/instrument_clip_view.h b/src/deluge/gui/views/instrument_clip_view.h
-index 091c51b57..9e23f1bef 100644
+index 091c51b57..1bf013e3d 100644
 --- a/src/deluge/gui/views/instrument_clip_view.h
 +++ b/src/deluge/gui/views/instrument_clip_view.h
 @@ -17,7 +17,10 @@
@@ -32166,7 +32615,7 @@ index 091c51b57..9e23f1bef 100644
  	void enterScaleMode(uint8_t yDisplay = 255);
  	void exitScaleMode();
  	void drawMuteSquare(NoteRow* thisNoteRow, RGB thisImage[], uint8_t thisOccupancyMask[]);
-@@ -223,6 +227,28 @@ public:
+@@ -223,6 +227,31 @@ public:
  	uint32_t getSquareWidth(int32_t square, int32_t effectiveLength);
  	void drawNoteCode(uint8_t yDisplay);
  	bool createNewInstrument(OutputType instrumentType, bool is_fm = false);
@@ -32182,6 +32631,9 @@ index 091c51b57..9e23f1bef 100644
 +	static bool presetKitHasAddedRows(Kit* kit);
 +	/// Pad Guides: the drum synth whose standard layout pads glow right now, or nullptr
 +	static const Sound* padGuidesGlowSound();
++	/// Whether a column holds any of a Pad Guides sound's pads (a drum synth layout's, or a 303's), kept lit in the
++	/// menu
++	static bool padGuidesColumn(const Sound* sound, int32_t x);
 +	/// Pad Guides: draw the glowing pads over an image the sound editor drew (its SHIFT shortcut overlay)
 +	static void renderPadGuidesGlow(uint32_t whichRows, RGB image[][kDisplayWidth + kSideBarWidth]);
 +	/// Pad Guides: whether a pad glows right now. Such a pad is left out of any greyout, so it shows at full
@@ -32195,7 +32647,7 @@ index 091c51b57..9e23f1bef 100644
  	bool changeOutputType(OutputType newOutputType);
  	Sound* getSoundForNoteRow(NoteRow* noteRow, ParamManagerForTimeline** getParamManager);
  	void someAuditioningHasEnded(bool recalculateLastAuditionedNoteOnScreen);
-@@ -311,7 +337,13 @@ public:
+@@ -311,7 +340,13 @@ public:
  	bool handleNoteRowEditorPadAction(int32_t x, int32_t y, int32_t on);
  	bool handleNoteRowEditorMainPadAction(int32_t x, int32_t y, int32_t on);
  	void handleNoteRowEditorAuditionPadAction(int32_t y);
@@ -32210,7 +32662,7 @@ index 091c51b57..9e23f1bef 100644
  	Error pasteNotesFromFile(Deserializer& reader, bool overwriteExisting, bool noScaling, bool previewOnly,
  	                         bool selectedDrumOnly);
  	void patternPreview();
-@@ -351,7 +383,35 @@ public:
+@@ -351,7 +386,35 @@ public:
  
  	ModControllableAudio* getModControllableAudioOrNone() override;
  
@@ -32246,7 +32698,7 @@ index 091c51b57..9e23f1bef 100644
  	bool doneAnyNudgingSinceFirstEditPadPress{};
  	bool offsettingNudgeNumberDisplay{};
  
-@@ -395,11 +455,13 @@ private:
+@@ -395,11 +458,13 @@ private:
  	bool updating_note_pulse_directly = false;
  
  	// note row functions
@@ -34152,10 +34604,10 @@ index 8ba4446a9..b40f41e82 100644
  	NumericLayer* topLayer = nullptr;
  	int8_t nextTransitionDirection = 0;
 diff --git a/src/deluge/hid/hid_sysex.cpp b/src/deluge/hid/hid_sysex.cpp
-index 51a40bfd2..3886d4dcd 100644
+index 51a40bfd2..02630b7d6 100644
 --- a/src/deluge/hid/hid_sysex.cpp
 +++ b/src/deluge/hid/hid_sysex.cpp
-@@ -1,15 +1,74 @@
+@@ -1,15 +1,75 @@
  #include "hid/hid_sysex.h"
 +#include "dsp/drum_synth/drum_synth.h"
 +#include "extern.h"
@@ -34169,6 +34621,7 @@ index 51a40bfd2..3886d4dcd 100644
 +#include "gui/menu_item/sample/start_offset.h"
 +#include "gui/menu_item/selection.h"
 +#include "gui/menu_item/submenu.h"
++#include "gui/menu_item/tb303/settings.h"
 +#include "gui/menu_item/value_scaling.h"
 +#include "gui/ui/browser/browser.h"
 +#include "gui/ui/browser/sample_browser.h"
@@ -34230,7 +34683,7 @@ index 51a40bfd2..3886d4dcd 100644
  #include <cstring>
  
  MIDICable* midiDisplayCable = nullptr;
-@@ -17,6 +76,5672 @@ int32_t midiDisplayUntil = 0;
+@@ -17,6 +77,5752 @@ int32_t midiDisplayUntil = 0;
  uint8_t* oledDeltaImage = nullptr;
  bool oledDeltaForce = true;
  
@@ -35294,6 +35747,28 @@ index 51a40bfd2..3886d4dcd 100644
 +    {4, 5, kTb303SlideParam, deluge::l10n::String::STRING_FOR_TB303_SLIDE},
 +    {2, 5, kTb303DriveParam, deluge::l10n::String::STRING_FOR_TB303_DRIVE},
 +    {2, 6, kTb303AmpDecayParam, deluge::l10n::String::STRING_FOR_TB303_AMP_DECAY},
++    // Shikaka Piranha's
++    {3, 6, kTb303AccentDecayParam, deluge::l10n::String::STRING_FOR_TB303_ACCENT_DECAY},
++    {2, 7, kTb303SoftAttackParam, deluge::l10n::String::STRING_FOR_TB303_SOFT_ATTACK},
++    {3, 4, kTb303TrackingParam, deluge::l10n::String::STRING_FOR_TB303_TRACKING},
++    {3, 3, kTb303FilterFmParam, deluge::l10n::String::STRING_FOR_TB303_FILTER_FM},
++};
++
++/// The 303's Shikaka Piranha switches (group 8), on their pads, as its menu has them
++struct Tb303Switch {
++	uint8_t x;
++	uint8_t y;
++	deluge::gui::menu_item::tb303::FishSwitch which;
++	deluge::l10n::String name;
++	uint8_t max;
++};
++constexpr Tb303Switch kTb303Switches[] = {
++    {3, 7, deluge::gui::menu_item::tb303::FishSwitch::CLIPPER, deluge::l10n::String::STRING_FOR_TB303_CLIPPER, 2},
++    {3, 1, deluge::gui::menu_item::tb303::FishSwitch::SWEEP, deluge::l10n::String::STRING_FOR_TB303_SWEEP, 2},
++    {3, 0, deluge::gui::menu_item::tb303::FishSwitch::ACCENT_SWEEP, deluge::l10n::String::STRING_FOR_TB303_ACCENT_SWEEP,
++     1},
++    {3, 2, deluge::gui::menu_item::tb303::FishSwitch::HI_RESO, deluge::l10n::String::STRING_FOR_TB303_HI_RESO, 1},
++    {2, 2, deluge::gui::menu_item::tb303::FishSwitch::RANGE, deluge::l10n::String::STRING_FOR_TB303_RANGE, 1},
 +};
 +
 +/// One PARAMS entry. text: what a switch is set to (empty for a knob).
@@ -35527,6 +36002,33 @@ index 51a40bfd2..3886d4dcd 100644
 +		i += putKnob(out + i, 5, 5, 8, 16 | (isOpen(5, 5) ? 2 : 0), filter, 2 * 16,
 +		             englishOf(S::STRING_FOR_TB303_FILTER), englishOf(kFilterNames[filter]));
 +		count++;
++		for (const Tb303Switch& w : kTb303Switches) {
++			namespace tb = deluge::gui::menu_item::tb303;
++			const int32_t value = tb::fishSwitchValue(sound, w.which);
++			// The option's name in English, as the other switches send theirs
++			std::string_view text;
++			switch (w.which) {
++			case tb::FishSwitch::CLIPPER:
++				text = englishOf(value == 0   ? S::STRING_FOR_OFF
++				                 : value == 1 ? S::STRING_FOR_TB303_CLIPPER_SOFT
++				                              : S::STRING_FOR_TB303_CLIPPER_HARD);
++				break;
++			case tb::FishSwitch::SWEEP:
++				text = englishOf(value == 0   ? S::STRING_FOR_FAST
++				                 : value == 1 ? S::STRING_FOR_TB303_SWEEP_NORMAL
++				                              : S::STRING_FOR_SLOW);
++				break;
++			case tb::FishSwitch::RANGE:
++				text = englishOf(value ? S::STRING_FOR_TB303_RANGE_SHIK : S::STRING_FOR_TB303);
++				break;
++			default:
++				text = englishOf(value ? S::STRING_FOR_ON : S::STRING_FOR_OFF);
++				break;
++			}
++			i += putKnob(out + i, w.x, w.y, 8, 16 | (isOpen(w.x, w.y) ? 2 : 0), value, w.max * 16, englishOf(w.name),
++			             text);
++			count++;
++		}
 +	}
 +	out[countAt] = count;
 +	return i;
@@ -36484,6 +36986,7 @@ index 51a40bfd2..3886d4dcd 100644
 +	UNISON_DETUNE, ///< 0 to 50
 +	MOD2_DEST,     ///< FM: modulator 2 into the carriers (0) or modulator 1 (1)
 +	TB_FILTER,     ///< 303: its filter (tb303::FilterMode)
++	TB_SWITCH,     ///< 303: a Devil Fish switch (param: menu_item::tb303::FishSwitch), 0 to max
 +	DX_STEP,       ///< A DX7 voice byte (param: its index), 0 to max, sent as the value itself
 +	DX_RANGE,      ///< A DX7 voice byte, 0 to max across the control's range
 +	DX_OP,         ///< A DX7 operator on or off (param: its place in the voice, OP6 first)
@@ -36522,7 +37025,7 @@ index 51a40bfd2..3886d4dcd 100644
 +constexpr int32_t kNumUltrakikPanel = 26;
 +constexpr int32_t kNumXiaPanel = 17;
 +constexpr int32_t kNumRingsPanel = 16;
-+constexpr int32_t kNumTb303Panel = 14;
++constexpr int32_t kNumTb303Panel = 25;
 +constexpr int32_t kNumDx7Panel = 33;
 +constexpr int32_t kNumSubtractivePanel = 40;
 +constexpr int32_t kNumFmPanel = 32;
@@ -36725,6 +37228,19 @@ index 51a40bfd2..3886d4dcd 100644
 +    {DKind::STANDARD, P::GLOBAL_VOLUME_POST_FX},
 +    {DKind::STANDARD, P::GLOBAL_DELAY_FEEDBACK},
 +    {DKind::STANDARD, P::GLOBAL_REVERB_AMOUNT},
++    // 14 on: Shikaka Piranha (the Devil Fish mod's knobs, then its switches)
++    {DKind::STANDARD, kTb303AccentDecayParam},
++    {DKind::STANDARD, kTb303SoftAttackParam},
++    {DKind::STANDARD, kTb303TrackingParam},
++    {DKind::STANDARD, kTb303FilterFmParam},
++    {DKind::TB_SWITCH, static_cast<int32_t>(deluge::gui::menu_item::tb303::FishSwitch::CLIPPER), 2},
++    {DKind::TB_SWITCH, static_cast<int32_t>(deluge::gui::menu_item::tb303::FishSwitch::SWEEP), 2},
++    {DKind::TB_SWITCH, static_cast<int32_t>(deluge::gui::menu_item::tb303::FishSwitch::ACCENT_SWEEP), 1},
++    {DKind::TB_SWITCH, static_cast<int32_t>(deluge::gui::menu_item::tb303::FishSwitch::HI_RESO), 1},
++    {DKind::TB_SWITCH, static_cast<int32_t>(deluge::gui::menu_item::tb303::FishSwitch::RANGE), 1},
++    // 23, 24: the delay's time and its feedback (12 is its amount)
++    {DKind::STANDARD, P::GLOBAL_DELAY_RATE},
++    {DKind::UNPATCHED, P::UNPATCHED_DELAY_FEEDBACK},
 +};
 +// DX7: algorithm and feedback, then six operators (on, level, ratio, fine: built in drumPanelControl), then the LFO,
 +// transpose and the Deluge's level and sends. The voice keeps OP6 first: operator n is block 6 - n.
@@ -37085,6 +37601,11 @@ index 51a40bfd2..3886d4dcd 100644
 +		case DKind::TB_FILTER:
 +			pos = std::min<int32_t>(util::to_underlying(sound->tb303FilterMode), c.max);
 +			break;
++		case DKind::TB_SWITCH:
++			pos = std::min<int32_t>(deluge::gui::menu_item::tb303::fishSwitchValue(
++			                            sound, static_cast<deluge::gui::menu_item::tb303::FishSwitch>(c.param)),
++			                        c.max);
++			break;
 +		case DKind::DX_STEP:
 +			pos = dx != nullptr ? std::min<int32_t>(dx->params[c.param], c.max) : 0;
 +			break;
@@ -37393,6 +37914,10 @@ index 51a40bfd2..3886d4dcd 100644
 +		break;
 +	case DKind::TB_FILTER:
 +		sound->tb303FilterMode = static_cast<deluge::dsp::tb303::FilterMode>(std::min<int32_t>(pos, c.max));
++		break;
++	case DKind::TB_SWITCH:
++		deluge::gui::menu_item::tb303::setFishSwitch(
++		    sound, static_cast<deluge::gui::menu_item::tb303::FishSwitch>(c.param), std::min<int32_t>(pos, c.max));
 +		break;
 +	case DKind::DX_STEP:
 +	case DKind::DX_RANGE: {
@@ -38830,6 +39355,14 @@ index 51a40bfd2..3886d4dcd 100644
 +			sound->tb303FilterMode = static_cast<deluge::dsp::tb303::FilterMode>(std::clamp<int32_t>(pos, 0, 2));
 +			return true;
 +		}
++		if (tb303) {
++			for (const Tb303Switch& w : kTb303Switches) {
++				if (w.x == k.x && w.y == k.y) {
++					deluge::gui::menu_item::tb303::setFishSwitch(sound, w.which, std::min<int32_t>(pos, w.max));
++					return true;
++				}
++			}
++		}
 +	}
 +	return false;
 +}
@@ -39903,7 +40436,7 @@ index 51a40bfd2..3886d4dcd 100644
  void HIDSysex::sysexReceived(MIDICable& cable, uint8_t* data, int32_t len) {
  	if (len < 3) {
  		return;
-@@ -35,6 +5760,10 @@ void HIDSysex::sysexReceived(MIDICable& cable, uint8_t* data, int32_t len) {
+@@ -35,6 +5841,10 @@ void HIDSysex::sysexReceived(MIDICable& cable, uint8_t* data, int32_t len) {
  		readBlock(cable);
  		break;
  
@@ -39914,7 +40447,7 @@ index 51a40bfd2..3886d4dcd 100644
  	default:
  		break;
  	}
-@@ -79,6 +5808,8 @@ void HIDSysex::sendDisplayIfChanged() {
+@@ -79,6 +5889,8 @@ void HIDSysex::sendDisplayIfChanged() {
  	// NB: timer is only used for throttling, under good conditions sending
  	// is driven by the display subsystem only
  	uiTimerManager.unsetTimer(TimerName::SYSEX_DISPLAY);
@@ -39923,7 +40456,7 @@ index 51a40bfd2..3886d4dcd 100644
  	if (midiDisplayCable == nullptr || AudioEngine::audioSampleTimer > midiDisplayUntil) {
  		return;
  	}
-@@ -236,3 +5967,467 @@ void HIDSysex::readBlock(MIDICable& cable) {
+@@ -236,3 +6048,467 @@ void HIDSysex::readBlock(MIDICable& cable) {
  	                                     // 		device->sendSysex(reply, packed + 7); //
  	cable.sendSysex(reply, packed + 10); //
  }
@@ -46673,7 +47206,7 @@ index 26764d8bc..fd06b307c 100644
  	static int32_t autoparamValueToCC(int32_t newValue);
  
 diff --git a/src/deluge/modulation/params/param.cpp b/src/deluge/modulation/params/param.cpp
-index 6d45cbe3c..747bf3f04 100644
+index 6d45cbe3c..ec16417c3 100644
 --- a/src/deluge/modulation/params/param.cpp
 +++ b/src/deluge/modulation/params/param.cpp
 @@ -28,8 +28,15 @@
@@ -46733,7 +47266,7 @@ index 6d45cbe3c..747bf3f04 100644
  		    [UNPATCHED_ARP_GATE] = STRING_FOR_ARP_GATE_MENU_TITLE,
  		    [UNPATCHED_ARP_RHYTHM] = STRING_FOR_ARP_RHYTHM_MENU_TITLE,
  		    [UNPATCHED_ARP_SEQUENCE_LENGTH] = STRING_FOR_ARP_SEQUENCE_LENGTH_MENU_TITLE,
-@@ -356,7 +372,39 @@ char const* getParamDisplayName(Kind kind, int32_t p) {
+@@ -356,7 +372,47 @@ char const* getParamDisplayName(Kind kind, int32_t p) {
  char const* getParamDisplayName(Kind kind, int32_t p, ModControllableAudio* modControllable) {
  	using enum l10n::String;
  
@@ -46758,6 +47291,14 @@ index 6d45cbe3c..747bf3f04 100644
 +			return l10n::get(STRING_FOR_TB303_DRIVE);
 +		case LOCAL_OSC_A_WAVE_INDEX:
 +			return l10n::get(STRING_FOR_TB303_AMP_DECAY);
++		case LOCAL_OSC_B_WAVE_INDEX:
++			return l10n::get(STRING_FOR_TB303_ACCENT_DECAY);
++		case LOCAL_NOISE_VOLUME:
++			return l10n::get(STRING_FOR_TB303_SOFT_ATTACK);
++		case LOCAL_OSC_A_PHASE_WIDTH:
++			return l10n::get(STRING_FOR_TB303_TRACKING);
++		case LOCAL_OSC_B_PHASE_WIDTH:
++			return l10n::get(STRING_FOR_TB303_FILTER_FM);
 +		default:
 +			break;
 +		}
@@ -46773,7 +47314,7 @@ index 6d45cbe3c..747bf3f04 100644
  		bool isLPFMorph = (kind == Kind::PATCHED && p == LOCAL_LPF_MORPH)
  		                  || (kind == Kind::UNPATCHED_GLOBAL && p == UnpatchedGlobal::UNPATCHED_LPF_MORPH);
  		bool isHPFMorph = (kind == Kind::PATCHED && p == LOCAL_HPF_MORPH)
-@@ -522,6 +570,15 @@ constexpr char const* paramNameForFileConst(Kind const kind, ParamType const par
+@@ -522,6 +578,15 @@ constexpr char const* paramNameForFileConst(Kind const kind, ParamType const par
  		case UNPATCHED_COMPRESSOR_THRESHOLD:
  			return "compressorThreshold";
  
@@ -46789,7 +47330,7 @@ index 6d45cbe3c..747bf3f04 100644
  		case UNPATCHED_ARP_GATE:
  			return "arpGate";
  
-@@ -647,6 +704,12 @@ constexpr char const* paramNameForFileConst(Kind const kind, ParamType const par
+@@ -647,6 +712,12 @@ constexpr char const* paramNameForFileConst(Kind const kind, ParamType const par
  		case LOCAL_PAN:
  			return "pan";
  
@@ -46802,7 +47343,7 @@ index 6d45cbe3c..747bf3f04 100644
  		case LOCAL_MODULATOR_0_VOLUME:
  			return "modulator1Volume";
  
-@@ -737,6 +800,9 @@ constexpr char const* paramNameForFileConst(Kind const kind, ParamType const par
+@@ -737,6 +808,9 @@ constexpr char const* paramNameForFileConst(Kind const kind, ParamType const par
  		case LOCAL_FOLD:
  			return "waveFold";
  
@@ -48595,7 +49136,7 @@ index 000000000..977170333
 +
 +} // namespace deluge::dsp::drum_synth
 diff --git a/src/deluge/processing/sound/sound.cpp b/src/deluge/processing/sound/sound.cpp
-index 5f4a82450..dacb8c2f7 100644
+index 5f4a82450..4fc60c047 100644
 --- a/src/deluge/processing/sound/sound.cpp
 +++ b/src/deluge/processing/sound/sound.cpp
 @@ -32,6 +32,7 @@
@@ -48788,7 +49329,7 @@ index 5f4a82450..dacb8c2f7 100644
  
  	if (song_firmware_version < FirmwareVersion::official({4, 0, 0, "beta"})) {
  
-@@ -325,6 +468,310 @@ void Sound::setupAsBlankSynth(ParamManager* paramManager, bool is_dx) {
+@@ -325,6 +468,311 @@ void Sound::setupAsBlankSynth(ParamManager* paramManager, bool is_dx) {
  	doneReadingFromFile();
  }
  
@@ -48950,14 +49491,15 @@ index 5f4a82450..dacb8c2f7 100644
 +		modKnobs[5][1].paramDescriptor.setToHaveParamOnly(kTb303DecayParam);
 +		modKnobs[5][0].paramDescriptor.setToHaveParamOnly(kTb303EnvModParam);
 +		modKnobs[6][0].paramDescriptor.setToHaveParamOnly(kTb303SlideParam);
-+		modKnobs[7][1].paramDescriptor.setToHaveParamOnly(kTb303AccentParam);
++		// Custom 2 is Shikaka Piranha's filter FM (Accent was here until v1.51; it has its pad and the menu)
++		modKnobs[7][1].paramDescriptor.setToHaveParamOnly(kTb303FilterFmParam);
 +		modKnobs[7][0].paramDescriptor.setToHaveParamOnly(kTb303WaveformParam);
 +		return;
 +	}
 +	// Each knob's Deluge default, put back where a 303 knob is (this layout's, or v1.7's)
 +	auto holds303 = [](const ParamDescriptor& descriptor) {
 +		for (int32_t p : {kTb303DriveParam, kTb303AmpDecayParam, kTb303DecayParam, kTb303EnvModParam, kTb303SlideParam,
-+		                  kTb303AccentParam, kTb303WaveformParam}) {
++		                  kTb303AccentParam, kTb303WaveformParam, kTb303FilterFmParam}) {
 +			if (descriptor.isSetToParamWithNoSource(p)) {
 +				return true;
 +			}
@@ -49099,7 +49641,7 @@ index 5f4a82450..dacb8c2f7 100644
  ModFXType Sound::getModFXType() {
  	return modFXType_;
  }
-@@ -332,8 +779,18 @@ ModFXType Sound::getModFXType() {
+@@ -332,8 +780,18 @@ ModFXType Sound::getModFXType() {
  // Returns false if not enough ram
  bool Sound::setModFXType(ModFXType newType) {
  
@@ -49119,7 +49661,7 @@ index 5f4a82450..dacb8c2f7 100644
  		modfx.setupBuffer();
  		disableGrain();
  	}
-@@ -435,6 +892,9 @@ Error Sound::readTagFromFileOrError(Deserializer& reader, char const* tagName, P
+@@ -435,6 +893,9 @@ Error Sound::readTagFromFileOrError(Deserializer& reader, char const* tagName, P
  		if (synthMode != SynthMode::RINGMOD) { // Compatibility with old XML files
  			synthMode = stringToSynthMode(contents);
  		}
@@ -49129,7 +49671,7 @@ index 5f4a82450..dacb8c2f7 100644
  		// Uart::print("synth mode set to: ");
  		// Uart::println(synthMode);
  		reader.exitTag("mode");
-@@ -638,6 +1098,27 @@ Error Sound::readTagFromFileOrError(Deserializer& reader, char const* tagName, P
+@@ -638,6 +1099,27 @@ Error Sound::readTagFromFileOrError(Deserializer& reader, char const* tagName, P
  		reader.exitTag("unison", true);
  	}
  
@@ -49157,7 +49699,7 @@ index 5f4a82450..dacb8c2f7 100644
  	else if (!strcmp(tagName, "oscAPitchAdjust")) {
  		ENSURE_PARAM_MANAGER_EXISTS
  		patchedParams->readParam(reader, patchedParamsSummary, params::LOCAL_OSC_A_PITCH_ADJUST, readAutomationUpToPos);
-@@ -1249,6 +1730,12 @@ Error Sound::readTagFromFileOrError(Deserializer& reader, char const* tagName, P
+@@ -1249,6 +1731,34 @@ Error Sound::readTagFromFileOrError(Deserializer& reader, char const* tagName, P
  		reader.exitTag("envelope3", true);
  	}
  
@@ -49166,11 +49708,33 @@ index 5f4a82450..dacb8c2f7 100644
 +		    reader.readTagOrAttributeValueInt(), 0, (int32_t)deluge::dsp::tb303::FilterMode::DIRT);
 +		reader.exitTag("tb303Filter");
 +	}
++	else if (!strcmp(tagName, "tb303Clipper")) {
++		tb303Muffler = (deluge::dsp::tb303::Muffler)std::clamp<int32_t>(reader.readTagOrAttributeValueInt(), 0,
++		                                                                (int32_t)deluge::dsp::tb303::Muffler::HARD);
++		reader.exitTag("tb303Clipper");
++	}
++	else if (!strcmp(tagName, "tb303Sweep")) {
++		tb303Sweep = (deluge::dsp::tb303::SweepSpeed)std::clamp<int32_t>(reader.readTagOrAttributeValueInt(), 0,
++		                                                                 (int32_t)deluge::dsp::tb303::SweepSpeed::SLOW);
++		reader.exitTag("tb303Sweep");
++	}
++	else if (!strcmp(tagName, "tb303AccentSweep")) {
++		tb303AccentSweep = reader.readTagOrAttributeValueInt() != 0;
++		reader.exitTag("tb303AccentSweep");
++	}
++	else if (!strcmp(tagName, "tb303HiReso")) {
++		tb303HiReso = reader.readTagOrAttributeValueInt() != 0;
++		reader.exitTag("tb303HiReso");
++	}
++	else if (!strcmp(tagName, "tb303Shik")) {
++		tb303FishRange = reader.readTagOrAttributeValueInt() != 0;
++		reader.exitTag("tb303Shik");
++	}
 +
  	else if (!strcmp(tagName, "polyphonic")) {
  		polyphonic = stringToPolyphonyMode(reader.readTagOrAttributeValue());
  		reader.exitTag("polyphonic");
-@@ -1280,6 +1767,11 @@ Error Sound::readTagFromFileOrError(Deserializer& reader, char const* tagName, P
+@@ -1280,6 +1790,11 @@ Error Sound::readTagFromFileOrError(Deserializer& reader, char const* tagName, P
  		patchedParams->readParam(reader, patchedParamsSummary, params::LOCAL_FOLD, readAutomationUpToPos);
  		reader.exitTag("waveFold");
  	}
@@ -49182,7 +49746,7 @@ index 5f4a82450..dacb8c2f7 100644
  	else if (!strcmp(tagName, "midiOutput")) {
  		reader.match('{');
  		while (*(tagName = reader.readNextTagOrAttributeName())) {
-@@ -1347,6 +1839,13 @@ PatchCableAcceptance Sound::maySourcePatchToParam(PatchSource s, uint8_t p, Para
+@@ -1347,6 +1862,13 @@ PatchCableAcceptance Sound::maySourcePatchToParam(PatchSource s, uint8_t p, Para
  		return PatchCableAcceptance::DISALLOWED; // Can't patch local source to global param
  	}
  
@@ -49196,7 +49760,7 @@ index 5f4a82450..dacb8c2f7 100644
  	PatchedParamSet* patchedParams = paramManager->getPatchedParamSet();
  
  	switch (p) {
-@@ -1514,7 +2013,8 @@ void Sound::noteOn(ModelStackWithThreeMainThings* modelStack, ArpeggiatorBase* a
+@@ -1514,7 +2036,8 @@ void Sound::noteOn(ModelStackWithThreeMainThings* modelStack, ArpeggiatorBase* a
  
  	ModelStackWithSoundFlags* modelStackWithSoundFlags = modelStack->addSoundFlags();
  
@@ -49206,7 +49770,7 @@ index 5f4a82450..dacb8c2f7 100644
  	      || (modelStackWithSoundFlags->checkSourceEverActive(1))
  	      || (paramManager->getPatchedParamSet()->params[params::LOCAL_NOISE_VOLUME].containsSomething(-2147483648))))
  	    [[unlikely]] {
-@@ -1609,21 +2109,25 @@ void Sound::noteOnPostArpeggiator(ModelStackWithSoundFlags* modelStack, int32_t
+@@ -1609,21 +2132,25 @@ void Sound::noteOnPostArpeggiator(ModelStackWithSoundFlags* modelStack, int32_t
  
  	auto* paramManager = static_cast<ParamManagerForTimeline*>(modelStack->paramManager);
  
@@ -49236,7 +49800,7 @@ index 5f4a82450..dacb8c2f7 100644
  			    || std::ranges::any_of(std::views::iota(0, kNumSources),
  			                           [&](int32_t s) {
  				                           return isSourceActiveCurrently(s, paramManager)
-@@ -1646,7 +2150,17 @@ void Sound::noteOnPostArpeggiator(ModelStackWithSoundFlags* modelStack, int32_t
+@@ -1646,7 +2173,17 @@ void Sound::noteOnPostArpeggiator(ModelStackWithSoundFlags* modelStack, int32_t
  		}
  	}
  
@@ -49255,7 +49819,7 @@ index 5f4a82450..dacb8c2f7 100644
  		(*voiceForLegato)->changeNoteCode(modelStack, noteCodePreArp, noteCodePostArp, fromMIDIChannel, mpeValues);
  	}
  	else {
-@@ -1654,6 +2168,11 @@ void Sound::noteOnPostArpeggiator(ModelStackWithSoundFlags* modelStack, int32_t
+@@ -1654,6 +2191,11 @@ void Sound::noteOnPostArpeggiator(ModelStackWithSoundFlags* modelStack, int32_t
  			const ActiveVoice& voice = voiceToReuse != nullptr ? *voiceToReuse : this->acquireVoice();
  			int32_t envelopePositions[kNumEnvelopes];
  
@@ -49267,7 +49831,7 @@ index 5f4a82450..dacb8c2f7 100644
  			if (voiceToReuse != nullptr) [[unlikely]] {
  				// The osc phases and stuff will remain
  				for (int32_t e = 0; e < kNumEnvelopes; e++) {
-@@ -1692,6 +2211,8 @@ void Sound::noteOnPostArpeggiator(ModelStackWithSoundFlags* modelStack, int32_t
+@@ -1692,6 +2234,8 @@ void Sound::noteOnPostArpeggiator(ModelStackWithSoundFlags* modelStack, int32_t
  
  	lastNoteCode = noteCodePostArp; // Store for porta. We store that at both note-on and note-off.
  
@@ -49276,7 +49840,7 @@ index 5f4a82450..dacb8c2f7 100644
  	// Send midi out for sound drums
  	if (outputMidiChannel != MIDI_CHANNEL_NONE) {
  		int32_t outputNoteCode = noteCodePostArp;
-@@ -1708,9 +2229,9 @@ void Sound::noteOnPostArpeggiator(ModelStackWithSoundFlags* modelStack, int32_t
+@@ -1708,9 +2252,9 @@ void Sound::noteOnPostArpeggiator(ModelStackWithSoundFlags* modelStack, int32_t
  		midiEngine.sendNote(this, true, outputNoteCode, velocity, outputMidiChannel, 0);
  
  		// If the note doesn't have a tail (for ONCE samples for example and if ARP is OFF), we will never get a noteOff
@@ -49288,7 +49852,7 @@ index 5f4a82450..dacb8c2f7 100644
  		}
  	}
  }
-@@ -1778,6 +2299,8 @@ void Sound::allNotesOff(ModelStackWithThreeMainThings* modelStack, ArpeggiatorBa
+@@ -1778,6 +2322,8 @@ void Sound::allNotesOff(ModelStackWithThreeMainThings* modelStack, ArpeggiatorBa
  
  // noteCode = ALL_NOTES_OFF (default) means stop *any* voice, regardless of noteCode
  void Sound::noteOffPostArpeggiator(ModelStackWithSoundFlags* modelStack, int32_t noteCode) {
@@ -49297,7 +49861,7 @@ index 5f4a82450..dacb8c2f7 100644
  	// Send midi note offs out for specific notes,
  	// but only if the type of sound allows note tails (if not, note off was already sent right after its note on)
  	if (outputMidiChannel != MIDI_CHANNEL_NONE && allowNoteTails(modelStack, true)) {
-@@ -1865,6 +2388,16 @@ void Sound::noteOffPostArpeggiator(ModelStackWithSoundFlags* modelStack, int32_t
+@@ -1865,6 +2411,16 @@ void Sound::noteOffPostArpeggiator(ModelStackWithSoundFlags* modelStack, int32_t
  		midiEngine.sendAllNotesOff(this, outputMidiChannel, kMIDIOutputFilterNoMPE);
  	}
  
@@ -49314,7 +49878,7 @@ index 5f4a82450..dacb8c2f7 100644
  	if (voices_.empty()) {
  		return;
  	}
-@@ -1927,6 +2460,11 @@ justSwitchOff:
+@@ -1927,6 +2483,11 @@ justSwitchOff:
  bool Sound::allowNoteTails(ModelStackWithSoundFlags* modelStack, bool disregardSampleLoop) {
  	// Return yes unless all active sources are play-once samples, or envelope 0 has no sustain
  
@@ -49326,7 +49890,7 @@ index 5f4a82450..dacb8c2f7 100644
  	// If arp on, then definitely yes
  	ArpeggiatorSettings* arpSettings = getArpSettings((InstrumentClip*)modelStack->getTimelineCounterAllowNull());
  	if ((arpSettings != nullptr) && arpSettings->mode != ArpMode::OFF) {
-@@ -2176,7 +2714,7 @@ void Sound::reassessRenderSkippingStatus(ModelStackWithSoundFlags* modelStack, b
+@@ -2176,7 +2737,7 @@ void Sound::reassessRenderSkippingStatus(ModelStackWithSoundFlags* modelStack, b
  	// A note that couldn't get a voice yet is only ever started from render(), so we must keep rendering while one is
  	// pending - otherwise it'd stay pending forever (issue #2262)
  	bool skippingStatusNow =
@@ -49335,7 +49899,7 @@ index 5f4a82450..dacb8c2f7 100644
  	     && ((arpSettings == nullptr) || !getArp()->hasAnyInputNotesActive() || arpSettings->mode == ArpMode::OFF)
  	     && !getArp()->hasPendingNotes(arpSettings));
  
-@@ -2381,9 +2919,38 @@ void Sound::process_postarp_notes(ModelStackWithSoundFlags* modelStackWithSoundF
+@@ -2381,9 +2942,38 @@ void Sound::process_postarp_notes(ModelStackWithSoundFlags* modelStackWithSoundF
  	}
  }
  
@@ -49374,7 +49938,7 @@ index 5f4a82450..dacb8c2f7 100644
  
  	if (skippingRendering) {
  		compressor.gainReduction = 0;
-@@ -2392,6 +2959,9 @@ void Sound::render(ModelStackWithThreeMainThings* modelStack, std::span<StereoSa
+@@ -2392,6 +2982,9 @@ void Sound::render(ModelStackWithThreeMainThings* modelStack, std::span<StereoSa
  
  	ParamManagerForTimeline* paramManager = (ParamManagerForTimeline*)modelStack->paramManager;
  
@@ -49384,7 +49948,7 @@ index 5f4a82450..dacb8c2f7 100644
  	// Do global LFO
  	if (paramManager->getPatchCableSet()->isSourcePatchedToSomething(PatchSource::LFO_GLOBAL_1)) {
  		const auto patchSourceLFOGlobalUnderlying = util::to_underlying(PatchSource::LFO_GLOBAL_1);
-@@ -2496,18 +3066,31 @@ void Sound::render(ModelStackWithThreeMainThings* modelStack, std::span<StereoSa
+@@ -2496,18 +3089,31 @@ void Sound::render(ModelStackWithThreeMainThings* modelStack, std::span<StereoSa
  
  	// Setup delay
  	Delay::State delayWorkingState{};
@@ -49419,7 +49983,7 @@ index 5f4a82450..dacb8c2f7 100644
  
  	// FIXME(@stellar-aria): if we have simulataneous sounds rendering, they'll overwrite
  	// each other in this buffer. It probably should be object or thread-local
-@@ -2517,12 +3100,24 @@ void Sound::render(ModelStackWithThreeMainThings* modelStack, std::span<StereoSa
+@@ -2517,12 +3123,24 @@ void Sound::render(ModelStackWithThreeMainThings* modelStack, std::span<StereoSa
  	std::span sound_mono{sound_memory, output.size()};
  	std::span sound_stereo{(StereoSample*)sound_memory, output.size()};
  
@@ -49447,7 +50011,7 @@ index 5f4a82450..dacb8c2f7 100644
  
  		// Setup filters
  		bool thisHasFilters = hasFilters();
-@@ -2538,12 +3133,20 @@ void Sound::render(ModelStackWithThreeMainThings* modelStack, std::span<StereoSa
+@@ -2538,12 +3156,20 @@ void Sound::render(ModelStackWithThreeMainThings* modelStack, std::span<StereoSa
  		    thisHasFilters
  		    && (paramManager->getPatchCableSet()->doesParamHaveSomethingPatchedToIt(params::LOCAL_HPF_FREQ)
  		        || (hpfFreq != std::numeric_limits<q31_t>::min()) || (hpfMorph > std::numeric_limits<q31_t>::min()));
@@ -49468,7 +50032,7 @@ index 5f4a82450..dacb8c2f7 100644
  			if (!stillGoing) {
  				this->checkVoiceExists(voice, "E201");
  				this->freeActiveVoice(voice, modelStackWithSoundFlags, false);
-@@ -2605,9 +3208,27 @@ void Sound::render(ModelStackWithThreeMainThings* modelStack, std::span<StereoSa
+@@ -2605,9 +3231,27 @@ void Sound::render(ModelStackWithThreeMainThings* modelStack, std::span<StereoSa
  	int32_t modFXDepth = paramFinalValues[params::GLOBAL_MOD_FX_DEPTH - params::FIRST_GLOBAL];
  	int32_t modFXRate = paramFinalValues[params::GLOBAL_MOD_FX_RATE - params::FIRST_GLOBAL];
  
@@ -49497,7 +50061,7 @@ index 5f4a82450..dacb8c2f7 100644
  	processStutter(sound_stereo, paramManager);
  
  	processReverbSendAndVolume(sound_stereo, reverbBuffer, postFXVolume, postReverbVolume, reverbSendAmount, 0, true);
-@@ -2893,21 +3514,35 @@ const uint8_t patchedParamsWhichShouldBeZeroIfNoKnobAssigned[] = {
+@@ -2893,21 +3537,35 @@ const uint8_t patchedParamsWhichShouldBeZeroIfNoKnobAssigned[] = {
      params::LOCAL_PITCH_ADJUST, params::LOCAL_OSC_A_PITCH_ADJUST, params::LOCAL_OSC_B_PITCH_ADJUST,
      params::LOCAL_MODULATOR_0_PITCH_ADJUST, params::LOCAL_MODULATOR_1_PITCH_ADJUST};
  
@@ -49533,7 +50097,7 @@ index 5f4a82450..dacb8c2f7 100644
  		ModelStackWithParamId* modelStackWithParamId =
  		    modelStackWithParamCollection->addParamId(patchedParamsWhichShouldBeZeroIfNoKnobAssigned[i]);
  		ModelStackWithAutoParam* modelStackWithAutoParam = modelStackWithParamId->paramCollection->getAutoParamFromId(
-@@ -2985,6 +3620,15 @@ void Sound::doneReadingFromFile() {
+@@ -2985,6 +3643,15 @@ void Sound::doneReadingFromFile() {
  	for (int32_t m = 0; m < kNumModulators; m++) {
  		recalculateModulatorTransposer(m, nullptr);
  	}
@@ -49549,7 +50113,7 @@ index 5f4a82450..dacb8c2f7 100644
  }
  
  // Set cents for master transpose
-@@ -3042,6 +3686,32 @@ void Sound::setupUnisonStereoSpread() {
+@@ -3042,6 +3709,32 @@ void Sound::setupUnisonStereoSpread() {
  	}
  }
  
@@ -49582,7 +50146,7 @@ index 5f4a82450..dacb8c2f7 100644
  void Sound::calculateEffectiveVolume() {
  	// volumeNeutralValueForUnison = (float)getParamNeutralValue(params::LOCAL_VOLUME) / sqrt(numUnison);
  	volumeNeutralValueForUnison = (float)134217728 / sqrtf(numUnison);
-@@ -3053,8 +3723,20 @@ void Sound::setSynthMode(SynthMode value, Song* song) {
+@@ -3053,8 +3746,20 @@ void Sound::setSynthMode(SynthMode value, Song* song) {
  	killAllVoices(); // This saves a lot of potential problems, to do with samples playing. E002 was being caused
  
  	SynthMode oldSynthMode = synthMode;
@@ -49603,7 +50167,7 @@ index 5f4a82450..dacb8c2f7 100644
  	// Change mod knob functions over. Switching *to* FM...
  	if (synthMode == SynthMode::FM && oldSynthMode != SynthMode::FM) {
  		for (int32_t f = 0; f < kNumModButtons; f++) {
-@@ -3099,6 +3781,101 @@ void Sound::setSynthMode(SynthMode value, Song* song) {
+@@ -3099,6 +3804,137 @@ void Sound::setSynthMode(SynthMode value, Song* song) {
  	setupPatchingForAllParamManagers(song);
  }
  
@@ -49662,6 +50226,21 @@ index 5f4a82450..dacb8c2f7 100644
 +	set(kTb303DriveParam, 0.f);
 +	set(kTb303AmpDecayParam, 0.5f);
 +	tb303FilterMode = deluge::dsp::tb303::FilterMode::DIRT;
++	// The Devil Fish's, all on the stock 303
++	clearTb303FishParams(paramManager);
++	tb303Muffler = deluge::dsp::tb303::Muffler::OFF;
++	tb303Sweep = deluge::dsp::tb303::SweepSpeed::NORMAL;
++	tb303AccentSweep = true;
++	tb303HiReso = false;
++	tb303FishRange = false;
++}
++
++void Sound::clearTb303FishParams(ParamManager* paramManager) {
++	PatchedParamSet* patchedParams = paramManager->getPatchedParamSet();
++	patchedParams->params[kTb303AccentDecayParam].setCurrentValueBasicForSetup(0);
++	patchedParams->params[kTb303SoftAttackParam].setCurrentValueBasicForSetup(-2147483648);
++	patchedParams->params[kTb303TrackingParam].setCurrentValueBasicForSetup(0);
++	patchedParams->params[kTb303FilterFmParam].setCurrentValueBasicForSetup(0);
 +}
 +
 +void Sound::renderTb303(ParamManagerForTimeline* paramManager, std::span<q31_t> buffer) {
@@ -49670,7 +50249,9 @@ index 5f4a82450..dacb8c2f7 100644
 +
 +	PatchedParamSet* patchedParams = paramManager->getPatchedParamSet();
 +	deluge::dsp::tb303::Controls controls;
-+	controls.cutoff = tb303ExpKnob(tb303Knob(patchedParams, params::LOCAL_LPF_FREQ), kTb303CutoffMin, kTb303CutoffMax);
++	const float cutoffKnob = tb303Knob(patchedParams, params::LOCAL_LPF_FREQ);
++	controls.cutoff = tb303FishRange ? tb303ExpKnob(cutoffKnob, kTb303FishCutoffMin, kTb303FishCutoffMax)
++	                                 : tb303ExpKnob(cutoffKnob, kTb303CutoffMin, kTb303CutoffMax);
 +	controls.resonance = 100.f * tb303Knob(patchedParams, params::LOCAL_LPF_RESONANCE);
 +	controls.envMod = 100.f * tb303Knob(patchedParams, kTb303EnvModParam);
 +	controls.decay = tb303Decay(tb303Knob(patchedParams, kTb303DecayParam));
@@ -49683,6 +50264,25 @@ index 5f4a82450..dacb8c2f7 100644
 +	controls.ampDecay = kTb303AmpDecayMin * std::pow(kTb303AmpDecayMid / kTb303AmpDecayMin, 2.f * ampDecay);
 +	controls.ampSustain = (ampDecay >= 0.98f) ? 1.f : 0.f;
 +	controls.filterMode = tb303FilterMode;
++
++	// The Devil Fish. Accent decay: the 303's half of Decay at the knob's centre, an eighth of that to 8 times it.
++	controls.accentDecay =
++	    std::clamp(0.5f * controls.decay * std::exp2(6.f * (tb303Knob(patchedParams, kTb303AccentDecayParam) - 0.5f)),
++	               10.f, 3000.f);
++	// Soft attack: none at the bottom, then 0.3 to 30 ms
++	const float softAttack = tb303Knob(patchedParams, kTb303SoftAttackParam);
++	controls.softAttack = (softAttack > 0.f) ? 0.3f * std::exp2(6.6438562f * softAttack) : 0.f;
++	// Tracking and filter FM are off at the centre. Tracking: right up to 150% (over-tracking), left down to -100%.
++	// Filter FM: up to 8 octaves of cutoff per unit of VCA output, each side its own polarity, finer near the centre.
++	const float tracking = 2.f * tb303Knob(patchedParams, kTb303TrackingParam) - 1.f;
++	controls.tracking = (tracking > 0.f) ? 1.5f * tracking : tracking;
++	const float fm = 2.f * tb303Knob(patchedParams, kTb303FilterFmParam) - 1.f;
++	controls.filterFm = 8.f * fm * std::abs(fm);
++	controls.muffler = tb303Muffler;
++	controls.sweepSpeed = tb303Sweep;
++	controls.accentSweep = tb303AccentSweep;
++	controls.hiResonance = tb303HiReso;
++	controls.fishRange = tb303FishRange;
 +	tb303_->setControls(controls);
 +	tb303_->setPitchOffset((float)transpose + (float)cents * 0.01f);
 +	tb303_->render(buffer, kOutputGain);
@@ -49705,7 +50305,7 @@ index 5f4a82450..dacb8c2f7 100644
  void Sound::setModulatorTranspose(int32_t m, int32_t value, ModelStackWithSoundFlags* modelStack) {
  	modulatorTranspose[m] = value;
  	recalculateAllVoicePhaseIncrements(modelStack);
-@@ -3212,7 +3989,7 @@ bool Sound::anyNoteIsOn() {
+@@ -3212,7 +4048,7 @@ bool Sound::anyNoteIsOn() {
  		return (getArp()->hasAnyInputNotesActive());
  	}
  
@@ -49714,7 +50314,7 @@ index 5f4a82450..dacb8c2f7 100644
  }
  
  bool Sound::hasFilters() {
-@@ -3401,6 +4178,7 @@ Error Sound::readSourceFromFile(Deserializer& reader, int32_t s, ParamManagerFor
+@@ -3401,6 +4237,7 @@ Error Sound::readSourceFromFile(Deserializer& reader, int32_t s, ParamManagerFor
  				return Error::INSUFFICIENT_RAM;
  			}
  			int len = reader.readTagOrAttributeValueHexBytes(patch->params, 156);
@@ -49722,7 +50322,7 @@ index 5f4a82450..dacb8c2f7 100644
  			reader.exitTag("dx7patch");
  		}
  		else if (!strcmp(tagName, "dx7randomdetune")) {
-@@ -3411,6 +4189,21 @@ Error Sound::readSourceFromFile(Deserializer& reader, int32_t s, ParamManagerFor
+@@ -3411,6 +4248,21 @@ Error Sound::readSourceFromFile(Deserializer& reader, int32_t s, ParamManagerFor
  			patch->random_detune = reader.readTagOrAttributeValueInt();
  			reader.exitTag("dx7randomdetune");
  		}
@@ -49744,7 +50344,7 @@ index 5f4a82450..dacb8c2f7 100644
  		else if (!strcmp(tagName, "dx7enginemode")) {
  			DxPatch* patch = source->ensureDxPatch();
  			if (patch == nullptr) {
-@@ -3433,6 +4226,10 @@ Error Sound::readSourceFromFile(Deserializer& reader, int32_t s, ParamManagerFor
+@@ -3433,6 +4285,10 @@ Error Sound::readSourceFromFile(Deserializer& reader, int32_t s, ParamManagerFor
  			source->timeStretchAmount = reader.readTagOrAttributeValueInt();
  			reader.exitTag("timeStretchAmount");
  		}
@@ -49755,7 +50355,7 @@ index 5f4a82450..dacb8c2f7 100644
  		else if (!strcmp(tagName, "linearInterpolation")) {
  			if (reader.readTagOrAttributeValueInt()) {
  				source->sampleControls.interpolationMode = InterpolationMode::LINEAR;
-@@ -3643,6 +4440,9 @@ void Sound::writeSourceToFile(Serializer& writer, int32_t s, char const* tagName
+@@ -3643,6 +4499,9 @@ void Sound::writeSourceToFile(Serializer& writer, int32_t s, char const* tagName
  		writer.writeAttribute("reversed", source->sampleControls.reversed);
  		writer.writeAttribute("timeStretchEnable", source->sampleControls.pitchAndSpeedAreIndependent);
  		writer.writeAttribute("timeStretchAmount", source->timeStretchAmount);
@@ -49765,7 +50365,7 @@ index 5f4a82450..dacb8c2f7 100644
  		if (source->sampleControls.interpolationMode == InterpolationMode::LINEAR) {
  			writer.writeAttribute("linearInterpolation", 1);
  		}
-@@ -3767,6 +4567,11 @@ void Sound::writeSourceToFile(Serializer& writer, int32_t s, char const* tagName
+@@ -3767,6 +4626,11 @@ void Sound::writeSourceToFile(Serializer& writer, int32_t s, char const* tagName
  			}
  			goto justCloseTag;
  		}
@@ -49777,7 +50377,7 @@ index 5f4a82450..dacb8c2f7 100644
  		else {
  justCloseTag:
  			writer.closeTag();
-@@ -3856,6 +4661,18 @@ bool Sound::readParamTagFromFile(Deserializer& reader, char const* tagName, Para
+@@ -3856,6 +4720,18 @@ bool Sound::readParamTagFromFile(Deserializer& reader, char const* tagName, Para
  		patchedParams->readParam(reader, patchedParamsSummary, params::LOCAL_FOLD, readAutomationUpToPos);
  		reader.exitTag("waveFold");
  	}
@@ -49796,7 +50396,7 @@ index 5f4a82450..dacb8c2f7 100644
  
  	else if (!strcmp(tagName, "envelope1")) {
  		reader.match('{');
-@@ -4038,9 +4855,20 @@ bool Sound::readParamTagFromFile(Deserializer& reader, char const* tagName, Para
+@@ -4038,9 +4914,20 @@ bool Sound::readParamTagFromFile(Deserializer& reader, char const* tagName, Para
  		reader.exitTag("delayRate");
  	}
  	else if (!strcmp(tagName, "delayFeedback")) {
@@ -49817,7 +50417,7 @@ index 5f4a82450..dacb8c2f7 100644
  	else if (!strcmp(tagName, "reverbAmount")) {
  		patchedParams->readParam(reader, patchedParamsSummary, params::GLOBAL_REVERB_AMOUNT, readAutomationUpToPos);
  		reader.exitTag("reverbAmount");
-@@ -4120,6 +4948,11 @@ void Sound::writeParamsToFile(Serializer& writer, ParamManager* paramManager, bo
+@@ -4120,6 +5007,11 @@ void Sound::writeParamsToFile(Serializer& writer, ParamManager* paramManager, bo
  
  	patchedParams->writeParamAsAttribute(writer, "delayRate", params::GLOBAL_DELAY_RATE, writeAutomation);
  	patchedParams->writeParamAsAttribute(writer, "delayFeedback", params::GLOBAL_DELAY_FEEDBACK, writeAutomation);
@@ -49829,7 +50429,7 @@ index 5f4a82450..dacb8c2f7 100644
  
  	patchedParams->writeParamAsAttribute(writer, "reverbAmount", params::GLOBAL_REVERB_AMOUNT, writeAutomation);
  
-@@ -4133,6 +4966,10 @@ void Sound::writeParamsToFile(Serializer& writer, ParamManager* paramManager, bo
+@@ -4133,6 +5025,10 @@ void Sound::writeParamsToFile(Serializer& writer, ParamManager* paramManager, bo
  	patchedParams->writeParamAsAttribute(writer, "hpfMorph", params::LOCAL_HPF_MORPH, writeAutomation);
  
  	patchedParams->writeParamAsAttribute(writer, "waveFold", params::LOCAL_FOLD, writeAutomation);
@@ -49840,18 +50440,23 @@ index 5f4a82450..dacb8c2f7 100644
  
  	writer.writeOpeningTagEnd();
  
-@@ -4182,6 +5019,10 @@ void Sound::writeToFile(Serializer& writer, bool savingSong, ParamManager* param
+@@ -4182,6 +5078,15 @@ void Sound::writeToFile(Serializer& writer, bool savingSong, ParamManager* param
  	}
  
  	writer.writeAttribute("mode", (char*)synthModeToString(synthMode));
 +	// Always written, so a file says which filter it was made on
 +	if (synthMode == SynthMode::TB303) {
 +		writer.writeAttribute("tb303Filter", (int32_t)tb303FilterMode);
++		writer.writeAttribute("tb303Clipper", (int32_t)tb303Muffler);
++		writer.writeAttribute("tb303Sweep", (int32_t)tb303Sweep);
++		writer.writeAttribute("tb303AccentSweep", tb303AccentSweep ? 1 : 0);
++		writer.writeAttribute("tb303HiReso", tb303HiReso ? 1 : 0);
++		writer.writeAttribute("tb303Shik", tb303FishRange ? 1 : 0);
 +	}
  
  	if (transpose != 0) {
  		writer.writeAttribute("transpose", transpose);
-@@ -4255,6 +5096,14 @@ void Sound::writeToFile(Serializer& writer, bool savingSong, ParamManager* param
+@@ -4255,6 +5160,14 @@ void Sound::writeToFile(Serializer& writer, bool savingSong, ParamManager* param
  	writer.writeAttribute("spread", unisonStereoSpread, false);
  	writer.closeTag();
  
@@ -49866,7 +50471,7 @@ index 5f4a82450..dacb8c2f7 100644
  	if (paramManager) {
  		writer.writeOpeningTagBeginning("defaultParams", true);
  		Sound::writeParamsToFile(writer, paramManager, false);
-@@ -4441,6 +5290,22 @@ ModelStackWithAutoParam* Sound::getParamFromModEncoder(int32_t whichModEncoder,
+@@ -4441,6 +5354,22 @@ ModelStackWithAutoParam* Sound::getParamFromModEncoder(int32_t whichModEncoder,
  	if (isUIModeActive(UI_MODE_MACRO_SETTING_UP)) {
  		return modelStack->addParam(nullptr, nullptr, 0, nullptr); // "none"
  	}
@@ -49889,7 +50494,7 @@ index 5f4a82450..dacb8c2f7 100644
  	return getParamFromModEncoderDeeper(whichModEncoder, modelStack, allowCreation);
  }
  
-@@ -4818,6 +5683,11 @@ bool Sound::renderingVoicesInStereo(ModelStackWithSoundFlags* modelStack) {
+@@ -4818,6 +5747,11 @@ bool Sound::renderingVoicesInStereo(ModelStackWithSoundFlags* modelStack) {
  		return true;
  	}
  
@@ -49901,7 +50506,7 @@ index 5f4a82450..dacb8c2f7 100644
  	if (unisonStereoSpread && numUnison > 1) {
  		return true;
  	}
-@@ -4948,6 +5818,9 @@ void Sound::killAllVoices() {
+@@ -4948,6 +5882,9 @@ void Sound::killAllVoices() {
  		voice->setAsUnassigned(nullptr);
  	}
  	voices_.clear();
@@ -49912,7 +50517,7 @@ index 5f4a82450..dacb8c2f7 100644
  
  const Sound::ActiveVoice& Sound::getLowestPriorityVoice() const {
 diff --git a/src/deluge/processing/sound/sound.h b/src/deluge/processing/sound/sound.h
-index 504b075f1..b0157ad63 100644
+index 504b075f1..ee52e9a69 100644
 --- a/src/deluge/processing/sound/sound.h
 +++ b/src/deluge/processing/sound/sound.h
 @@ -18,6 +18,9 @@
@@ -49941,7 +50546,7 @@ index 504b075f1..b0157ad63 100644
  class Kit;
  class ParamManagerForTimeline;
  class TimelineCounter;
-@@ -73,6 +85,31 @@ constexpr int32_t kDefaultSoundVolumeUserValue = 40;
+@@ -73,6 +85,41 @@ constexpr int32_t kDefaultSoundVolumeUserValue = 40;
  /// The depth of the VELOCITY -> LOCAL_VOLUME patch cable that Sound::setupAsSample() installs, as a user value.
  constexpr int32_t kSampleDrumVelocityCableUserValue = 50;
  
@@ -49969,11 +50574,21 @@ index 504b075f1..b0157ad63 100644
 +constexpr float kTb303SlideMax = 300.f;
 +constexpr float kTb303AmpDecayMin = 60.f;
 +constexpr float kTb303AmpDecayMid = 1230.f;
++// Added in v1.51, the Devil Fish's extra knobs, on oscillator params a 303 doesn't otherwise use. Each one's param
++// default is the stock 303, so sounds saved before them sound the same: ACC DECAY, TRACKING and FILTER FM sit at their
++// centre, SOFT ATTACK at its bottom.
++constexpr int32_t kTb303AccentDecayParam = deluge::modulation::params::LOCAL_OSC_B_WAVE_INDEX;
++constexpr int32_t kTb303SoftAttackParam = deluge::modulation::params::LOCAL_NOISE_VOLUME;
++constexpr int32_t kTb303TrackingParam = deluge::modulation::params::LOCAL_OSC_A_PHASE_WIDTH;
++constexpr int32_t kTb303FilterFmParam = deluge::modulation::params::LOCAL_OSC_B_PHASE_WIDTH;
++// The Devil Fish range's cutoff knob, in Hz: lower than the 303's, and up to 5 kHz
++constexpr float kTb303FishCutoffMin = 100.f;
++constexpr float kTb303FishCutoffMax = 5000.f;
 +
  class Sound : public ModControllableAudio, public virtual Voiced {
  public:
  	using ActiveVoice = AudioEngine::VoicePool::pointer_type;
-@@ -116,6 +153,7 @@ public:
+@@ -116,6 +163,7 @@ public:
  	alignas(8) ModKnob modKnobs[kNumModButtons][kNumPhysicalModKnobs];
  
  	int32_t sideChainSendLevel = 0;
@@ -49981,7 +50596,7 @@ index 504b075f1..b0157ad63 100644
  
  	PolyphonyMode polyphonic = PolyphonyMode::POLY;
  	uint8_t maxVoiceCount = 8;
-@@ -128,6 +166,16 @@ public:
+@@ -128,6 +176,16 @@ public:
  	int8_t unisonDetune = 8;
  	uint8_t unisonStereoSpread = 0;
  
@@ -49998,7 +50613,7 @@ index 504b075f1..b0157ad63 100644
  	// For sending MIDI notes for SoundDrums
  	uint8_t outputMidiChannel = MIDI_CHANNEL_NONE;
  	uint8_t outputMidiNoteForDrum = MIDI_NOTE_NONE;
-@@ -173,6 +221,7 @@ public:
+@@ -173,6 +231,7 @@ public:
  	virtual void setSkippingRendering(bool newSkipping);
  
  	ModFXType getModFXType() override;
@@ -50006,7 +50621,7 @@ index 504b075f1..b0157ad63 100644
  	bool setModFXType(ModFXType newType) final;
  
  	void patchedParamPresetValueChanged(uint8_t p, ModelStackWithSoundFlags* modelStack, int32_t oldValue,
-@@ -236,7 +285,30 @@ public:
+@@ -236,7 +295,30 @@ public:
  	[[nodiscard]] SynthMode getSynthMode() const { return synthMode; }
  
  	virtual bool isDrum() { return false; }
@@ -50037,7 +50652,7 @@ index 504b075f1..b0157ad63 100644
  	void recalculateAllVoicePhaseIncrements(ModelStackWithSoundFlags* modelStack);
  	void set_cents(int8_t new_cents);
  	Error loadAllAudioFiles(bool mayActuallyReadFiles);
-@@ -290,20 +362,38 @@ public:
+@@ -290,20 +372,47 @@ public:
  	ModelStackWithAutoParam* getParamFromMIDIKnob(MIDIKnob& knob, ModelStackWithThreeMainThings* modelStack) final;
  	virtual ArpeggiatorBase* getArp() = 0;
  	void possiblySetupDefaultExpressionPatching(ParamManager* paramManager);
@@ -50078,10 +50693,19 @@ index 504b075f1..b0157ad63 100644
 +	// The TB-303 ladder model, Open303's plain 18 dB lowpass, or the ladder with dirt. Every 303 starts on DIRT,
 +	// including ones saved before it.
 +	deluge::dsp::tb303::FilterMode tb303FilterMode = deluge::dsp::tb303::FilterMode::DIRT;
++	// The Devil Fish's switches. Each default is the stock 303, which a file without them gets.
++	deluge::dsp::tb303::Muffler tb303Muffler = deluge::dsp::tb303::Muffler::OFF;
++	deluge::dsp::tb303::SweepSpeed tb303Sweep = deluge::dsp::tb303::SweepSpeed::NORMAL;
++	bool tb303AccentSweep = true;
++	bool tb303HiReso = false;
++	bool tb303FishRange = false;
++	/// The Devil Fish's 303 params, put back to their defaults (leaving 303 mode, so a soft attack doesn't become
++	/// noise)
++	static void clearTb303FishParams(ParamManager* paramManager);
  
  	/// @brief Get the number of active voices
  	[[nodiscard]] size_t numActiveVoices() const { return voices_.size(); }
-@@ -334,6 +424,15 @@ public:
+@@ -334,6 +443,15 @@ public:
  	virtual const char* getName() { return nullptr; }
  
  private:
@@ -50097,7 +50721,7 @@ index 504b075f1..b0157ad63 100644
  	uint32_t getGlobalLFOPhaseIncrement(LFO_ID lfoId, deluge::modulation::params::Global param);
  	void recalculateFineTuner();
  	void recalculateModulatorTransposer(uint8_t m, ModelStackWithSoundFlags* modelStack);
-@@ -366,6 +465,9 @@ private:
+@@ -366,6 +484,9 @@ private:
  	// we're constantly cycling between a minimum and maximum number of voices.
  	deluge::fast_vector<ActiveVoice> voices_;
  
@@ -52087,10 +52711,10 @@ index 000000000..d801dfeea
 +}
 diff --git a/website/src/content/docs/features/drum_synth.mdx b/website/src/content/docs/features/drum_synth.mdx
 new file mode 100644
-index 000000000..dfb8411ff
+index 000000000..5a0fa3407
 --- /dev/null
 +++ b/website/src/content/docs/features/drum_synth.mdx
-@@ -0,0 +1,522 @@
+@@ -0,0 +1,536 @@
 +---
 +title: Drum Synth
 +---
@@ -52314,13 +52938,27 @@ index 000000000..dfb8411ff
 +
 +The Cymbal / hat, DXIA and DIIA have no pitch envelope, so their mod rate / depth knobs keep the Deluge's usual LFO rate and vibrato. On the Cyc engines mod depth is now Sweep and mod rate Contour (before v1.16 it was the other way round), and Drive is the engine's drive, not Punch: 0 is clean, 100 is where it starts, 127 is full saturation. With Pad Guides off, the drum knobs keep the v1.11 layout (Cymbal / hat: transient speed / level; DXIA: Blendex 2 / 3; DIIA: Shape / Strike; Cyc: Sweep / Contour on rate / depth). The knobs are set whenever a sound loads or changes engine, so after switching Pad Guides, reload the song.
 +
-+**303.** A synth in the 303 synth mode follows the same layout: attack / release = **Drive / Amp decay**, mod rate / mod depth = the filter envelope's **Decay / Env mod**, Custom 1's portamento knob = **Slide time**, Custom 2 / Custom 3 = **Accent / Saw-square**. Cutoff and resonance stay on the filter knobs. Its pads match too: OSC1 RETRIGGER accent, PULSE WIDTH saw-square (a morph), FEEDBACK drive, WAVE INDEX amp decay, MOD FX RATE / DEPTH decay / env mod. Amp decay runs from 60 ms through Open303's own 1230 ms at the centre to holding at the top. From v1.22.1 the Deluge's LPF MORPH pad is Drive too, ENV1 DECAY is amp decay and ENV2 DECAY is the filter envelope's decay.
++**303.** A synth in the 303 synth mode follows the same layout: attack / release = **Drive / Amp decay**, mod rate / mod depth = the filter envelope's **Decay / Env mod**, Custom 1's portamento knob = **Slide time**, Custom 2 / Custom 3 = **Filter FM / Saw-square** (Custom 2 was Accent until v1.51). Cutoff and resonance stay on the filter knobs. Its pads match too: OSC1 RETRIGGER accent, PULSE WIDTH saw-square (a morph), FEEDBACK drive, WAVE INDEX amp decay, MOD FX RATE / DEPTH decay / env mod. Amp decay runs from 60 ms through Open303's own 1230 ms at the centre to holding at the top. From v1.22.1 the Deluge's LPF MORPH pad is Drive too, ENV1 DECAY is amp decay and ENV2 DECAY is the filter envelope's decay.
 +
 +**Decay (changed in v1.22.1)** sets how much of the filter envelope is left at the end of a 16th at 130 bpm, from 3% at the bottom (about 30 ms) to 96% at the top (about 2.8 s), so it changes a pattern evenly across the knob. On the 303 panel's 200 to 2000 ms, everything from the middle up sounded the same on 16ths. It acts as you turn it, and accented notes follow it at half the time (200 ms at the default, as on a 303). It shapes the filter only, so it needs some Env mod to be heard. Songs saved before v1.22.1 keep their knob position, which now gives a different time.
 +
 +**303 filter (new in v1.22).** On a 303 the LPF MODE pad and menu pick the 303's own filter instead of the Deluge's: **303** (Open303's model of the TB-303 ladder), **LP18** (Open303's plainer 18 dB lowpass) or **DIRT**. DIRT is the 303 ladder with a soft clipper where the note meets the resonance, so high resonance squashes and growls instead of ringing clean, with a little lopsided grit. A new 303 starts on DIRT, and from v1.22.1 so does every 303 saved before v1.22.
 +
 +**Drive (changed in v1.22.1)** is an overdrive after the filter, on all three filters, like a pedal after a 303. It runs oversampled so it doesn't alias. The lows are cut going into the clipper and put back after it, so the bass stays full without turning to mush. The clip is soft and a little lopsided, accents bite first, and a tone lowpass closes from 12 kHz to 4 kHz as it goes up to keep the fizz down. Up to 30 dB goes in, and the level comes out about 3 dB louder at the top, with the resonance's squelch kept. 0 is clean. In v1.22 Drive pushed DIRT's own clipper, which squashed the resonance and got much louder; DIRT's grit now stays at its drive-0 amount.
++
++**Shikaka Piranha (new in v1.51).** Nine more controls for the 303, after the classic TB-303 mods, in **303 SETTINGS > SHIKAKA PIRANHA** (7SEG **SHIK**), on the OSC2 column's pads and on the Companion's 303 panel. Every one starts at the stock 303, so songs saved before v1.51 sound the same.
++
++- **Acc decay** (OSC2 WAVE INDEX pad): the filter envelope's decay on accented notes. The centre is the 303's (half of Decay); it goes from an eighth of that to 8 times it.
++- **Soft atk** (NOISE pad): plain notes fade in over 0.3 to 30 ms. Off at the bottom. Accents stay instant.
++- **Tracking** (OSC2 RETRIGGER pad): the cutoff follows the note, through slides too. Off at the centre, up to 150% to the right, the other way to the left.
++- **Filter FM** (OSC2 PULSE WIDTH pad, and Custom 2): the VCA's output moves the cutoff at audio rate, so it bites harder on accents. Off at the centre, a different polarity each side.
++- **Clipper** OFF / SOFT / HARD (OSC SYNC pad): clips everything above about 200 Hz after the VCA and leaves the bass alone, so accents and Drive buzz.
++- **Sweep** FAST / NORM / SLOW (OSC2 TRANSPOSE pad): the accent sweep. NORM is the 303's. SLOW builds up over repeated accents and lingers; FAST kicks hard from rest, less with each accent close behind.
++- **Acc sweep** ON / OFF (OSC2 VOLUME pad): off, accents only change the filter decay, not the cutoff and level.
++- **Hi reso** OFF / ON (OSC2 TYPE pad): extra resonance, up to twice as much at the top of the knob, through its own limiter, so the filter whistles and self-oscillates from the middle frequencies up without swamping the note.
++- **Range** 303 / SHIK (OSC1 TYPE pad): SHIK takes the cutoff from 100 Hz to 5 kHz, Env mod from none at all to well past the 303's most, and fills out the bass.
++
++With **Pad Guides** on, holding SHIFT on a 303 pulses its pads purple and the Shikaka Piranha pads Bribery pink.
 +
 +Custom 2 / Custom 3 never fall back to the Deluge's decimation and bitcrush on a drum synth row. The other gold knobs keep their usual Deluge jobs. Hold a step and turn a knob to parameter lock it.
 +
