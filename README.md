@@ -67,12 +67,25 @@ SHA-256: `7f91488809ca5ac98af82029a4e5bedfbfd22dec6f0a516193c5e66391a2ce42`
 Presets (optional), copied to the same place on the SD card:
 
 - [`presets/KITS/CYCLES`](presets/KITS/CYCLES) and [`presets/KITS/LXR`](presets/KITS/LXR) to `KITS/CYCLES` and `KITS/LXR` (42 LXR kits). The GIN and TRIBE kits are built into the firmware.
-- [`presets/SYNTHS/WAVE`](presets/SYNTHS/WAVE) to `SYNTHS/WAVE`. These play the free **BVKER Custom Wavetables** pack, which isn't included here: download it from [bvker.com/free-serum-wavetables](https://bvker.com/free-serum-wavetables/) and unzip it into `SAMPLES/WAVETABLES`, so the card has `SAMPLES/WAVETABLES/BVKER - Custom Wavetables/Analog` and the other folders. From v1.33 the WAVE presets are a new set with new names: delete the old ones from `SYNTHS/WAVE` first. From v1.36 their **CUSTOM 3** sets LFO 1's sweep of the wavetable position (it was Feedback): copy them over the old ones.
-- [`presets/SYNTHS/DX7`](presets/SYNTHS/DX7) to `SYNTHS/DX7`: 288 DX7 voices in `LEAD`, `BASS`, `PAD`, `KEYS`, `BELL` and `MISC`. From v1.36, 9 of them that played off C are retuned: copy them over the old ones.
-- [`presets/SYNTHS/BRINGS`](presets/SYNTHS/BRINGS) to `SYNTHS/BRINGS`. If your card has `SYNTHS/BRIB` from v1.26, rename it to `BRINGS`.
-- [`presets/SYNTHS/BROPHET`](presets/SYNTHS/BROPHET) to `SYNTHS/BROPHET`: Pro-53's 512 programs in `BNK1` to `BNK8`, and 24 Bribes presets in `BRIB`. From v1.36, 128 programs that played off C are retuned: copy them over the old ones.
+- [`presets/SYNTHS/WAVE`](presets/SYNTHS/WAVE) to `SYNTHS/WAVE`. These play the free **BVKER Custom Wavetables** pack, which isn't included here: download it from [bvker.com/free-serum-wavetables](https://bvker.com/free-serum-wavetables/) and unzip it into `SAMPLES/WAVETABLES`, so the card has `SAMPLES/WAVETABLES/BVKER - Custom Wavetables/Analog` and the other folders.
+- [`presets/SYNTHS/DX7`](presets/SYNTHS/DX7) to `SYNTHS/DX7`: 288 DX7 voices in `LEAD`, `BASS`, `PAD`, `KEYS`, `BELL` and `MISC`.
+- [`presets/SYNTHS/BRINGS`](presets/SYNTHS/BRINGS) to `SYNTHS/BRINGS`: 37 BRIBERING MODE presets.
+- [`presets/SYNTHS/BROPHET`](presets/SYNTHS/BROPHET) to `SYNTHS/BROPHET`: Pro-53's 512 programs in `BNK1` to `BNK8`, and 24 Bribes presets in `BRIB`.
 - [`presets/SYNTHS/BRUNO106`](presets/SYNTHS/BRUNO106) to `SYNTHS/BRUNO106`: 212 presets in `LEAD`, `BASS`, `PAD` and `MISC`.
 - Your own synth presets: [`tools/sort_synth_presets.py`](tools/sort_synth_presets.py) copies them into the synth browser's folders (see [Synth browser](#13-synth-browser)).
+
+**Updating a card from an older Bribeluge:** copy each preset folder over the one on the card. Delete the old presets in `SYNTHS/WAVE` first, as the set has new names, and rename a `SYNTHS/BRIB` folder to `BRINGS`.
+
+<details>
+<summary>Changelog</summary>
+
+- **v1.40:** every Cycles and LXR kit preset has eight rows.
+- **v1.36:** WAVE presets' **CUSTOM 3** sets LFO 1's sweep of the wavetable position (it was Feedback). 9 DX7 voices and 128 BROPHET programs that played off C are retuned.
+- **v1.35 / v1.34:** BROPHET (85) and BRUNO106 (34) presets with vibrato have it at the original's depth.
+- **v1.33:** the WAVE presets are a new set with new names. DX7 presets added.
+- **v1.27:** the `SYNTHS/BRIB` folder is now `SYNTHS/BRINGS`.
+
+</details>
 
 [Back to top](#readme-top)
 
@@ -96,7 +109,7 @@ The Deluge's own swing pushes every second 16th later by one amount. Stumble swi
 
 ### Turning it on
 
-New songs start with Stumble on, style SQEZ, level 0 (straight): turn the swing up with **SHIFT + turn TEMPO** to hear it. Songs saved before v1.8 keep the swing they were saved with. To change it:
+New songs start with Stumble on, style SQEZ, level 0 (straight): turn the swing up with **SHIFT + turn TEMPO** to hear it. Older songs keep the swing they were saved with. To change it:
 
 1. Press **SONG**, then press the **SELECT** knob to open the Song menu.
 2. Turn to **Stumble** (**STUM**) and press **SELECT** to switch it on or off.
@@ -121,8 +134,17 @@ Every style repeats each beat (HOPP every pair of 16ths), and none of them moves
 - **SHIFT + turn TEMPO** sets the swing amount (Classic) or level (Stumble).
 - **SHIFT + push and turn TEMPO** steps through HOPP, DEEP, SQEZ and FOLD while Stumble is on. The first click shows the current style. With Stumble off, it shows **CLAS** and changes nothing; Stumble is switched on and off in the Song menu.
 - **The display stays up while you hold SHIFT,** so you can turn, listen and turn again. It goes when you let go of SHIFT.
-- **SHIFT + click TEMPO** (without turning) still clears tempo automation. It now happens when you let go of the knob, so changing styles never clears it by accident.
-- **Swing Interval** (hold **TAP** and turn **TEMPO**, or the Song menu) still works. At 16ths the styles play as described. At 8ths every pattern stretches to twice the length.
+- **SHIFT + click TEMPO** (without turning) clears tempo automation. It happens when you let go of the knob, so changing styles never clears it by accident.
+- **Swing Interval** (hold **TAP** and turn **TEMPO**, or the Song menu) works as on the stock Deluge. At 16ths the styles play as described. At 8ths every pattern stretches to twice the length.
+
+<details>
+<summary>Changelog</summary>
+
+- **v1.8:** new songs start with Stumble on, style SQEZ, level 0.
+- **v1.1:** the TEMPO knob shortcuts: SHIFT + push and turn for the style, the display held while SHIFT is down, and clearing tempo automation on release.
+- **v1:** Stumble swing and its four styles.
+
+</details>
 
 [Back to top](#readme-top)
 
@@ -188,7 +210,7 @@ TAP plays a drum fill over your beat, from the next 16th to the end of the bar. 
 - **Press TAP** while playing. The fill starts on the next 16th and runs to the end of the bar. The TAP LED is lit while it plays.
 - **Hold TAP** to carry the fill on into the following bars. It finishes the bar it's in when you let go.
 - **Hold TAP and turn TEMPO** to pick the fill. The display shows its name. Turning cancels the fill your press started, so picking a fill never plays one.
-- **SHIFT + TAP** still turns the metronome on and off.
+- **SHIFT + TAP** turns the metronome on and off.
 - With TAP set to Autofill, the swing interval is only in the Song menu, because TAP + TEMPO picks fills instead.
 
 ### The five fills
@@ -227,13 +249,11 @@ Mono is a setting on the clip, so it carries over if you switch the track betwee
 - **8 fixed rows:** the scale's first 8 steps from the song's root, root at the bottom. With a 7-note scale that's one octave plus the root an octave up. The grid doesn't scroll up or down; it follows your notes instead (see below).
 - **One note per column:** placing a note clears that column on the other rows.
 - **Octaves:** hold a note and turn the up/down knob (without pressing it) to shift it up to 4 octaves either way. The display shows the note it now plays, e.g. **D#5**, and you hear it.
-- **Transposing the whole clip:** press and turn the up/down knob (with no note held) to move every note up or down an octave, as on any synth clip. The 8 rows follow the notes to their new octave, so they stay on the grid (fixed in v1.7.1).
-- **The grid stays put while you edit:** adding and removing notes never moves the 8 rows, so a note placed on the bottom row stays on the bottom row and plays in that octave (fixed in v1.15.1: a lone note on the root row used to jump the grid down an octave).
+- **Transposing the whole clip:** press and turn the up/down knob (with no note held) to move every note up or down an octave, as on any synth clip. The 8 rows follow the notes to their new octave, so they stay on the grid.
+- **The grid stays put while you edit:** adding and removing notes never moves the 8 rows, so a note placed on the bottom row stays on the bottom row and plays in that octave.
 - **Ratchets:** hold a note, then press and turn the up/down knob. This is the Deluge's normal note repeat.
 - **Holding a note** shows and sounds the note it actually plays, octave included.
-- **Always in scale (new in v1.16.1):** a mono clip's 8 rows are scale steps, so the clip always plays in scale mode. Turning Mono Seq on, or making the synth a 303, switches SCALE on (the song's scale is kept, or fitted to your notes), and songs saved with scale off come back in scale. Pressing SCALE on a mono clip shows **MSEQ** and leaves it on. Scales without seven notes and MIDI transpose clips are left as they are. Mono Seq belongs to the clip, so a new synth put on a mono clip stays mono: turn Mono Seq off in the clip menu to free it.
-- **Fixed in v1.16.2:** a new synth clip, or SHIFT + SYNTH's first preset, could come up as an old unsaved 303 left in memory, bringing the mono sequencer and scale lock with it. New synths now skip unsaved 303s, and SHIFT + SYNTH always loads a saved preset.
-- **Fixed in v1.23:** loading a song with a mono clip lost the rest of that clip (notes included) and every clip after it, and a kit or synth left with no clip was thrown away (**E044** on test builds). Mono clips now load whole. The files were never damaged.
+- **Always in scale:** a mono clip's 8 rows are scale steps, so the clip always plays in scale mode. Turning Mono Seq on, or making the synth a 303, switches SCALE on (the song's scale is kept, or fitted to your notes), and songs saved with scale off come back in scale. Pressing SCALE on a mono clip shows **MSEQ** and leaves it on. Scales without seven notes and MIDI transpose clips are left as they are. Mono Seq belongs to the clip, so a new synth put on a mono clip stays mono: turn Mono Seq off in the clip menu to free it.
 - **Gate %** (**GATE**), in the same menu, shortens every note's gate, from 1 to 100% of its drawn length. Notes still keep their own lengths.
 
 ### Slide
@@ -272,6 +292,19 @@ Set **Mono Scale** (**MSCL**) to **CUSTOM** and each of the 8 rows sends its own
 - **CV:** the octave, or the CUSTOM voltage, goes straight into the pitch voltage.
 - **Limits:** recording live into a mono clip resets recorded notes to their own octave. One note per column is enforced when you place notes by hand, so pasting or nudging can still stack two in a column. On CV, the arpeggiator and pitch-bend changes can override the octave and CUSTOM voltages.
 
+<details>
+<summary>Changelog</summary>
+
+- **v1.23:** *fixed:* loading a song with a mono clip lost the rest of that clip (notes included) and every clip after it, and a kit or synth left with no clip was thrown away (**E044** on test builds). The files were never damaged.
+- **v1.16.2:** *fixed:* a new synth clip, or SHIFT + SYNTH's first preset, could come up as an old unsaved 303 left in memory, bringing the mono sequencer and scale lock with it.
+- **v1.16.1:** mono clips always play in scale mode.
+- **v1.15.1:** *fixed:* a lone note on the root row jumped the grid down an octave.
+- **v1.7.1:** the 8 rows follow octave transposes of the whole clip.
+- **v1.7:** slide steps.
+- **v1.2:** the mono sequencer, for synth, MIDI and CV tracks.
+
+</details>
+
 [Back to top](#readme-top)
 
 ## 5. Endless Record
@@ -296,7 +329,7 @@ On the stock Deluge, hitting RECORD while a new clip is already playing records 
 - Song view only, not the arranger.
 - With it on, the blink-and-stop-at-the-bar also applies when you record the stock way (stop, arm RECORD, press PLAY).
 - If you stop just after a bar line, the clip has already grown, so you'll get one extra empty bar.
-- From v1.24 it's what closes the loop on a [MIDI loop track](#20-midi-loop-tracks).
+- It's what closes the loop on a [MIDI loop track](#20-midi-loop-tracks).
 
 [Back to top](#readme-top)
 
@@ -307,11 +340,11 @@ Synthesised drums as a Deluge oscillator. A drum synth row is still a normal Del
 The engines:
 
 - **Kick / tom** (**DRUM**), **Snare** (**SNAR**) and **Cymbal / hat** (**METL**): ported from the drum voices of the open source LXR-02 firmware by Erica Synths.
-- **DXIA** (**DX-L**, **DX-B**, **DX-C**), called Drom1 before v1.11: three sine operators and a carrier, phase modulating each other in three routings.
-- **DIIA** (**DI-G**, **DI-I**, **DI-H**), called Drom2 before v1.11: inharmonic, metallic partials with a noise strike, in three variants.
-- **Cyc engines (new in v1.8):** **Cyc Kik** (**KIK**), **Cyc Snr** (**SNR**), **Cyc Metal** (**CMTL**), **Cyc Perc** (**PERC**), **Cyc Tone** (**TONE**), **Cyc Chord** (**CHRD**), **Vtg Snr** (**VSNR**) and **clap eng** (**CLAP**). Modelled on the Model:Cycles' six machines and the Syntakt's SD VINTAGE and CP VINTAGE, with the same knobs and starting values.
-- **GIN** (**GIN**, new in v1.13): the drum voice from SquareWave Studio's GIN for the OP-1, built on Eric Lewis's libpo32, a PO-32 style drum synth. A tone with a pitch sweep, LFO or noise modulator, and a filtered noise layer with its own envelope, mixed, driven and EQ'd. See [GIN](#gin).
-- **ULTRAKIK** (**ULTRAKIK**, new in v1.21): a kick engine. One swept oscillator into a wavefolder, four kinds of drive, grit, a click and a clean sub, with sixteen presets. See [ULTRAKIK](#ultrakik).
+- **DXIA** (**DX-L**, **DX-B**, **DX-C**): three sine operators and a carrier, phase modulating each other in three routings.
+- **DIIA** (**DI-G**, **DI-I**, **DI-H**): inharmonic, metallic partials with a noise strike, in three variants.
+- **Cyc engines:** **Cyc Kik** (**KIK**), **Cyc Snr** (**SNR**), **Cyc Metal** (**CMTL**), **Cyc Perc** (**PERC**), **Cyc Tone** (**TONE**), **Cyc Chord** (**CHRD**), **Vtg Snr** (**VSNR**) and **clap eng** (**CLAP**). Modelled on the Model:Cycles' six machines and the Syntakt's SD VINTAGE and CP VINTAGE, with the same knobs and starting values.
+- **GIN** (**GIN**): the drum voice from SquareWave Studio's GIN for the OP-1, built on Eric Lewis's libpo32, a PO-32 style drum synth. A tone with a pitch sweep, LFO or noise modulator, and a filtered noise layer with its own envelope, mixed, driven and EQ'd. See [GIN](#gin).
+- **ULTRAKIK** (**ULTRAKIK**): a kick engine. One swept oscillator into a wavefolder, four kinds of drive, grit, a click and a clean sub, with sixteen presets. See [ULTRAKIK](#ultrakik).
 - **TRIBE** (**TRIBE KICK** to **TRIBE COWBELL**): an 808 / 909 drum machine, eight voices with an 808 > 909 knob each. See [TRIBE](#30-tribe).
 
 ### Making a drum synth kit
@@ -319,23 +352,23 @@ The engines:
 1. In clip view on an empty clip, press **SHIFT + KIT**.
 2. The **New kit** (**NEW**) menu opens. Turn **SELECT** to a kit type and press **SELECT**:
    - **Kit** (**KIT**): a normal, sample based kit.
-   - **Cycles** (**CYCL**): eight Cyc engine rows, from the bottom: the Model:Cycles' usual six tracks, **KIK**, **SNR**, **METAL**, **TONE**, **PERC** and **CHORD**, then **CLAP** (clap eng) and **PERC2** (Cyc Perc a fifth up), both new in v1.40. They play at the note as the Cycles does at its default tune.
-   - **LXR** (**LXR**): eight LXR voice rows, from the bottom: **KICK**, **SNARE**, **CH** (closed hat), **OH** (open hat), **LTOM**, **HTOM**, **CYM** and **PERC** (new in v1.40: a short, woody perc on the drum voice). The two hat rows choke each other.
+   - **Cycles** (**CYCL**): eight Cyc engine rows, from the bottom: the Model:Cycles' usual six tracks, **KIK**, **SNR**, **METAL**, **TONE**, **PERC** and **CHORD**, then **CLAP** (clap eng) and **PERC2** (Cyc Perc a fifth up). They play at the note as the Cycles does at its default tune.
+   - **LXR** (**LXR**): eight LXR voice rows, from the bottom: **KICK**, **SNARE**, **CH** (closed hat), **OH** (open hat), **LTOM**, **HTOM**, **CYM** and **PERC** (a short, woody perc on the drum voice). The two hat rows choke each other.
    - **GIN** (**GIN**): eight GIN rows, from the bottom: **KICK**, **SNR**, **HAT1**, **HAT2**, **PERC1**, **PERC2**, **CLAP** and **OTHER**, on the 808 kit. The two hats choke each other, and each row is tuned to its sound.
    - **TRIBE** (**TRIBE**): eight TRIBE rows, from the bottom: **KICK**, **SNARE**, **CH**, **OH**, **RIM**, **TOM**, **CLAP** and **CYM**, on the TRIBE kit. The two hats choke each other. See [TRIBE](#30-tribe).
    - **ULTRAKIK (single row only)** (**UKIK**) and **XIA (single row only)** (**XIA**): put that engine on the kit's selected row only, and open **SYNTH MODE** on it so you can pick another engine from there. On a track that isn't a kit yet, a sample kit is made first.
 
 Vtg Snr, clap eng, DXIA and DIIA are picked per row in SYNTH MODE.
 
-The rows an LXR, Cycles, GIN or TRIBE kit makes are its **preset rows** (new in v1.12). Their audition pads are softly coloured by the engine each plays: blue for the Cyc engines, orange for the LXR voices, green for DXIA and DIIA, pink for GIN and ULTRAKIK, red for TRIBE (brighter on the selected row).
+The rows an LXR, Cycles, GIN or TRIBE kit makes are its **preset rows**. Their audition pads are softly coloured by the engine each plays: blue for the Cyc engines, orange for the LXR voices, green for DXIA and DIIA, pink for GIN and ULTRAKIK, red for TRIBE (brighter on the selected row).
 
-Every Bribeluge kit has eight preset rows (new in v1.40), which is what lets them swap in and out of each other so easily, and lets you build around them.
+Every Bribeluge kit has eight preset rows, which is what lets them swap in and out of each other so easily, and lets you build around them.
 
-- **Swapping kits (new in v1.40):** pick another kit in the SHIFT + KIT menu and the kit changes in place, row for row: row 1 becomes the new kit's row 1, and so on up to row 8, in every clip of the kit. The notes stay on their rows, so a pattern written on a Cycles kit plays straight away on TRIBE, LXR or GIN.
+- **Swapping kits:** pick another kit in the SHIFT + KIT menu and the kit changes in place, row for row: row 1 becomes the new kit's row 1, and so on up to row 8, in every clip of the kit. The notes stay on their rows, so a pattern written on a Cycles kit plays straight away on TRIBE, LXR or GIN.
 - **Adding rows:** tap an empty audition pad under the kick or over the top row and a new row appears there with **SYNTH MODE** open, to make it any engine, **Sample** or FM. Holding the empty pad and pressing **LOAD**, **SYNTH**, **MIDI** or **CV** works as on any kit. Added rows aren't coloured.
-- **Added rows are kept (new in v1.40):** rows you add above or below the kit stay exactly where they are, with their sounds and notes, when you swap the kit for another or change its preset. Only the kit's own eight rows change.
+- **Added rows are kept:** rows you add above or below the kit stay exactly where they are, with their sounds and notes, when you swap the kit for another or change its preset. Only the kit's own eight rows change.
 - **The kit's own rows keep their order:** they can't be deleted (hold a note pad on the row and press **SAVE/DELETE**: the screen shows **CANT**), so every kit lines up with every other. Rows you added delete as on any kit.
-- **Kits from before v1.40:** a Cycles kit saved with six rows or an LXR kit saved with seven gets its missing rows the first time you open its presets, turn **SELECT** on it or swap it. They go in straight over its top preset row, under anything you added above.
+- **Kits with fewer rows:** a Cycles kit saved with six rows or an LXR kit saved with seven gets its missing rows the first time you open its presets, turn **SELECT** on it or swap it. They go in straight over its top preset row, under anything you added above.
 - **To a sample kit:** a preset kit with added rows can't be swapped for a plain **Kit**, as the added rows would lose their sounds: the screen shows **CANT**.
 
 ### Kit presets
@@ -347,13 +380,13 @@ On an LXR, Cycles, GIN or TRIBE kit, **SHIFT + KIT** opens **Kit presets** (**PR
 
 The list is **Default** (the rows as SHIFT + KIT makes them) and then the presets in name order. On a GIN kit, Default is replaced by GIN's sixteen built in kits (on a TRIBE kit, TRIBE's eleven), so there's nothing to copy to the card. It opens on the preset the kit is on (kept with the kit when you save), or **Current** if it's on none of them.
 
-- **Cycles presets:** sixteen kits of my own, bank E of my Model:Cycles kits, converted for the Cyc engines: copy [`presets/KITS/CYCLES`](presets/KITS/CYCLES) to `KITS/CYCLES` on the card. From v1.40 each has eight rows: the six from the Cycles, then a **CLAP** and a **PERC2** of its own.
-- **LXR presets:** sixteen kits by **Hrtl** from the free [LXR-02 pack Erica Synths released in 2022](https://www.ericasynths.lv/news/fresh-kits-and-patterns-lxr-02-hrtl/), converted for the drum synth: copy [`presets/KITS/LXR`](presets/KITS/LXR) to `KITS/LXR` on the card. Close to the originals rather than identical (see the folder's README). From v1.40 each has an eighth row, **PERC**: the kit's own high tom voice a fifth up and shorter.
-- **Presets with fewer rows:** a preset saved before v1.40 with six or seven rows still loads. The kit's rows above those keep the sounds they had.
+- **Cycles presets:** sixteen kits of my own, bank E of my Model:Cycles kits, converted for the Cyc engines: copy [`presets/KITS/CYCLES`](presets/KITS/CYCLES) to `KITS/CYCLES` on the card. Each has eight rows: the six from the Cycles, then a **CLAP** and a **PERC2** of its own.
+- **LXR presets:** sixteen kits by **Hrtl** from the free [LXR-02 pack Erica Synths released in 2022](https://www.ericasynths.lv/news/fresh-kits-and-patterns-lxr-02-hrtl/), converted for the drum synth: copy [`presets/KITS/LXR`](presets/KITS/LXR) to `KITS/LXR` on the card. Close to the originals rather than identical (see the folder's README). Each has an eighth row, **PERC**: the kit's own high tom voice a fifth up and shorter.
+- **Presets with fewer rows:** a preset saved with six or seven rows still loads. The kit's rows above those keep the sounds they had.
 - **Making presets:** a preset is an ordinary kit file. Set the kit up, press **SAVE**, go into `KITS/LXR`, `KITS/CYCLES`, `KITS/GIN` or `KITS/TRIBE` (made the first time you open the list) and save, over an existing preset or under a new name. Only the preset rows are read back. [`tools/lxr_to_deluge.py`](tools/lxr_to_deluge.py) converts LXR-02 .SND kits.
-- **The kit takes the preset's name** (from v1.45.1): keeping a preset renames the kit after it, so the name stays on the display (and in the companion) after the next audition instead of going back to **KIT 0xx**. **Default** on an LXR or Cycles kit keeps the kit's own name. The renamed kit is the song's own until you save it as a kit.
-- **Turning SELECT in the clip** (new in v1.19) steps to the next or previous preset in the same list and keeps it, without opening the list. It goes round at the ends.
-- **Picking LXR, Cycles or GIN** in the New kit menu (new in v1.19) opens that kit's presets on the top one: the first preset in its folder, or Default if there's none (GIN: its first built in kit).
+- **The kit takes the preset's name:** keeping a preset renames the kit after it, so the name stays on the display (and in the companion) after the next audition instead of going back to **KIT 0xx**. **Default** on an LXR or Cycles kit keeps the kit's own name. The renamed kit is the song's own until you save it as a kit.
+- **Turning SELECT in the clip** steps to the next or previous preset in the same list and keeps it, without opening the list. It goes round at the ends.
+- **Picking LXR, Cycles or GIN** in the New kit menu opens that kit's presets on the top one: the first preset in its folder, or Default if there's none (GIN: its first built in kit).
 - Swapping sounds clears the undo history.
 
 ### Choosing an engine
@@ -370,21 +403,21 @@ Every engine and variant is in one list, **SYNTH MODE**. Hold a row's audition p
 | GIN | GIN (starts on the 808 kick) |
 | ULTRAKIK | ULTRAKIK (starts on its ULTRA preset, at C2 on a kit row) |
 | [TRIBE](#30-tribe) | TRIBE kick, snare, hat, rim, tom, clap, cymbal, cowbell (each starts as it sits in the TRIBE kit) |
-| [BRIBERING MODE](#21-bribering-mode) | Bribering modal, sympathetic, string, FM, chord (new in v1.25; listed after 303) |
+| [BRIBERING MODE](#21-bribering-mode) | Bribering modal, sympathetic, string, FM, chord (listed after 303) |
 
-- Each engine you pick starts from its defaults, set up as its kit row is (new in v1.12): transpose, envelopes, filters open (the high pass on for the cymbal), osc 2 and noise off, tune centred, whatever the row was before. So what SYNTH MODE previews is what the kit plays. FX are left alone.
-- **Envelopes (new in v1.12):** every drum engine shapes its hits with its own decay (the LXR voices' Decay, DXIA and DIIA's engine decay, the Cyc engines' amp decay). The Deluge envelope around it is open (attack 0, sustain full) with a release long enough for that decay to ring out after the note ends, so one tap plays the whole hit and gated sounds follow the note.
+- Each engine you pick starts from its defaults, set up as its kit row is: transpose, envelopes, filters open (the high pass on for the cymbal), osc 2 and noise off, tune centred, whatever the row was before. So what SYNTH MODE previews is what the kit plays. FX are left alone.
+- **Envelopes:** every drum engine shapes its hits with its own decay (the LXR voices' Decay, DXIA and DIIA's engine decay, the Cyc engines' amp decay). The Deluge envelope around it is open (attack 0, sustain full) with a release long enough for that decay to ring out after the note ends, so one tap plays the whole hit and gated sounds follow the note.
 - A row that wasn't a drum synth also gets envelope 2 as a short blip (attack 0, decay 5, sustain 0, release 0) to patch to pitch for a snap.
-- **DXIA and DIIA presets (new in v1.12):** each variant starts on a preset, level with the other engines (both are 6 dB louder than before): DXIA L a tight kick, B a knocky kick, C a long deep kick (envelope 2 on pitch drops them from about 200 Hz), DIIA G a snare-ish noise perc, I a zap, H metallic noise.
+- **DXIA and DIIA presets:** each variant starts on a preset, level with the other engines: DXIA L a tight kick, B a knocky kick, C a long deep kick (envelope 2 on pitch drops them from about 200 Hz), DIIA G a snare-ish noise perc, I a zap, H metallic noise.
 
 ### Shortcut pads
 
-Changed in v1.16: every drum engine has the same settings on the same pads, in the **MOD1** and **MOD2** columns. Hold **SHIFT** and press a pad to open its setting. Decay is on the decay pad on every engine, drive on the drive pad, and so on. An engine without a setting leaves its pad empty.
+Every drum engine has the same settings on the same pads, in the **MOD1** and **MOD2** columns. Hold **SHIFT** and press a pad to open its setting. Decay is on the decay pad on every engine, drive on the drive pad, and so on. An engine without a setting leaves its pad empty.
 
 - **MOD1, from the bottom up:** Decay, Drive, Pitch, Pitch envelope amount, Pitch envelope speed, Character A, Character B, Extra 1.
 - **MOD2, from the bottom up:** Extras 2 to 9, each engine's own settings.
 - **OSC1 TYPE** opens SYNTH MODE. On BRINGS, BROPHET and BRUNO106, which lay out as synths (see [BRIBERING MODE](#21-bribering-mode), [BROPHET](#24-brophet) and [BRUNO106](#26-bruno106)), OSC1 TYPE is their model or wave: use the SYNTH MODE pad instead.
-- **Every other pad is the Deluge's own again:** OSC1 level and transpose, OSC2 (a real second oscillator on a drum row), envelopes, filters, FX and the mod FX pads. The few whose Deluge setting a drum engine borrows for its controls (osc 1 pulse width, both oscillators' feedback and wave index) do nothing on a drum row, except on ULTRAKIK, which puts its extra settings there (new in v1.21).
+- **Every other pad is the Deluge's own:** OSC1 level and transpose, OSC2 (a real second oscillator on a drum row), envelopes, filters, FX and the mod FX pads. The few whose Deluge setting a drum engine borrows for its controls (osc 1 pulse width, both oscillators' feedback and wave index) do nothing on a drum row, except on ULTRAKIK, which puts its extra settings there.
 - **Gold knob pairs** sit in one column: Drive / Decay, Pitch envelope speed / amount, Character A / B.
 
 | Pad | Kick / tom | Snare | Cymbal / hat | DXIA | DIIA | Cyc engines | GIN | ULTRAKIK |
@@ -408,12 +441,12 @@ Changed in v1.16: every drum engine has the same settings on the same pads, in t
 
 - **Cyc names:** Sweep / Contour are Pitch sweep / Mod envelope on Vtg Snr and Spacing crunch / Body envelope on clap eng; Color / Shape are Inharm / Freq complex and Body char / Balance. On Cyc Tone, Cyc Chord and clap eng, Sweep and Contour shape something other than pitch (see [Cyc engines](#cyc-engines)).
 - **Drive** on the Cyc engines is the engine's drive (0 clean, 100 to start, 127 full saturation). **Punch** is its own pad, at the top of MOD1.
-- **ULTRAKIK on OSC1 (new in v1.21):** PULSE WIDTH is its body wave, RETRIGGER its snap, FEEDBACK its drive type and WAVE INDEX its presets. OSC1 LEVEL, TRANSPOSE, TYPE and NOISE keep their jobs.
+- **ULTRAKIK on OSC1:** PULSE WIDTH is its body wave, RETRIGGER its snap, FEEDBACK its drive type and WAVE INDEX its presets. OSC1 LEVEL, TRANSPOSE, TYPE and NOISE keep their jobs.
 - **No pad:** Mod 2 fine on the Cymbal / hat, and GIN's EQ freq, EQ gain and level. They're in the sound menu under **Drum synth**.
 
 ### Gold knobs
 
-Every drum synth row and the 303 share one layout, after the Cycles' knobs. It's set whenever the sound loads, however it was saved. Changed in v1.16 (with **Pad Guides** on, the default): the drum knobs follow the shortcut pads' shared settings.
+Every drum synth row and the 303 share one layout, after the Cycles' knobs. It's set whenever the sound loads, however it was saved, and follows the shortcut pads' shared settings.
 
 | Knob | Every drum engine |
 |---|---|
@@ -433,8 +466,7 @@ Every drum synth row and the 303 share one layout, after the Cycles' knobs. It's
 | GIN | Mod rate / Mod amount | Mix / Noise freq |
 | ULTRAKIK | Sweep time / Sweep | Fold / Grit |
 
-- On the Cyc engines, mod depth is now Sweep and mod rate Contour (the other way round before v1.16).
-- With Pad Guides off, the drum knobs keep the v1.11 layout. The knobs are set when a sound loads, so reload the song after switching it.
+- With **Pad Guides** off (it starts on), the drum knobs keep an older layout that doesn't follow the pads. The knobs are set when a sound loads, so reload the song after switching it.
 
 Every continuous drum synth setting is a Deluge parameter, so it can be parameter locked (hold a step and turn) and automated.
 
@@ -442,8 +474,8 @@ Every continuous drum synth setting is a Deluge parameter, so it can be paramete
 
 - **Mod matrix:** every continuous setting on every engine can be modulated. Open the setting (its pad or the Drum synth menu) and press a mod source pad, as for any Deluge parameter: LFOs, envelopes, velocity, note, random, aftertouch and MPE all work. Each voice gets its own modulation, so velocity on Decay or random on Color changes every hit.
 - **Depth:** the same on every setting. A cable at 50 with its source at full moves the setting 64 steps, from the middle to either end.
-- **Automation view:** on a drum synth row the MOD1 and MOD2 columns follow the drum synth's shortcut pads, so each setting is on the pad you already use for it (changed in v1.16). Pads holding a choice (waves, modes, filter type, Punch) or the pitch are blank.
-- **GIN EQ freq** is now a parameter too, so it can be locked, automated and modulated. GIN rows saved with v1.13 keep their EQ setting. EQ gain and GIN level stay row settings.
+- **Automation view:** on a drum synth row the MOD1 and MOD2 columns follow the drum synth's shortcut pads, so each setting is on the pad you already use for it. Pads holding a choice (waves, modes, filter type, Punch) or the pitch are blank.
+- **GIN EQ freq** is a parameter too, so it can be locked, automated and modulated. EQ gain and GIN level are row settings.
 
 ### Cyc engines
 
@@ -460,8 +492,8 @@ Every continuous drum synth setting is a Deluge parameter, so it can be paramete
 
 - **Drive** starts at 100: a soft clipper after the amp decay that gets louder as you turn it up and hard clips at 127, cleaning up as each hit dies away.
 - **Amp decay** starts longer than the original machines' (for example 50 on Cyc Kik, 60 on Cyc Snr, 80 on Cyc Chord).
-- **Punch** (the top MOD1 pad from v1.16) squares up and lifts the attack.
-- They sound close to the originals, not identical: the same knobs and starting values, with the sound behind each knob measured from the originals and rebuilt. Cyc Kik's Contour, which barely did anything on the Cycles, sets the length of the pitch drop and the knock here. From v1.15 Contour stretches the pitch drop on Cyc Kik and Cyc Perc, and each engine's starting Contour sounds as before.
+- **Punch** (the top MOD1 pad) squares up and lifts the attack.
+- They sound close to the originals, not identical: the same knobs and starting values, with the sound behind each knob measured from the originals and rebuilt. Cyc Kik's Contour, which barely did anything on the Cycles, sets the length of the pitch drop and the knock here, and on Cyc Perc Contour stretches the pitch drop too.
 
 ### GIN
 
@@ -537,21 +569,44 @@ Its twelve continuous settings (everything on MOD1 and MOD2 except Pitch, Click 
 
 ### Snappy decay
 
-**Snappy decay** (**SNAP**), in the sound menu of any drum synth row, makes the amp envelope's decay and release follow a steeper curve: tighter hits, and the same decay setting sounds about half as long. It starts off on new drum synth rows (from v1.12: each engine's own decay does the shaping) and is saved with the row.
+**Snappy decay** (**SNAP**), in the sound menu of any drum synth row, makes the amp envelope's decay and release follow a steeper curve: tighter hits, and the same decay setting sounds about half as long. It starts off on new drum synth rows, as each engine's own decay does the shaping, and is saved with the row.
 
 ### Good to know
 
-- The full settings list and a pad-per-setting editor (GIN has its own) are in the sound menu under **Drum synth** (**DRUM**). In the pad editor, turn the horizontal encoder or press **SCALE** (left) and **CROSS SCREEN** (right) to move between settings; both buttons are lit while it's open (new in v1.39.1). **Load preset** (**PRST**) there has the seven kit sounds and each DXIA and DIIA variant.
+- The full settings list and a pad-per-setting editor (GIN has its own) are in the sound menu under **Drum synth** (**DRUM**). In the pad editor, turn the horizontal encoder or press **SCALE** (left) and **CROSS SCREEN** (right) to move between settings; both buttons are lit while it's open. **Load preset** (**PRST**) there has the seven kit sounds and each DXIA and DIIA variant.
 - **SHIFT + press SELECT > CPU load** (**LOAD**) shows the audio engine's load, for checking how many drum synth voices you can run.
-- **One voice per row (from v1.49):** a kit row on a drum engine plays one voice, like a drum machine. A new hit cuts the last one and starts again, whatever the row's gate length or polyphony setting, so ratchets, Autofill fills and long notes never pile voices up. Choke groups work as before.
+- **One voice per row:** a kit row on a drum engine plays one voice, like a drum machine. A new hit cuts the last one and starts again, whatever the row's gate length or polyphony setting, so ratchets, Autofill fills and long notes never pile voices up. Choke groups work as normal.
 - **Settings > Defaults > High CPU Indicator** (**CPU**) set to **ON** makes the **PLAY** button blink whenever the Deluge runs out of CPU and cuts notes to keep up (voice stealing). It's off until you turn it on.
-- **From v1.17** each hit ends once it's 72 dB down (it was 100 dB, 80 on GIN). The Cyc engines fade out over the last few samples. When the CPU runs short, a hit that's 40 dB down is cut before notes you can still hear. See [New in v1.17](#readme-top) at the top.
-- **From v1.18** the Cycles engines build their sines from a lookup table and cost an estimated third to a quarter of what they did, for the same sound. Metal's feedback is chaotic, so its waveform never comes out exactly the same from one build to the next, but it sounds the same.
-- Fixed in v1.8: loading a song no longer resets the LXR transient level and speed, or DXIA's Freq 2 and 3.
-- Fixed in v1.15: CUSTOM 1 tunes rows loaded from preset kit files too (it was on portamento).
-- **Kicks send to the sidechain (from v1.22.2).** Cyc Kik, ULTRAKIK, the LXR kick and the GIN kick sounds send full to the sidechain when a preset kit loads, when one is picked on a row or a synth (SYNTH MODE, an ULTRAKIK preset, a GIN kick sound, the LXR kick preset), and when a kit or synth preset loads from the card (LXR drum and GIN sounds there only if named kick, kik or bd, as kick samples are). Picking something else lets go of the full send. Songs keep what they were saved with.
+- **Tails:** each hit ends once it's 72 dB down. The Cyc engines fade out over the last few samples. When the CPU runs short, a hit that's 40 dB down is cut before notes you can still hear.
+- The Cycles engines build their sines from a lookup table, to keep their CPU down. Metal's feedback is chaotic, so its waveform never comes out exactly the same from one build to the next, but it sounds the same.
+- **Kicks send to the sidechain.** Cyc Kik, ULTRAKIK, the LXR kick and the GIN kick sounds send full to the sidechain when a preset kit loads, when one is picked on a row or a synth (SYNTH MODE, an ULTRAKIK preset, a GIN kick sound, the LXR kick preset), and when a kit or synth preset loads from the card (LXR drum and GIN sounds there only if named kick, kik or bd, as kick samples are). Picking something else lets go of the full send. Songs keep what they were saved with.
 - Kits with drum synth rows won't play those rows on firmware without them.
 - The full reference is in the source patch, at `website/src/content/docs/features/drum_synth.mdx`.
+
+<details>
+<summary>Changelog</summary>
+
+- **v1.49:** a drum engine kit row plays one voice and retriggers it.
+- **v1.45.1:** keeping a kit preset renames the kit after it.
+- **v1.40:** every Bribeluge kit has eight rows and swaps for another in place, row for row. Rows added above or below are kept. Cycles gains **CLAP** and **PERC2**, LXR gains **PERC**.
+- **v1.39.1:** **SCALE** and **CROSS SCREEN** step through the drum synth pad editor.
+- **v1.39:** TRIBE.
+- **v1.32:** ULTRAKIK and XIA on a single row from SHIFT + KIT. 26 more LXR kits.
+- **v1.22.2:** kick sounds send full to the sidechain.
+- **v1.21:** ULTRAKIK, with its extra settings on the OSC1 pads.
+- **v1.19:** turning SELECT steps a preset kit through its presets; picking a kit type opens on its top preset.
+- **v1.18:** the Cycles engines' sines come from a lookup table, about a third to a quarter of the CPU, same sound.
+- **v1.17:** hits end at 72 dB down (it was 100 dB, 80 on GIN), quiet tails are cut first when the CPU runs short.
+- **v1.16:** one shortcut pad layout for every engine, on MOD1 and MOD2. The gold knobs follow it (Pad Guides on); on the Cyc engines mod depth became Sweep and mod rate Contour. Automation view follows the pads.
+- **v1.15:** Contour stretches the pitch drop on Cyc Kik and Cyc Perc. *Fixed:* CUSTOM 1 tunes rows loaded from preset kit files (it was on portamento).
+- **v1.14:** drum synth settings in the mod matrix and automation view. GIN EQ freq became a parameter.
+- **v1.13:** GIN, with sixteen kits built in.
+- **v1.12:** kit presets (Cycles and LXR banks), preset rows, rows added from empty pads, engines picked in SYNTH MODE starting as their kit row does, one drum envelope. DXIA and DIIA start on presets, 6 dB louder.
+- **v1.11:** Cycles-style gold knobs on every engine; LXR and Cycles kits on SHIFT + KIT. Drom1 and Drom2 renamed DXIA and DIIA.
+- **v1.8:** the Cyc engines. *Fixed:* loading a song reset the LXR transient level and speed, and DXIA's Freq 2 and 3.
+- **v1.4:** the drum synth.
+
+</details>
 
 [Back to top](#readme-top)
 
@@ -579,11 +634,19 @@ Hold **Affect Entire** while turning either setting in a kit row's menu to set e
 
 ### Good to know
 
-- Songs and presets made before v1.5 load with **Classic**, so they sound the same. A sound that had no saturation starts on **Tape** when you turn it up.
-- **Gold knobs, automation and MIDI (new in v1.16.1):** the drive is now a parameter. Learn it to a gold knob on any synth or kit row (open it with **SHIFT + SATURATION pad**, then hold **LEARN** and turn the gold knob, with its button's context selected), draw it in automation view on the SATURATION pad, MIDI learn it, or hold a step and turn to parameter lock it. Kit-level and audio clip gold knobs keep their fixed layout. On drum synth rows, the attack / release, mod rate / depth, CUSTOM 1 and CUSTOM 2 / 3 knobs are set again whenever the row loads, so learn saturation onto another knob there.
-- Songs and presets saved before v1.16.1 keep their drive. From v1.16.1 files store the drive as a parameter only, so other firmware loads them without saturation.
-- Saturation sits after the filters and the amp envelope, as before, so the sound's volume and velocity change how hard it drives.
+- Songs and presets from the stock firmware load with **Classic**, so they sound the same. A sound that had no saturation starts on **Tape** when you turn it up.
+- **Gold knobs, automation and MIDI:** the drive is a parameter. Learn it to a gold knob on any synth or kit row (open it with **SHIFT + SATURATION pad**, then hold **LEARN** and turn the gold knob, with its button's context selected), draw it in automation view on the SATURATION pad, MIDI learn it, or hold a step and turn to parameter lock it. Kit-level and audio clip gold knobs keep their fixed layout. On drum synth rows, the attack / release, mod rate / depth, CUSTOM 1 and CUSTOM 2 / 3 knobs are set again whenever the row loads, so learn saturation onto another knob there.
+- Files store the drive as a parameter only, so other firmware loads them without saturation.
+- Saturation sits after the filters and the amp envelope, as on the stock Deluge, so the sound's volume and velocity change how hard it drives.
 - The curves are antialiased, so high notes alias less than with the original, except Fold, which aliases when pushed hard on bright sounds, as digital folders do.
+
+<details>
+<summary>Changelog</summary>
+
+- **v1.16.1:** the drive became a parameter: gold knob learn, automation, MIDI learn and parameter locks. Files saved before keep their drive.
+- **v1.5:** the one-knob drive and its curves replace the stock saturation. Older songs load as Classic.
+
+</details>
 
 [Back to top](#readme-top)
 
@@ -636,30 +699,42 @@ A 303 track always plays from the mono sequencer, so its grid becomes the 8 fixe
 | **Cutoff** (**CUT**) | Gold knob Cutoff/Res (top), SHIFT + LPF FREQUENCY pad | Filter cutoff, 314 to 2394 Hz as on the 303 |
 | **Resonance** (**RES**) | Gold knob Cutoff/Res (bottom), SHIFT + LPF RESONANCE pad | Filter resonance |
 | **Env mod** (**ENV**) | Gold knob Mod rate/depth (bottom), SHIFT + MOD1 LEVEL or MOD FX DEPTH pad | How far the envelope opens the filter |
-| **Decay** (**DCAY**) | Gold knob Mod rate/depth (top), SHIFT + MOD2 LEVEL, MOD FX RATE or ENV2 DECAY pad | The filter envelope's decay. Changed in v1.22.1: the knob sets how much of the envelope is left at the end of a 16th at 130 bpm, about 30 ms at the bottom to 2.8 s at the top, so it changes a pattern evenly across its travel, and it acts as you turn it. It shapes the filter only, so turn up Env mod to hear it. Songs saved before keep their knob position, which now gives a different time |
-| **Drive** (**DRIV**, new in v1.11) | Gold knob Attack/Release (top), SHIFT + OSC1 FEEDBACK or LPF MORPH pad | Changed in v1.22.1: an overdrive after the filter, on all three filters. It runs oversampled, so it doesn't alias, thins the lows going into the clip and puts them back after so the bass stays full, adds a little lopsided warmth, and darkens from 12 kHz to 4 kHz as it goes up to keep the fizz down. Accents bite first, the resonance keeps its squelch, and it ends about 3 dB louder than clean. 0 is clean |
-| **Amp decay** (**ADEC**, new in v1.11) | Gold knob Attack/Release (bottom), SHIFT + OSC1 WAVE INDEX or ENV1 DECAY pad | How long each note's level dies away while held: 60 ms, Open303's own 1230 ms at the centre (where older 303s sit), holding at the top |
+| **Decay** (**DCAY**) | Gold knob Mod rate/depth (top), SHIFT + MOD2 LEVEL, MOD FX RATE or ENV2 DECAY pad | The filter envelope's decay. The knob sets how much of the envelope is left at the end of a 16th at 130 bpm, about 30 ms at the bottom to 2.8 s at the top, so it changes a pattern evenly across its travel, and it acts as you turn it. It shapes the filter only, so turn up Env mod to hear it |
+| **Drive** (**DRIV**) | Gold knob Attack/Release (top), SHIFT + OSC1 FEEDBACK or LPF MORPH pad | An overdrive after the filter, on all three filters. It runs oversampled, so it doesn't alias, thins the lows going into the clip and puts them back after so the bass stays full, adds a little lopsided warmth, and darkens from 12 kHz to 4 kHz as it goes up to keep the fizz down. Accents bite first, the resonance keeps its squelch, and it ends about 3 dB louder than clean. 0 is clean |
+| **Amp decay** (**ADEC**) | Gold knob Attack/Release (bottom), SHIFT + OSC1 WAVE INDEX or ENV1 DECAY pad | How long each note's level dies away while held: 60 ms, Open303's own 1230 ms at the centre (where older 303s sit), holding at the top |
 | **Accent** (**ACC**) | Gold knob CUSTOM 2, SHIFT + OSC1 RETRIGGER pad | How hard accented notes hit |
 | **Saw-square** (**WAVE**) | Gold knob CUSTOM 3, SHIFT + OSC1 PULSE WIDTH or OSC2 FEEDBACK pad | Fades from saw (0) to square (50) |
 | **Slide time** (**SLID**) | Gold knob Portamento (bottom), SHIFT + MOD1 FEEDBACK pad | How long a slide takes to arrive |
-| **Filter** (**FILT**) | SHIFT + LPF MODE or MOD2 FEEDBACK pad, the LPF MODE menu | **DIRT** (new in v1.22), the TB-303 filter with saturation where the note meets the resonance; **303**, Open303's clean model of the TB-303's filter; or **LP18**, Open303's plainer 18 dB lowpass. A new 303 starts on DIRT, and from v1.22.1 so do 303s saved before v1.22 |
+| **Filter** (**FILT**) | SHIFT + LPF MODE or MOD2 FEEDBACK pad, the LPF MODE menu | **DIRT**, the TB-303 filter with saturation where the note meets the resonance; **303**, Open303's clean model of the TB-303's filter; or **LP18**, Open303's plainer 18 dB lowpass. A new 303 starts on DIRT, and so does a 303 saved without a filter setting |
 
 They're all in the sound menu under **303** too. Every one except Filter is a Deluge parameter, so it can be parameter locked (hold a step and turn) and automated.
 
 ### Accent and slide
 
-- **Accent:** any note with velocity 100 or more is accented. It opens the filter further, with half the Decay knob's time (200 ms at the default, as on a 303; changed in v1.22.1), and hits harder. Set a note's velocity as normal on the Deluge.
+- **Accent:** any note with velocity 100 or more is accented. It opens the filter further, with half the Decay knob's time (200 ms at the default, as on a 303), and hits harder. Set a note's velocity as normal on the Deluge.
 - **Slide:** hold a step and click the up/down knob (see the mono sequencer). Played live, notes slide when they overlap, as on Open303.
 
 ### Good to know
 
-- The 303's own oscillator, filter and envelopes replace the Deluge's: the oscillator, envelope and unison settings do nothing in 303 mode, nor do the HPF settings. From v1.22 the LPF MODE menu and pad pick the 303's own filter instead of the Deluge's. **Saturation** (SHIFT + SATURATION pad) works as on any synth, and drives the 303 the way it drives a voice.
+- The 303's own oscillator, filter and envelopes replace the Deluge's: the oscillator, envelope and unison settings do nothing in 303 mode, nor do the HPF settings. The LPF MODE menu and pad pick the 303's own filter instead of the Deluge's. **Saturation** (SHIFT + SATURATION pad) works as on any synth, and drives the 303 the way it drives a voice.
 - Patch cables (LFOs and envelopes) don't reach the 303's controls yet. Gold knobs, menus, parameter locks and automation do.
 - Transpose, Fine tune and the arpeggiator all work. It's mono, so it plays one note at a time.
 - Songs and presets save the 303 setting. Firmware without it loads the sound as a normal subtractive synth.
 - In automation view the 303's controls sit on the FM pads they're saved on, so OSC1 FEEDBACK there is Accent and MOD2 FEEDBACK is Drive, unlike the shortcut pads.
-- **Fixed in v1.16.3:** with a 303 sounding, a busy song that ran out of CPU could scramble memory and freeze (any error code, often after notes moved around on their own). The Deluge now cuts only real voices when it's overloaded. The 303 itself is never cut, so it still uses CPU that the other voices compete for.
-- **From v1.17** the 303 works out its filter every 4 samples instead of every sample, gliding in between, and skips work it doesn't need, so it uses less CPU for the same sound.
+- **CPU:** when the Deluge is overloaded it cuts other voices, never the 303, so the 303 still uses CPU the other voices compete for. It works out its filter every 4 samples, gliding in between, to keep its cost down.
+
+<details>
+<summary>Changelog</summary>
+
+- **v1.32:** the 303 is a type in the synth browser.
+- **v1.22.1:** Drive became an overdrive after the filter, on all three filters. Decay changes a pattern evenly across the whole knob (songs saved before keep their knob position, which now gives a different time). Accent decay is half the Decay knob's time. 303s saved before v1.22 start on DIRT.
+- **v1.22:** the DIRT filter; LPF MODE picks the 303's filter.
+- **v1.17:** the filter is worked out every 4 samples, for less CPU.
+- **v1.16.3:** *fixed:* with a 303 sounding, a busy song that ran out of CPU could scramble memory and freeze.
+- **v1.11:** Drive and Amp decay; Cycles-style gold knobs.
+- **v1.7:** the 303 synth.
+
+</details>
 
 [Back to top](#readme-top)
 
@@ -669,8 +744,8 @@ On the stock Deluge, the delay's Amount sets both how loud the echoes are and ho
 
 ### Using it
 
-- **Amount:** the lower gold knob with the knobs on delay, or the delay amount pad, as before. It now sets only how loud the echoes are.
-- **Feedback:** hold **SHIFT** and turn the Amount knob. **0** gives a single echo, **25** repeats forever, and above 25 the repeats build up and saturate, as Amount did before. While SHIFT is held, the knob's LEDs show the feedback. On the 7-segment display the value has an F in front (**F13**).
+- **Amount:** the lower gold knob with the knobs on delay, or the delay amount pad. It sets only how loud the echoes are.
+- **Feedback:** hold **SHIFT** and turn the Amount knob. **0** gives a single echo, **25** repeats forever, and above 25 the repeats build up and saturate. While SHIFT is held, the knob's LEDs show the feedback. On the 7-segment display the value has an F in front (**F13**).
 - **Tone:** hold **SHIFT** and turn the Rate knob. Turn left for a lowpass that sweeps down from 20 kHz to 150 Hz, right for a highpass that sweeps up from 20 Hz to 5 kHz. The middle is flat, and the knob catches there. The filter sits in the loop, so every repeat goes through it again: each echo comes back darker (or thinner) than the last, like a tape echo. On the 7-segment display it shows **L12** (lowpass), **H12** (highpass) or **FLAT**.
 - **On the pads:** press the delay **AMOUNT** shortcut pad twice to get Feedback, and the delay **RATE** pad twice to get Tone. The pad blinks yellow while you're on the hidden setting, the same way the envelope pads reach envelopes 3 and 4. Press once more to go back.
 - Feedback (**FDBK**) and Tone (**TONE**) are also in the delay menu, just after Amount, and in automation view, so they can be drawn step by step or automated.
@@ -679,9 +754,18 @@ On the stock Deluge, the delay's Amount sets both how loud the echoes are and ho
 ### Good to know
 
 - New sounds start with feedback at 13 (half), so turning Amount up still gives a short tail of repeats.
-- Songs and presets from the stock firmware, or saved before v1.9, keep the stock delay: feedback follows the amount exactly, automation and modulation on the amount included, so they sound the same. Once you set the feedback, the two are separate. Until then the feedback menu shows the amount.
+- Songs and presets saved without a feedback setting (from the stock firmware, for example) keep the stock delay: feedback follows the amount exactly, automation and modulation on the amount included, so they sound the same. Once you set the feedback, the two are separate. Until then the feedback menu shows the amount.
 - The tone starts flat, so it changes nothing until you turn it. When flat, the filter is switched off entirely.
 - Feedback and tone save with the song and the preset. Other firmware ignores them: it uses the amount for both level and feedback, and no filter.
+
+<details>
+<summary>Changelog</summary>
+
+- **v1.38:** older songs' delays work as they did: feedback follows the amount, automation included, until you set the feedback.
+- **v1.10:** Tone, and Feedback and Tone on the delay pads' second press.
+- **v1.9:** Feedback on its own control.
+
+</details>
 
 [Back to top](#readme-top)
 
@@ -705,6 +789,14 @@ A performance snapshot for any kit: push every row around at once, then drop bac
 - The snapshot is held in memory only. It isn't saved with the song, and loading another song drops it.
 - On a kit with no sound rows (only MIDI or gate rows), **SHIFT + AFFECT ENTIRE** shows **CANT**.
 
+<details>
+<summary>Changelog</summary>
+
+- **v1.32:** works on any kit, samples and synth rows included.
+- **v1.15:** affect all, on LXR, Cycles and GIN kits.
+
+</details>
+
 [Back to top](#readme-top)
 
 ## 12. Pad Guides
@@ -713,10 +805,10 @@ Visual guides to what each pad and gold knob does. **Pad Guides** (**GUID**) is 
 
 ### Persistent overlay
 
-Bribeluge's own overlay for its kits and synths: the pads where a drum engine or a Bribesynth keeps its settings. It was the SHIFT glow before v1.39.2.
+Bribeluge's own overlay for its kits and synths: the pads where a drum engine or a Bribesynth keeps its settings.
 
 - In a clip on a drum synth (a synth, or the kit's selected row), hold **SHIFT**. The MOD1 and MOD2 pads that hold a setting pulse soft pink, on the slow two-beat breath a synth track's section pad has in song view: in time with the song while it plays, at its tempo when stopped.
-- It stays whatever **Community Features > Shortcut Overlay** is set to (new in v1.39.2; the overlay used to hide it):
+- It shows whatever **Community Features > Shortcut Overlay** is set to:
   - **Overlay up** (SHIFT in a sound menu, or SHIFT in the clip with **On - Menu + Clip**): the pads pulse at full brightness over the overlay's dimmed colours. The pulse is how to tell them from the stock shortcuts, some of which are purple too.
   - **Overlay off, or not shown in the clip:** the pads fade in and out of whatever is on them, so notes still show.
 - Press one and the pads stay lit while you edit that setting, with SHIFT still held or let go. Empty pads in those columns grey out with the rest of the grid.
@@ -726,13 +818,13 @@ Bribeluge's own overlay for its kits and synths: the pads where a drum engine or
 
 ### Gold knob pads
 
-- Hold any gold knob button. Its two settings' names show as before, and their shortcut pads flash: **red** for the top knob, **yellow** for the bottom.
+- Hold any gold knob button. Its two settings' names show as on the stock Deluge, and their shortcut pads flash: **red** for the top knob, **yellow** for the bottom.
 - Works on every sound (synths, FM, the 303, drum synth rows, sample rows) and on kit, audio clip and song FX.
 - A setting with no pad (a learned MIDI CC, most patch cables) just shows its name. The flashing stops when you let go.
 
 ### Knob buttons
 
-New in v1.29: the same thing the other way round.
+The same thing the other way round.
 
 - Press a shortcut pad (SHIFT or an audition pad + the pad). If that setting is on a gold knob, the knob's button LED blinks four times. **LPF FREQ** or **LPF RES** blinks **CUTOFF / RES**.
 - It reads the sound's own knobs, so knobs you've learned count, and so do the 303's and the drum and synth engines' layouts.
@@ -741,7 +833,7 @@ New in v1.29: the same thing the other way round.
 
 ### Pad names
 
-New in v1.20, on a 7-segment Deluge.
+On a 7-segment Deluge.
 
 - Hold **SHIFT** (or an audition pad) and hold a shortcut pad. The display scrolls the full name of the setting it opens, the one the OLED shows as its title, instead of the four-letter name. On the drum synth pads that's the engine's own name for it, like Amp decay, Color or Shape.
 - Let go of the pad and the display shows the value. Turning SELECT while you hold shows the value straight away.
@@ -750,7 +842,19 @@ New in v1.20, on a 7-segment Deluge.
 
 ### Drum synth knobs
 
-Drum synth rows' gold knobs follow the shared pad layout (see [Gold knobs](#gold-knobs)). With Pad Guides off they keep the v1.11 layout.
+Drum synth rows' gold knobs follow the shared pad layout (see [Gold knobs](#gold-knobs)). With Pad Guides off they keep an older layout that doesn't follow the pads.
+
+<details>
+<summary>Changelog</summary>
+
+- **v1.39.2:** the SHIFT glow became the persistent overlay: the pads pulse on the two-beat breath and show with the Shortcut Overlay on or off (it used to hide them). *Fixed:* a freeze with the overlay on Menu + Clip.
+- **v1.29:** knob buttons: a shortcut pad blinks its gold knob's button.
+- **v1.28:** purple pads on BRINGS and BROPHET (BRUNO106 from v1.31).
+- **v1.20:** pad names on the 7-segment display.
+- **v1.16.2:** the glow stays on with SHIFT held in a menu.
+- **v1.16:** Pad Guides: the SHIFT glow and gold knob pads; drum knobs follow the pads.
+
+</details>
 
 [Back to top](#readme-top)
 
@@ -797,7 +901,7 @@ Also:
 ### The presets
 
 - **WAVE:** 99 presets, one for each wavetable in the free [BVKER Custom Wavetables](https://bvker.com/free-serum-wavetables/) pack, which you download yourself (see [Download](#download)). Each starts where its wavetable has some body and moves through the part that changes, with an envelope, an LFO or velocity. They're named by recipe, wavetable family and number: basses are **Punch**, **Reese** or **Wobble**, leads **Mono**, **Poly** or **Sweep**, pads **Wide**, **Bloom**, **Air** or **Drift**, and MISC holds **Pluck**, **Bell** and **Keys**. Tables that are close to a sine get the wavefolder and a second oscillator. On every WAVE preset **CUSTOM 2** moves the wavetable position and **CUSTOM 3** sets how far LFO 1 sweeps it.
-- **DX7:** 288 voices, sorted by name into LEAD, BASS, PAD, KEYS (pianos, organs, clavs), BELL (bells, mallets, chimes) and MISC, 48 in each. Yamaha's original ROM cartridges come first, then the rest of the collection with duplicates taken out. [`presets/SYNTHS/DX7/SOURCES.txt`](presets/SYNTHS/DX7/SOURCES.txt) lists the cartridge and slot each came from. The DX7 menu's cartridge browser still loads `.syx` files as before.
+- **DX7:** 288 voices, sorted by name into LEAD, BASS, PAD, KEYS (pianos, organs, clavs), BELL (bells, mallets, chimes) and MISC, 48 in each. Yamaha's original ROM cartridges come first, then the rest of the collection with duplicates taken out. [`presets/SYNTHS/DX7/SOURCES.txt`](presets/SYNTHS/DX7/SOURCES.txt) lists the cartridge and slot each came from. The DX7 menu's cartridge browser loads `.syx` files as on the community firmware.
 - **BRINGS:** 37 BRIBERING MODE presets across all five models: basses, plucked and struck leads, bowed and chordal pads, bells and drones.
 - **BROPHET:** all 512 of Pro-53's programs, and 24 Bribes presets (see [BROPHET](#24-brophet)).
 - **BRUNO106:** 212 presets: 13 made for this build, and 199 converted from the preset data that ships with KR-106 (see [BRUNO106](#26-bruno106)).
@@ -807,6 +911,18 @@ Also:
 python3 tools/sort_synth_presets.py /Volumes/DELUGE --dry-run
 python3 tools/sort_synth_presets.py /Volumes/DELUGE
 ```
+
+<details>
+<summary>Changelog</summary>
+
+- **v1.36:** WAVE presets' CUSTOM 3 is LFO 1's sweep of the position (it was Feedback).
+- **v1.33:** the audition pads play each type's init the whole way, your own inits in `SYNTHS/INIT`, BACK from the types puts the track back. DX7 became a type with six categories and 288 presets. The 99 WAVE presets were rebuilt with new names.
+- **v1.32:** the 303 as a type, categories LEAD first, the browser picks up where you left a category, 199 more BRUNO106 presets.
+- **v1.31 / v1.28:** BRUNO106 and BROPHET types.
+- **v1.27:** the BRIB type became BRINGS (folder `SYNTHS/BRINGS`); long names blink, then scroll on the 7-segment display.
+- **v1.26:** the full browser: type, category, then presets as you turn. 99 wavetable and 37 BRIBERING MODE presets, and the sorting tool.
+
+</details>
 
 [Back to top](#readme-top)
 
@@ -822,8 +938,16 @@ Pick the instrument every new kit track and every new synth track starts as. Pre
 With one set, a new track of that type starts on the instrument's top preset that isn't already on another track: the first in `KITS/LXR`, `KITS/CYCLES` or the synth type's folder, LEAD first (see [Synth browser](#13-synth-browser)). If there's none, you get a blank one: the kit as SHIFT + KIT makes it, or a blank synth of that kind. A GIN track starts on GIN's first built in kit.
 
 - **Counts as a new track:** a new clip in song view, a new arranger track, the **KIT** or **SYNTH** button on a clip that has never been that type (one that has goes back to what it had), and the synth a new song starts with.
-- **Then:** turning SELECT on a synth steps through its folder as usual, and on an LXR, Cycles, GIN or TRIBE kit through that kit's presets (see [Kit presets](#kit-presets)). SHIFT + KIT and SHIFT + SYNTH still open the full pickers.
+- **Then:** turning SELECT on a synth steps through its folder as usual, and on an LXR, Cycles, GIN or TRIBE kit through that kit's presets (see [Kit presets](#kit-presets)). SHIFT + KIT and SHIFT + SYNTH open the full pickers.
 - Both settings start on **OFF**, so new tracks are stock until you change them.
+
+<details>
+<summary>Changelog</summary>
+
+- **v1.19:** Kit Instrument and Synth Instrument; new tracks start on the top free preset.
+- **v1.16:** the first synth instrument picker.
+
+</details>
 
 [Back to top](#readme-top)
 
@@ -833,14 +957,23 @@ With one set, a new track of that type starts on the instrument's top preset tha
 
 | Setting | Where | What it does |
 |---|---|---|
-| **Gate** (**GATE**) | First in a kit row's menu: hold the row's audition pad, press SELECT, press SELECT on GATE (changed in v1.22.2) | That row's gate: **OFF** or gate **1** to **4**, showing the gate it fires. On any sound row. Picking a gate on a kit that isn't on the gates puts that row alone on them; turning the last row off takes the kit off. Saved with the song |
+| **Gate** (**GATE**) | First in a kit row's menu: hold the row's audition pad, press SELECT, press SELECT on GATE | That row's gate: **OFF** or gate **1** to **4**, showing the gate it fires. On any sound row. Picking a gate on a kit that isn't on the gates puts that row alone on them; turning the last row off takes the kit off. Saved with the song |
 | **Gate out** (**GATE OUT**) | First in the kit's menu (AFFECT ENTIRE on) | On or off for the whole kit. Turning it on with no rows on a gate starts from rows 1 to 4 on gates 1 to 4. Off on new kits, saved with the song |
 
 - **One kit at a time.** Turning Gate out on for one kit turns it off for every other kit in the song. Two rows can share a gate.
 - **Gate length.** A sound with a tail (a held note, a decay that holds) holds its gate for as long as the note plays. A one-shot hit sends a 12 ms trigger. A new hit drops the gate first, so every hit retriggers, and every gate stays high at least 12 ms so a module always sees it.
 - Any sound row in rows 1 to 4 fires a gate, samples included, and the arpeggiator's notes too. MIDI and gate rows don't.
-- **MIDI too (from v1.23).** Right after **GATE** in a row's menu, **MIDI** sets a channel and note the row sends as it plays, alongside its sound and its gate. On a one-shot row the MIDI note is held 12 ms, like the gate.
-- **The kit's gates are its own (from v1.22.2).** CV clips and a kit's GATE rows can't use a gate a Gate out row is on. A new CV clip skips CV channels whose gate is taken, and shows **no unused channels** if gates 1 and 2 both are. Move a row off gate 1 or 2 to free it.
+- **MIDI too.** Right after **GATE** in a row's menu, **MIDI** sets a channel and note the row sends as it plays, alongside its sound and its gate. On a one-shot row the MIDI note is held 12 ms, like the gate.
+- **The kit's gates are its own.** CV clips and a kit's GATE rows can't use a gate a Gate out row is on. A new CV clip skips CV channels whose gate is taken, and shows **no unused channels** if gates 1 and 2 both are. Move a row off gate 1 or 2 to free it.
+
+<details>
+<summary>Changelog</summary>
+
+- **v1.23:** MIDI out moved up to second in a row's menu. One-shot rows hold their MIDI note 12 ms.
+- **v1.22.2:** GATE first in a row's menu, CV clips keep off the kit's gates.
+- **v1.22:** Gate out.
+
+</details>
 
 [Back to top](#readme-top)
 
@@ -878,12 +1011,12 @@ An MKIT can only be made on an empty clip (the display shows **CANT** otherwise)
 
 ## 17. CV2 lock
 
-A CV track on both outputs (**CV channel BOTH**) sends pitch on CV 1 and, by default, aftertouch on CV 2. **CV 2 Source** (**CV2**) has a new choice, **LOCK**, where CV 2 follows the gold knobs in semitones:
+A CV track on both outputs (**CV channel BOTH**) sends pitch on CV 1 and, by default, aftertouch on CV 2. **CV 2 Source** (**CV2**) has one more choice, **LOCK**, where CV 2 follows the gold knobs in semitones:
 
 - Each step of the knob is one semitone, so **12** is one octave (1 V) and **24** two. With the knob at zero CV 2 sits at 0 V.
 - **Hold a step and turn a gold knob** to lock CV 2 for that step: an octave jump, a fifth, anything. Steps without a lock play the knob's own value.
 - CV 2 is set before the step's gate fires, so a module that reads its pitch on the gate gets the locked value.
-- The mono sequencer's **CUSTOM** voltages still work alongside it: holding a row's audition pad and turning the lower gold knob sets that row's CV 1 voltage, as before.
+- The mono sequencer's **CUSTOM** voltages work alongside it: holding a row's audition pad and turning the lower gold knob sets that row's CV 1 voltage.
 
 To set it up: open the CV clip's menu, set the channel to **BOTH**, then set **CV 2 Source** to **LOCK**.
 
@@ -902,7 +1035,7 @@ To turn it on: **SHIFT + press SELECT** to open Settings, go to **Community Feat
 
 ### Good to know
 
-- Locks are still the Deluge's own automation, so songs open on any firmware. Each lock ends one tick before the next note, which keeps the unlocked value in the song; you won't hear the tick.
+- Locks are the Deluge's own automation, so songs open on any firmware. Each lock ends one tick before the next note, which keeps the unlocked value in the song; you won't hear the tick.
 - The new rules apply to notes you place and delete on the grid. Loading kit patterns, pasting and recording notes live leave locks as the Deluge always has.
 - Drawn automation (automation view) is left alone when you add notes. Deleting a note does move a drawn value that starts exactly on that note, as it can't be told apart from a lock. Patch cable amounts aren't covered.
 
@@ -998,7 +1131,7 @@ A new BRIBERING sound starts at the note played (no transpose), with envelope 1 
 | **Model** | **MODL** | OSC1 TYPE (row 3) | | **MODA**, **SYMP**, **STRG**, **FM** or **CHRD** |
 | **Poly** | **POLY** | FM MOD 2 row 3 | | Sympathetic and chord only: **4** voices or **2** (see below) |
 
-From v1.28 the pads follow the Deluge's own labels, as on any synth: **OSC1 LEVEL** is the level and **OSC1 TRANSPOSE** the pitch, and the resonator is on FM MOD 1. Hold **SHIFT** and they pulse purple.
+The pads follow the Deluge's own labels, as on any synth: **OSC1 LEVEL** is the level and **OSC1 TRANSPOSE** the pitch, and the resonator is on FM MOD 1. Hold **SHIFT** and they pulse purple.
 
 They're all in the sound menu under **Drum synth**, and in the drum synth pad editor (BRIBERING has its own page: the model, poly, its knobs, then transpose, release and the filters). Every one except Model and Poly is a Deluge parameter, so it can be parameter locked (hold a step and turn), automated, MIDI learned and modulated from the mod matrix: an LFO on Position, an envelope on Brightness, velocity on Structure.
 
@@ -1027,7 +1160,18 @@ Poly sets the sound's Max voices to match (4 or 2), so a note past the limit let
 - On a kit row it plays at the row's note (C3), for tuned percussion, bells and plucks in a kit.
 - The lowest a string goes is about 21.5 Hz, so on notes below about F1 the octave-down string of a chord stops at that.
 - Rings' stereo outputs and its reverb model aren't used: the voice is mono into the Deluge's stereo, and the Deluge's own reverb is there instead.
-- Songs and presets save the model, Poly and every knob. Bribes firmware from before v1.25 loads the sound on its last drum engine (ULTRAKIK from v1.21) instead.
+- Songs and presets save the model, Poly and every knob. Firmware without BRIBERING MODE loads the sound as something else.
+
+<details>
+<summary>Changelog</summary>
+
+- **v1.39.1:** *fixed:* choosing Bribering sympathetic froze OLED Deluges.
+- **v1.28:** the pads follow the Deluge's own labels (OSC1 LEVEL the level, OSC1 TRANSPOSE the pitch, the resonator on FM MOD 1) and pulse purple.
+- **v1.27:** the synth type and folder renamed BRINGS.
+- **v1.26:** 37 presets in the synth browser.
+- **v1.25:** BRIBERING MODE: five models, Bow and Poly.
+
+</details>
 
 [Back to top](#readme-top)
 
@@ -1078,11 +1222,19 @@ The type only changes the sound once **Bitcrush** or **Decimation** is turned up
 - The level stays put as you turn either control up, with no DC offset. Jitter gets a little louder at the top.
 - Decay keeps silence silent: nothing is left once the sound has stopped.
 - Decay's sputters run on their own random timing, not synced to the tempo.
-- New sounds, kits, audio clips and songs start on **Hard**. Songs and presets from the stock firmware, or saved before v1.27, load as **Classic**, so they sound the same, even where Bitcrush or Decimation only comes up later from a knob or automation.
-- The **Data** type (v1.37 to v1.39.2) was removed in v1.39.3. Songs and presets saved with it load as **Hard**: Decimation sounds the same, and Bitcrush becomes Hard's bit depth.
-- Bitcrush and Decimation are still parameters: gold knobs, automation, MIDI learn and parameter locks work as before, and the type changes how they sound.
+- New sounds, kits, audio clips and songs start on **Hard**. Songs and presets saved without a crush type (from the stock firmware, for example) load as **Classic**, so they sound the same, even where Bitcrush or Decimation only comes up later from a knob or automation.
+- Bitcrush and Decimation are parameters: gold knobs, automation, MIDI learn and parameter locks work on them as on the stock Deluge, and the type changes how they sound.
 - Songs and presets save it (`crushType`). Other firmware ignores it and plays the original.
 - It costs a few operations per sample, only while Bitcrush or Decimation is on.
+
+<details>
+<summary>Changelog</summary>
+
+- **v1.39.3:** the **Data** type (from v1.37) was removed. Songs and presets saved with it load as **Hard**: Decimation sounds the same, and Bitcrush becomes Hard's bit depth.
+- **v1.37:** the **Decay** type, and **Data**.
+- **v1.27:** crush types: Hard, Vintage, u-Law, Jitter and Classic. Older songs load as Classic.
+
+</details>
 
 [Back to top](#readme-top)
 
@@ -1140,14 +1292,23 @@ The Attack and Release gold knobs stay on envelope 1, and Mod rate and Mod depth
   - **Glide** is only set on unison programs: Pro-53 glides in unison only, so a poly program's glide was never heard.
   - **Delay** is the Deluge's own, at Pro-53's time (23 ms at the shortest), wet level as the amount and feedback as the feedback.
   - **Velocity** is off, as on a Prophet-5, unless the program turns it on.
-- **v1.35:** the 85 presets with vibrato (LFO to pitch) now have it at the original's depth (before, they had almost none). Copy them over the old ones.
 
 ### Good to know
 
 - **CPU:** about 5.8% of the Deluge a voice (around 1300 ns on LOAD's **VNS**), about twice a stock voice. An 8-note chord fits with room for the rest of a song; two busy BROPHET tracks plus a full song will start cutting voices.
 - On a kit row it plays at the row's note.
 - The companion shows BROPHET as a panel of knobs, both ways (see [BROPHET panel](#brophet-panel)).
-- Songs and presets save every setting. Bribes firmware from before v1.28 doesn't know BROPHET.
+- Songs and presets save every setting. Firmware without BROPHET doesn't know it.
+
+<details>
+<summary>Changelog</summary>
+
+- **v1.36:** 128 programs that played off C retuned.
+- **v1.35:** the companion's BROPHET panel. *Fixed:* the 85 presets with vibrato (LFO to pitch) had almost none; they now have the original's depth.
+- **v1.31:** Mod rate and Mod depth became the Deluge's vibrato, as on any synth.
+- **v1.28:** BROPHET, the Brophet filter and all 512 Pro-53 programs.
+
+</details>
 
 [Back to top](#readme-top)
 
@@ -1172,8 +1333,8 @@ The Attack and Release gold knobs stay on envelope 1, and Mod rate and Mod depth
 
 ### How it plays
 
-- **0 is off**: the sound pans as before, with no extra CPU.
-- **PAN still moves the whole spread**, left or right.
+- **0 is off**: the sound pans as normal, with no extra CPU.
+- **PAN moves the whole spread**, left or right.
 - **Turning Pan spread moves held notes too:** each note keeps its place and the amount scales how far out that is.
 - **Poly sounds only:** Mono and Legato have one voice, so the setting is hidden there. The 303 is always mono.
 - It works on subtractive, wavetable, FM, ring mod, BRINGS, BROPHET and BRUNO106 synths, and on kit rows.
@@ -1234,7 +1395,7 @@ The Juno's two-line BBD chorus, as a **Mod FX** type (**BRUNO CHORUS**) on any t
 
 - With it picked, **Chorus mode** (**CMOD**) appears in the MOD FX menu: **I**, a slow wide sweep; **II**, faster and a little shallower; **I-II**, a fast shallow vibrato. Rates and depths are KR-106's, measured on hardware.
 - Changing mode fades out and back in over 5 ms. The Deluge's MOD FX rate, depth, feedback and offset aren't used: as on the Juno, the mode sets them.
-- From v1.34 the [companion's BRUNO106 panel](#bruno106-panel) adds a chorus **Rate** (a quarter to four times the mode's own) and **Depth** (none to twice the mode's). The middle of each is the mode's own, so older sounds play exactly as before. Songs and presets save them (`brunoChorusRate`, `brunoChorusDepth`) only once moved.
+- The [companion's BRUNO106 panel](#bruno106-panel) has a chorus **Rate** (a quarter to four times the mode's own) and **Depth** (none to twice the mode's). The middle of each is the mode's own. Songs and presets save them (`brunoChorusRate`, `brunoChorusDepth`) only once moved.
 - It keeps a stereo track stereo: each delay line takes its own side.
 - It runs once per track, not per voice. Songs and presets save the mode (`brunoChorusMode`).
 
@@ -1244,13 +1405,22 @@ The Juno's two-line BBD chorus, as a **Mod FX** type (**BRUNO CHORUS**) on any t
 
 - **13 made for this build:** basses with the bass boost, PWM leads, chorused strings and pads, brass, organ and a couple of effects.
 - **199 converted from KR-106's preset data** (GPL-3.0): the factory bank and David Churcher's patch library, which KR-106 ships. They use KR-106's own curves for cutoff, envelopes, LFO, pulse width, sub and noise. Bank numbers are dropped from the names. Each plays with BRUNO CHORUS as the original's chorus switches set it, no velocity, and six voices. LFO delay has no equivalent here, so delayed vibrato starts straight away, and the longest releases stop at about 4.9 seconds. A few effects patches play only the filter ringing at full resonance. Credits in [`presets/SYNTHS/BRUNO106/CREDITS.txt`](presets/SYNTHS/BRUNO106/CREDITS.txt).
-- **v1.34:** the 34 converted presets with DCO vibrato now have it at the original's depth (before, they had almost none). Copy them over the old ones.
 
 ### Good to know
 
 - **CPU:** about the same as BROPHET a voice: around 1300 ns on LOAD's **VNS** with an 8-note chord held. It reads higher with one or two notes and while an envelope sweeps the filter, as the Deluge's fixed costs per buffer weigh more then.
 - On a kit row it plays at the row's note.
-- Songs and presets save every setting. Bribes firmware from before v1.31 doesn't know BRUNO106 or BRUNO CHORUS.
+- Songs and presets save every setting. Firmware without BRUNO106 doesn't know it or BRUNO CHORUS.
+
+<details>
+<summary>Changelog</summary>
+
+- **v1.47:** the companion's BRUNO106 panel rebuilt in three rows.
+- **v1.34:** the companion's BRUNO106 panel, and BRUNO CHORUS Rate and Depth. *Fixed:* the 34 converted presets with DCO vibrato had almost none; they now have the original's depth.
+- **v1.32:** 199 presets converted from KR-106's preset data.
+- **v1.31:** BRUNO106, the Bruno106 filter, the HPF and BRUNO CHORUS.
+
+</details>
 
 [Back to top](#readme-top)
 
@@ -1264,13 +1434,13 @@ It talks plain USB MIDI. The display mirror is the Deluge Community firmware's s
 
 - **Top bar:** Play, Record, the tempo, the Deluge's display mirrored (7SEG or OLED, switchable), Back, the select knob left and right, and a big SELECT button.
 - **Readout:** whatever the display shows, spelled out in full English (no four letter abbreviations), with a menu item's name and value side by side.
-- **Track:** a drawing of the engine, the main settings as knobs (greyed out where the Deluge would say **CANT**), and each engine's own controls and switches: a drum engine's controls, the 303's knobs and filter. They work both ways (new in v1.41): drag a knob up or down with a finger or the mouse and the Deluge follows, as if you'd turned it there; turn it on the Deluge and the knob moves. Tap a knob without dragging and it opens on the Deluge, as before. Tap a switch to step it to its next setting. Every engine gets its own panel (below, and [Engine panels](#33-engine-panels)).
-- **Gold knobs:** the two knobs of each of the eight mod buttons, with the lit pair glowing. Drag one to turn it (new in v1.41): if its mod button isn't lit, the Deluge lights it first, as only the lit pair turns. It goes through the Deluge's own knob, so the value popup, affect all on a kit and holding notes for parameter locks work as with your hand on it. A knob on a patch cable covers its whole range, -50 to +50. Tap a pair to light its mod button.
+- **Track:** a drawing of the engine, the main settings as knobs (greyed out where the Deluge would say **CANT**), and each engine's own controls and switches: a drum engine's controls, the 303's knobs and filter. They work both ways: drag a knob up or down with a finger or the mouse and the Deluge follows, as if you'd turned it there; turn it on the Deluge and the knob moves. Tap a knob without dragging and it opens on the Deluge. Tap a switch to step it to its next setting. Every engine gets its own panel (below, and [Engine panels](#33-engine-panels)).
+- **Gold knobs:** the two knobs of each of the eight mod buttons, with the lit pair glowing. Drag one to turn it: if its mod button isn't lit, the Deluge lights it first, as only the lit pair turns. It goes through the Deluge's own knob, so the value popup, affect all on a kit and holding notes for parameter locks work as with your hand on it. A knob on a patch cable covers its whole range, -50 to +50. Tap a pair to light its mod button.
 - **Kits:** every row's engine, and a list of the kit's sample rows that light as they play. Tap one to open its sample's waveform.
 - **Pickers and browsers:** SHIFT + SYNTH and SHIFT + KIT as picture tiles, preset folders as a scrollable list. Tap to choose, tap again to load. Choosing an engine, an oscillator type or a crush, saturation or master clip type gets picture tiles too: see [Picture pickers](#picture-pickers).
 - **Follows the Deluge:** the screen goes where the Deluge goes, so there's nothing to scroll to find. A menu, SHIFT + SYNTH, SHIFT + KIT, a browser, a waveform or the song view opens at the top with its selection in view. Choose a new kit or synth, or change track, and the page centres on its main panel, ready to play. Back out of a menu without changing anything and you're where you left off. Open a setting on the Deluge and its knob scrolls into view.
 - **NAV:** a column down the left side lists the sections the track shows: TOP, PANEL (the engine panel), GOLD, ENGINE (the engine's own controls), then the sound's settings, OSC, FILTER, ENV, LFO, VOICE, EXT, FX, DRIVE, SIDE and MASTER (see [Every setting of the sound](#every-setting-of-the-sound)), plus ROWS and SAMPLES on a kit. Tap one and the page glides to it, centred. The section in view stays lit as you scroll, and while a menu or browser is up on the Deluge it's listed on top.
-- **Menus (new in v1.48):** whenever a menu is open on the Deluge (SELECT in a clip, the song menu, SHIFT + SELECT settings), the companion shows it whole page: every open level side by side as columns, like a file browser. Tap any entry at any level and the Deluge goes straight there (it goes back up to that level, turns to the entry and presses SELECT, faster than you can on the select knob), and the NAV column lists the menu's top level so any section is one tap away. A setting being edited gets its own column with its value large, **-10**, **-**, **+** and **+10**, and its choices as tiles when it has named ones. **Back** and **Close menu** sit at the top. When the menu closes, the companion goes back to what it showed before. A single setting opened from a shortcut pad (or by tapping a knob on the companion) doesn't take over the page. On an OLED Deluge with horizontal menus, the setting highlighted on a page (MASTER, ENV, FILTER and so on) gets the value column, and tapping another entry moves the highlight there (fixed in v1.50.1).
+- **Menus:** whenever a menu is open on the Deluge (SELECT in a clip, the song menu, SHIFT + SELECT settings), the companion shows it whole page: every open level side by side as columns, like a file browser. Tap any entry at any level and the Deluge goes straight there (it goes back up to that level, turns to the entry and presses SELECT, faster than you can on the select knob), and the NAV column lists the menu's top level so any section is one tap away. A setting being edited gets its own column with its value large, **-10**, **-**, **+** and **+10**, and its choices as tiles when it has named ones. **Back** and **Close menu** sit at the top. When the menu closes, the companion goes back to what it showed before. A single setting opened from a shortcut pad (or by tapping a knob on the companion) doesn't take over the page. On an OLED Deluge with horizontal menus, the setting highlighted on a page (MASTER, ENV, FILTER and so on) gets the value column, and tapping another entry moves the highlight there.
 - **Waveforms:** audio clips, sample markers and Start offset, full width with every playing note's playhead. Drag the start, loop and end markers, or the offset.
 - **Song:** rows view and grid view in the pads' order, each clip with its steps, playhead, the pads' colours and the section pads' glow by track type. Tap a clip or a section to launch it. The arranger shows the same stretch of the song as the pads, with the playhead.
 
@@ -1289,7 +1459,7 @@ Below the gold knobs, the companion lays out every setting of the synth or kit r
 - **SIDE:** sidechain send, ducking, shape and the compressor's threshold, the arpeggiator's rate and gate, and stutter rate.
 - **MASTER:** the song's master clip type, drive and ceiling.
 - **Only what applies:** a setting the sound doesn't have is left out, and a block with nothing left goes too. A drum engine kit row shows no oscillators, FM modulators only show on FM, wavetable position only on a wavetable, pan spread only on a poly sound.
-- This takes the place of the main settings knobs while it shows. With firmware before v1.50 (or STOCK mode) the companion shows those knobs as before.
+- This takes the place of the main settings knobs while it shows. In STOCK mode the companion shows those knobs instead.
 
 ### Picture pickers
 
@@ -1333,7 +1503,7 @@ With a synth whose oscillator 1 or 2 plays a wavetable selected (any WAVE preset
 
 ### Engine panels
 
-TRIBE, CYC, LXR and GIN kit rows (and synths in those SYNTH MODEs) each get a panel of their own, new in v1.44, and from v1.47 so do ULTRAKIK, XIA, BRIBERING, the 303, DX7 and the Deluge's own SUBTRACTIVE, FM and RINGMOD. From v1.45, touching a control on any panel lights the mod button whose gold knobs turn it, and **SHORTCUT** opens its setting on the Deluge. See [Engine panels](#33-engine-panels).
+TRIBE, CYC, LXR and GIN kit rows (and synths in those SYNTH MODEs) each get a panel of their own, and so do ULTRAKIK, XIA, BRIBERING, the 303, DX7 and the Deluge's own SUBTRACTIVE, FM and RINGMOD. Touching a control on any panel lights the mod button whose gold knobs turn it, and **SHORTCUT** opens its setting on the Deluge. See [Engine panels](#33-engine-panels).
 
 ### Using it
 
@@ -1346,6 +1516,25 @@ TRIBE, CYC, LXR and GIN kit rows (and synths in those SYNTH MODEs) each get a pa
 - It needs a browser with Web MIDI: Chrome or Edge on Android, Windows, macOS or Linux. Safari, and every browser on iPhone and iPad, doesn't have it.
 - The Deluge only sends the companion's messages while a companion is connected, and DEx and other editors keep working alongside it.
 - To charge a tablet while it's connected you need a USB-C hub with Power Delivery pass-through; not every tablet charges while it powers a USB device.
+
+<details>
+<summary>Changelog</summary>
+
+- **v1.50.1:** *fixed:* on an OLED Deluge every menu tap picked the next synth mode, and CHANGE ENGINE opened the menu instead of the engine picker.
+- **v1.50:** every setting of the sound below the panels, and picture pickers for the engine, oscillator, crush, saturation and master clip types.
+- **v1.48:** the Deluge's menus whole page, by touch.
+- **v1.47:** panels for ULTRAKIK, XIA, BRIBERING, the 303, DX7, SUBTRACTIVE, FM and RINGMOD; BRUNO106 panel rebuilt.
+- **v1.45:** touching a panel control lights its gold knobs; SHORTCUT; row keys sound their row.
+- **v1.44:** TRIBE, CYC, LXR and GIN panels.
+- **v1.41:** every knob works both ways: main settings, engine controls, switches and gold knobs.
+- **v1.38.1:** *fixed:* moves on the WAVE panel never reached the Deluge.
+- **v1.36:** the WAVE panel.
+- **v1.35:** the BROPHET panel; knob moves on the Deluge show on a panel within 15 ms.
+- **v1.34:** the BRUNO106 panel.
+- **v1.33:** engine knobs named by their own control.
+- **v1.32:** BRIBELUGE COMPANION.
+
+</details>
 
 [Back to top](#readme-top)
 
@@ -1376,7 +1565,7 @@ Drive and Ceiling appear once a type is picked.
 
 - The curves run at twice the sample rate, so the clipping's top harmonics don't fold back down as noise: about 14 dB less of it than a plain clip on a hard driven tone.
 - Every type adds the same 1.2 ms of latency, so switching between types while it plays is seamless. Turning it on or off crossfades over 12 ms, with no click.
-- **Off** touches nothing and adds no latency. Songs from before v1.37 load with it Off, so they sound the same.
+- **Off** touches nothing and adds no latency. Songs saved without it load with it Off, so they sound the same.
 - It's on the output, so resampling and stem export (with song FX) record it too.
 - Songs save it (`masterClip`, `masterClipDrive`, `masterClipCeiling`), only when it isn't Off. Other firmware ignores it.
 - It costs a few percent of the CPU while on, and nothing while Off.
@@ -1480,7 +1669,7 @@ Pitch (MOD1, row 3) is the Deluge's own transpose. The kick, snare and tom put t
 
 Four letters don't say much. With **7SEG text** set to **SCROLL**, the 7-segment display flashes each menu item's and option's four letter name, then scrolls its full name: **CTYP** then **Crush type**, **ENV1** then **Envelope 1**. You read the short name at once and get the full one if you wait.
 
-To turn it on: **SHIFT + press SELECT** to open Settings, go to **Community Features** (**FEAT**) and set **7SEG text** (**TEXT**) to **SCROLL**. It starts on **7SEG**, the four letter names, as before.
+To turn it on: **SHIFT + press SELECT** to open Settings, go to **Community Features** (**FEAT**) and set **7SEG text** (**TEXT**) to **SCROLL**. It starts on **7SEG**, the stock four letter names.
 
 - **Menu names and options:** the four letter name flashes three times (with its dot), then the full name scrolls back and forth until you move on.
 - **When the full name says nothing more,** the four letter name shows as it always did, with no flash and no scroll: a name that fits (**FX**), the same letters in other case or spacing (**LFO1** for LFO 1, **ULAW** for u-Law), or one that fits once its spaces go (**LP18** for 18 dB).
@@ -1493,11 +1682,19 @@ To turn it on: **SHIFT + press SELECT** to open Settings, go to **Community Feat
 - A few menus still show four letters: those that build their own display text, such as DX7 parameters and MIDI channels, and option names inside Community Features such as **SCAL** and **FILL**.
 - Some letters (M, W, K, X, V) are rough on seven segments, as with any scrolling name on the Deluge.
 
+<details>
+<summary>Changelog</summary>
+
+- **v1.46:** the four letter name flashes three times before the full name scrolls, and names where the full one says nothing more show as four letters.
+- **v1.42:** 7SEG text, with SCROLL showing full names.
+
+</details>
+
 [Back to top](#readme-top)
 
 ## 32. Kit mixer
 
-Balancing a kit used to mean holding each row and turning its LEVEL knob, one row at a time, with nothing showing how the rows sat against each other. The kit mixer turns the grid into a fader per row.
+On the stock Deluge, balancing a kit means holding each row and turning its LEVEL knob, one row at a time, with nothing showing how the rows sit against each other. The kit mixer turns the grid into a fader per row.
 
 In a kit clip, hold the **LEVEL/PAN** gold knob button and press **KEYBOARD**. The display shows **MIX** (**Mixer** on OLED) and **KEYBOARD** blinks. Do the same again to go back to the steps (**STEP**).
 
@@ -1505,7 +1702,7 @@ In a kit clip, hold the **LEVEL/PAN** gold knob button and press **KEYBOARD**. T
 - **Setting a level:** press a pad on the row. It does what turning that row's LEVEL gold knob would: the value pops up, undo takes it back and MIDI follow sends it.
 - **The bars keep up** when the level changes some other way: the gold knob, automation playing back, MIDI or the [companion](#27-bribeluge-companion).
 - **Mute and audition pads** work as normal. A muted row's bar goes grey.
-- **SHIFT + pad** shortcuts still open their menus.
+- **SHIFT + pad** shortcuts open their menus as normal.
 - Scroll up and down to reach more rows. Scrolling left and right does nothing, as there are no steps on screen.
 
 ### Good to know
@@ -1519,7 +1716,7 @@ In a kit clip, hold the **LEVEL/PAN** gold knob button and press **KEYBOARD**. T
 
 ## 33. Engine panels
 
-BRUNO106, BROPHET and the wavetable synths had panels on the [companion](#27-bribeluge-companion) that looked and worked like the instruments they come from. The other engines only had a row of knobs. Now every engine gets a panel with its name across the top: the drum machines from v1.44, and every other engine and the Deluge's own synth modes from v1.47.
+Every engine gets a panel on the [companion](#27-bribeluge-companion) with its name across the top, looking and working like the instrument it comes from: the drum machines, the drum voices, every synth engine and the Deluge's own synth modes, next to the [BRUNO106](#bruno106-panel), [BROPHET](#brophet-panel) and [WAVE](#wave-panel) panels.
 
 With a kit row or a synth on one of these engines selected, the companion shows its panel.
 
@@ -1530,19 +1727,19 @@ With a kit row or a synth on one of these engines selected, the companion shows 
 - **LXR:** black with pink LED rings around every knob. The layout follows the voice: kick and toms (osc, pitch envelope, FM), snare (osc, pitch envelope, noise and its filter) or cymbals and hats (osc and two modulators), then the transient, decay and drive.
 - **GIN:** machined gunmetal with aluminium knobs, and a scope showing the tone's wave bent by its pitch modulation next to the noise burst. Tone, pitch mod, mix, the noise and its filter and envelope, drive, decay, EQ and the row's tuning, level, pan and sends.
 
-**Drum voices** (one engine on a row, new in v1.47):
+**Drum voices** (one engine on a row):
 
 - **ULTRAKIK:** an oxblood kick drum shell with a chrome hoop and chrome knobs, and a drum head drawing the pitch drop as you turn it. Pitch (a big **PUNCH**, sweep, bend), body (wave, fold, grit, sub, hold), click, drive and its type, crush, decay, tuning and a **PRESET** knob that loads its 16 kicks as its preset menu does.
 - **XIA:** silver modules on black rails. DXIA shows its three operators (blendex and frequency each), DIIA its partials (weight, alloy, shape) and strike, then drive, decay, **PUNCH** and the **VARIANT** (L, B, C or G, I, H), which loads that variant as SYNTH MODE does.
 
-**Synths** (new in v1.47, next to BRUNO106, BROPHET and WAVE):
+**Synths** (next to BRUNO106, BROPHET and WAVE):
 
 - **BRIBERING:** deep teal, with a resonator drawn in rings that follow **Structure**, **Brightness** and **Damping** and a string struck at **Position**. Model, strings per voice, bow, drive, the four big knobs, tuning, attack and release, filters and sends.
 - **303:** brushed silver and black knobs: tuning, a big cutoff, resonance, env mod, decay, accent, the saw to square wave, slide, the filter type (303, LP18, DIRT) and its drive, amp decay and sends.
 - **DX7:** a brown body with a green screen showing the voice's name, which operators are on, the algorithm and feedback. Six operator strips (on, ratio and fine beside a tall level fader), the algorithm and feedback, the LFO, transpose and sends.
 - **SUBTRACTIVE, FM and RINGMOD:** the Deluge's own synth modes, in aluminium with dark sections and a strip of pads, pink, teal and amber. SUBTRACTIVE: both oscillators (type, transpose, pulse width, level, sync), noise, both filters and their modes, two envelopes, two LFOs, mod FX, delay, reverb and unison. FM: both modulators (amount, transpose, feedback, where modulator 2 goes) and both carriers, with a drawing of the routing. RINGMOD: both oscillators ring modulated, through the filters. An oscillator can switch between the plain waves here; a wavetable or sample is picked on the Deluge.
 
-The **BRUNO106** panel is rebuilt in v1.47: three rows that fill the width (the synth's own panel, then the amp and both envelopes, then the effects), shorter sliders, and clearer names (**PWM SRC**, **ENV POL**, **ENV AMT**, **SLOP** in its own **VOICE** section).
+The **BRUNO106** panel sits in three rows that fill the width (the synth's own panel, then the amp and both envelopes, then the effects), with **PWM SRC**, **ENV POL**, **ENV AMT**, and **SLOP** in its own **VOICE** section.
 
 Every panel works both ways: drag a knob up or down and the Deluge follows, as if you'd turned it there; turn it on the Deluge and the panel's knob moves. Buttons pick a setting (a wave, a filter type, **PUNCH** on or off).
 
@@ -1552,7 +1749,16 @@ Every panel works both ways: drag a knob up or down and the Deluge follows, as i
 - **SHORTCUT:** a button at the bottom right of every panel. While it's lit, touching a control also opens its setting on the Deluge, as holding **SHIFT** and pressing its shortcut pad would. It stays as you left it on that tablet.
 - **The kit picker** draws TRIBE, CYC, LXR and GIN as these panels look, so a new kit shows what you're about to get.
 - **Every row's own settings** sit on each drum panel too: tuning (48 semitones each way), level, pan, the filters and the delay and reverb sends.
-- **What stays as it was:** sample kit rows and audio inputs keep their own views, and wavetable sounds keep the WAVE panel.
+- **No engine panel:** sample kit rows and audio inputs have their own views, and wavetable sounds have the WAVE panel.
+
+<details>
+<summary>Changelog</summary>
+
+- **v1.47:** panels for ULTRAKIK, XIA, BRIBERING, the 303, DX7, SUBTRACTIVE, FM and RINGMOD. BRUNO106 panel rebuilt in three rows with shorter sliders and clearer names.
+- **v1.45:** row keys sound their row; touching a control lights its gold knobs; SHORTCUT; the kit picker draws the drum machines as their panels.
+- **v1.44:** TRIBE, CYC, LXR and GIN panels.
+
+</details>
 
 [Back to top](#readme-top)
 
@@ -1562,14 +1768,14 @@ Every panel works both ways: drag a knob up or down and the Deluge follows, as i
 |---|---|
 | **SHIFT + turn TEMPO** | Swing amount (Classic) or level 0 to 6 (Stumble). The display stays up while SHIFT is held. |
 | **SHIFT + push and turn TEMPO** | Step through the Stumble swing styles: HOPP, DEEP, SQEZ, FOLD (Stumble on) |
-| **SHIFT + click TEMPO** | Clear tempo automation, as before (now on release) |
+| **SHIFT + click TEMPO** | Clear tempo automation, on release |
 | **SYNC SCALING** | Kit pattern mode on/off (with Sync Scaling Action set to Kit pattern mode) |
 | **Hold a row's audition pad + turn SELECT** | Step that row through its saved patterns (kit pattern mode) |
 | **Turn SELECT, then press SELECT** | Pick a pattern bank, then load it into all six rows (kit pattern mode) |
 | **Hold a row's audition pad + SAVE** | Save that row's pattern over its slot (kit pattern mode) |
 | **TAP** | Play a fill (with Tap Tempo Action set to Autofill). Hold for a longer fill. |
 | **Hold TAP + turn TEMPO** | Pick the fill: Ghost, Drive, Build, Climb, Stutter (Autofill) |
-| **SHIFT + TAP** | Metronome on/off, as before |
+| **SHIFT + TAP** | Metronome on/off |
 | **Hold a note + turn the up/down knob** | Shift the note's octave, up to 4 either way (Mono sequencer) |
 | **Hold a note + press and turn the up/down knob** | Ratchet the note (note repeat), as normal (Mono sequencer) |
 | **Hold a note + click the up/down knob** | Slide on or off for that step (Mono sequencer) |
@@ -1581,58 +1787,58 @@ Every panel works both ways: drag a knob up or down and the Deluge follows, as i
 | **MOD FX > SHIFT** | Three-band frequency shifter: Depth is the amount, Rate the glide, Feedback, Offset morphs between two sets of shifts (SHIFT) |
 | **SHIFT + KIT** | New kit: choose **Kit** (samples), **Cycles**, **LXR**, **GIN** or **TRIBE** (eight rows each; on one of them, picking another swaps it in place, row for row, keeping rows you added above or below), or **ULTRAKIK** or **XIA** on the selected row only |
 | **SHIFT + KIT on an LXR, Cycles, GIN or TRIBE kit** | Kit presets: turn SELECT to play each preset on the kit's rows, SELECT to keep, BACK to go back (Drum synth) |
-| **Turn SELECT on an LXR, Cycles, GIN or TRIBE kit** | Step to the kit's next or previous preset and keep it (Instrument Picker, new in v1.19) |
+| **Turn SELECT on an LXR, Cycles, GIN or TRIBE kit** | Step to the kit's next or previous preset and keep it (Instrument Picker) |
 | **Tap an empty audition pad on an LXR, Cycles, GIN or TRIBE kit** | Add a row there and open SYNTH MODE to choose its sound (Drum synth) |
 | **Hold a row's audition pad + SYNTH MODE pad** | Put the row on any drum synth engine or variant, or back to **Sample**. On a drum synth row the OSC1 TYPE pad opens the same list |
-| **SHIFT + a MOD1 / MOD2 pad on a drum synth row** | That engine's setting: MOD1 from the bottom is Decay, Drive, Pitch, Pitch env amount, Pitch env speed, Character A, Character B, Extra 1; MOD2 holds Extras 2 to 9 (Drum synth, new in v1.16) |
+| **SHIFT + a MOD1 / MOD2 pad on a drum synth row** | That engine's setting: MOD1 from the bottom is Decay, Drive, Pitch, Pitch env amount, Pitch env speed, Character A, Character B, Extra 1; MOD2 holds Extras 2 to 9 (Drum synth) |
 | **Attack / Release gold knobs** | Drive / Decay (drum synth rows and the 303) |
 | **Mod rate / Mod depth gold knobs** | Pitch envelope speed / amount: Contour / Sweep on the Cyc engines, the filter envelope's Decay / Env mod on the 303, vibrato on BROPHET and BRUNO106 |
 | **CUSTOM 2 / CUSTOM 3 gold knobs** | Character A / B: Color / Shape on the Cyc engines, Mix / Noise freq on GIN, Accent / Saw-square on the 303. Hold a step and turn to parameter lock |
 | **Hold SHIFT on a drum synth** | Its setting pads pulse pink, and stay lit while you edit one; purple on BRINGS, BROPHET and BRUNO106. Shows with the Shortcut Overlay on or off (Pad Guides) |
 | **Hold a gold knob button** | Its two settings' pads flash: red for the top knob, yellow for the bottom (Pad Guides) |
-| **SHIFT + a shortcut pad** | If the setting is on a gold knob, that knob's button LED blinks (Pad Guides, new in v1.29) |
-| **Hold SHIFT + hold a shortcut pad** | The 7-segment display scrolls that setting's full name; let go to see its value (Pad names, new in v1.20) |
-| **SHIFT + OSC1 WAVE INDEX pad on an ULTRAKIK row, turn SELECT** | Play through ULTRAKIK's sixteen presets, each loading as you turn (**KPRE**) (ULTRAKIK, new in v1.21) |
-| **SHIFT + OSC1 PULSE WIDTH / RETRIGGER / FEEDBACK pad on an ULTRAKIK row** | Body wave / Snap / Drive type (ULTRAKIK, new in v1.21) |
+| **SHIFT + a shortcut pad** | If the setting is on a gold knob, that knob's button LED blinks (Pad Guides) |
+| **Hold SHIFT + hold a shortcut pad** | The 7-segment display scrolls that setting's full name; let go to see its value (Pad names) |
+| **SHIFT + OSC1 WAVE INDEX pad on an ULTRAKIK row, turn SELECT** | Play through ULTRAKIK's sixteen presets, each loading as you turn (**KPRE**) (ULTRAKIK) |
+| **SHIFT + OSC1 PULSE WIDTH / RETRIGGER / FEEDBACK pad on an ULTRAKIK row** | Body wave / Snap / Drive type (ULTRAKIK) |
 | **SHIFT + SYNTH** | Synth browser: pick a type (**SUBT**, **FM**, **WAVE**, **RING**, **BRINGS**, **DX7**, **BROPHET**, **BRUNO106**, **303**, **INIT**), then a category, then turn SELECT to play through its presets. The audition pads play the type's init (or your own patch) the whole way. SHIFT + SYNTH again moves on, BACK goes up a level (Synth browser) |
-| **SETTINGS > DEFAULTS > UI > CLIP TYPE > KIT / SYNT** | The kit and synth new tracks start as (Instrument Picker, new in v1.19) |
-| **Drum synth setting open + a mod source pad** | Patch that source (LFO, envelope, velocity, random...) to the setting (Drum synth, new in v1.14) |
+| **SETTINGS > DEFAULTS > UI > CLIP TYPE > KIT / SYNT** | The kit and synth new tracks start as (Instrument Picker) |
+| **Drum synth setting open + a mod source pad** | Patch that source (LFO, envelope, velocity, random...) to the setting (Drum synth) |
 | **SHIFT + the pad below FOLD** | **Feedback** (**FDBK**): the voice's filter output fed back into its input (Feedback) |
 | **CUSTOM 2 / CUSTOM 3 gold knobs on a WAVE preset** | Wavetable position / LFO 1's sweep of it (Synth browser) |
 | **SHIFT + SATURATION pad** | Saturation drive, 0 to 50. Press BACK, then turn SELECT to reach **Type** |
-| **SHIFT + SATURATION pad, then hold LEARN and turn a gold knob** | Put saturation drive on that gold knob, in the context its button has selected (Saturation, new in v1.16.1) |
+| **SHIFT + SATURATION pad, then hold LEARN and turn a gold knob** | Put saturation drive on that gold knob, in the context its button has selected (Saturation) |
 | **SHIFT + OSC1 / OSC2 PULSE WIDTH pad** | Sample start offset, when that oscillator plays a sample |
 | **Automation view: OSC1 / OSC2 PULSE WIDTH pad** | Draw the start offset step by step, when that oscillator plays a sample |
 | **SYNTH MODE pad, choose 303** | Turn a synth into the 303 (303 synth) |
-| **SYNTH MODE pad, choose BMOD, BSYM, BSTR, BFM or BCHD** | Turn a synth or kit row into BRIBERING MODE on that model (BRIBERING MODE, new in v1.25) |
-| **SYNTH MODE pad, choose BROPHET** | Turn a synth or kit row into BROPHET (BROPHET, new in v1.28) |
-| **SHIFT + an OSC1, OSC2 or FM MOD pad on BRINGS, BROPHET or BRUNO106** | That engine's setting, by the pad's own label: levels on LEVEL, pitch on TRANSPOSE, waves on TYPE (new in v1.28) |
-| **LPF MODE: Brophet** | Pro-53's filter on any synth, kit row, audio clip or the song. LPF MORPH is its drive (BROPHET, new in v1.28) |
-| **SYNTH MODE pad, choose BRUNO106** | Turn a synth or kit row into BRUNO106 (BRUNO106, new in v1.31) |
-| **LPF MODE: Bruno106** | The Juno-106's IR3109 filter on any synth, kit row, audio clip or the song. LPF MORPH is its drive (BRUNO106, new in v1.31) |
-| **SHIFT + FM MOD 1 LEVEL pad on BRUNO106** | **HPF**: **BOST**, **FLAT**, **236** or **754** (BRUNO106, new in v1.31) |
-| **SHIFT + FM MOD 1 TRANSPOSE pad on BRUNO106** | BRUNO CHORUS on or off, flipping with each press (BRUNO106, new in v1.31) |
-| **MOD FX > TYPE > BRUNO CHORUS** | The Juno's chorus on any track; **Chorus mode** (**CMOD**: **I**, **II**, **I-II**) appears below it (BRUNO106, new in v1.31) |
+| **SYNTH MODE pad, choose BMOD, BSYM, BSTR, BFM or BCHD** | Turn a synth or kit row into BRIBERING MODE on that model (BRIBERING MODE) |
+| **SYNTH MODE pad, choose BROPHET** | Turn a synth or kit row into BROPHET (BROPHET) |
+| **SHIFT + an OSC1, OSC2 or FM MOD pad on BRINGS, BROPHET or BRUNO106** | That engine's setting, by the pad's own label: levels on LEVEL, pitch on TRANSPOSE, waves on TYPE |
+| **LPF MODE: Brophet** | Pro-53's filter on any synth, kit row, audio clip or the song. LPF MORPH is its drive (BROPHET) |
+| **SYNTH MODE pad, choose BRUNO106** | Turn a synth or kit row into BRUNO106 (BRUNO106) |
+| **LPF MODE: Bruno106** | The Juno-106's IR3109 filter on any synth, kit row, audio clip or the song. LPF MORPH is its drive (BRUNO106) |
+| **SHIFT + FM MOD 1 LEVEL pad on BRUNO106** | **HPF**: **BOST**, **FLAT**, **236** or **754** (BRUNO106) |
+| **SHIFT + FM MOD 1 TRANSPOSE pad on BRUNO106** | BRUNO CHORUS on or off, flipping with each press (BRUNO106) |
+| **MOD FX > TYPE > BRUNO CHORUS** | The Juno's chorus on any track; **Chorus mode** (**CMOD**: **I**, **II**, **I-II**) appears below it (BRUNO106) |
 | **Cutoff/Res and Attack/Release gold knobs** | Cutoff / Resonance and Drive / Amp decay (303 synth) |
-| **SHIFT + LPF MODE pad on a 303** | The 303's filter: **303**, **LP18** or **DIRT** (303 synth, new in v1.22) |
-| **SHIFT + LPF MORPH / ENV1 DECAY / ENV2 DECAY pad on a 303** | Drive / Amp decay / Decay (303 synth, new in v1.22.1) |
-| **Audition pad + SELECT > GATE** | That kit row's gate output: off or 1 to 4 (Gate out, first in the row's menu from v1.22.2) |
-| **Kit menu (AFFECT ENTIRE on) > Gate out** | Rows 1 to 4 play out of gate outputs 1 to 4, one kit at a time (Gate out, new in v1.22) |
-| **Audition pad + SELECT > MIDI** | That kit row's MIDI out: channel and note, sent as the row plays, gate or not (second in the row's menu from v1.23) |
-| **SHIFT + MIDI** | **MIDI** track, **MKIT** or **LOOP**, then for MKIT the layout: **1CH**, **16CH** or **BLNK**. SHIFT + MIDI again moves on, SELECT or MIDI picks (MIDI kits, new in v1.23; LOOP, new in v1.24) |
-| **MIDI track menu > ECHO** | **ON**, **OFF** or **REC**: whether what you play into the track goes back out (MIDI loop tracks, new in v1.24) |
-| **Hold a MIDI row's audition pad + SELECT** | That row's **CHAN** and **NOTE**, first in the note row editor (MIDI kits, new in v1.23) |
-| **Hold a MIDI row's audition pad + turn a gold knob** | Change that row's channel or note, as before |
-| **CV track on BOTH > CV 2 Source > LOCK** | The gold knobs set CV 2 in semitones, 12 to an octave. Hold a step and turn to lock it (CV2 lock, new in v1.23) |
-| **SETTINGS > Community Features > Elektron P-locks** | Parameter locks stay on their own step (**ELEK**, new in v1.23) |
-| **SETTINGS > Community Features > 7SEG text** | **7SEG**: four letter names. **SCROLL**: the four letter name flashes three times, then the full name scrolls (**TEXT**, new in v1.42, flash first from v1.46) |
-| **In a kit clip: hold LEVEL/PAN + press KEYBOARD** | Kit mixer: each row's pads show and set its level, left at the bottom of the knob, right at the top. The same again goes back to the steps (Kit mixer, new in v1.43) |
+| **SHIFT + LPF MODE pad on a 303** | The 303's filter: **303**, **LP18** or **DIRT** (303 synth) |
+| **SHIFT + LPF MORPH / ENV1 DECAY / ENV2 DECAY pad on a 303** | Drive / Amp decay / Decay (303 synth) |
+| **Audition pad + SELECT > GATE** | That kit row's gate output: off or 1 to 4 (Gate out) |
+| **Kit menu (AFFECT ENTIRE on) > Gate out** | Rows 1 to 4 play out of gate outputs 1 to 4, one kit at a time (Gate out) |
+| **Audition pad + SELECT > MIDI** | That kit row's MIDI out: channel and note, sent as the row plays, gate or not (Gate out) |
+| **SHIFT + MIDI** | **MIDI** track, **MKIT** or **LOOP**, then for MKIT the layout: **1CH**, **16CH** or **BLNK**. SHIFT + MIDI again moves on, SELECT or MIDI picks (MIDI kits) |
+| **MIDI track menu > ECHO** | **ON**, **OFF** or **REC**: whether what you play into the track goes back out (MIDI loop tracks) |
+| **Hold a MIDI row's audition pad + SELECT** | That row's **CHAN** and **NOTE**, first in the note row editor (MIDI kits) |
+| **Hold a MIDI row's audition pad + turn a gold knob** | Change that row's channel or note |
+| **CV track on BOTH > CV 2 Source > LOCK** | The gold knobs set CV 2 in semitones, 12 to an octave. Hold a step and turn to lock it (CV2 lock) |
+| **SETTINGS > Community Features > Elektron P-locks** | Parameter locks stay on their own step (**ELEK**) |
+| **SETTINGS > Community Features > 7SEG text** | **7SEG**: four letter names. **SCROLL**: the four letter name flashes three times, then the full name scrolls (**TEXT**) |
+| **In a kit clip: hold LEVEL/PAN + press KEYBOARD** | Kit mixer: each row's pads show and set its level, left at the bottom of the knob, right at the top. The same again goes back to the steps (Kit mixer) |
 | **SHIFT + turn the delay Amount gold knob** | Delay feedback, 0 to 50. The knob on its own still sets the delay amount (Delay feedback and tone) |
 | **SHIFT + turn the delay Rate gold knob** | Delay tone: lowpass to the left, flat in the middle, highpass to the right (Delay feedback and tone) |
-| **SHIFT + PAN pad, press again** | **Pan spread**: each poly note gets its own place in the stereo field. The pad blinks yellow; SELECT goes on to **Spread mode**: **ALT**, **KEY**, **RAND** or **PING** (Pan spread, new in v1.30) |
+| **SHIFT + PAN pad, press again** | **Pan spread**: each poly note gets its own place in the stereo field. The pad blinks yellow; SELECT goes on to **Spread mode**: **ALT**, **KEY**, **RAND** or **PING** (Pan spread) |
 | **SHIFT + delay AMOUNT pad, press again** | Delay feedback. The pad blinks yellow; press again to go back to Amount (Delay feedback and tone) |
 | **SHIFT + delay RATE pad, press again** | Delay tone. The pad blinks yellow; press again to go back to Rate (Delay feedback and tone) |
-| **SHIFT + AFFECT ENTIRE on an LXR, Cycles or GIN kit** | Snapshot the kit and move every drum at once. AFFECT ENTIRE flashes (Affect all) |
+| **SHIFT + AFFECT ENTIRE on a kit** | Snapshot the kit and move every row at once. AFFECT ENTIRE flashes (Affect all) |
 | **AFFECT ENTIRE during the snapshot** | Swap between All voices (ALL) and the kit's FX (FX), keeping the snapshot (Affect all) |
 | **SHIFT + AFFECT ENTIRE again** | Put the snapshot back on the next bar. AFFECT ENTIRE flashes twice as fast until then (Affect all) |
 
