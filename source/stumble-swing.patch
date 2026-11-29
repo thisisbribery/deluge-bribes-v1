@@ -35614,7 +35614,7 @@ index 663b5da50..8b06dfd4d 100644
  	                                          int32_t numParams);
  	void getLastSelectedNonGlobalParamArrayPosition(Clip* clip);
 diff --git a/src/deluge/gui/views/instrument_clip_view.cpp b/src/deluge/gui/views/instrument_clip_view.cpp
-index 75e1a7340..2158317cd 100644
+index 75e1a7340..04fbe1ac8 100644
 --- a/src/deluge/gui/views/instrument_clip_view.cpp
 +++ b/src/deluge/gui/views/instrument_clip_view.cpp
 @@ -17,15 +17,22 @@
@@ -36868,7 +36868,23 @@ index 75e1a7340..2158317cd 100644
  	// If neither button is pressed, we'll do vertical scrolling
  	else {
  		if (isUIModeWithinRange(verticalScrollUIModes)) {
-@@ -6720,6 +7499,11 @@ shiftAllColour:
+@@ -6462,6 +7241,15 @@ ActionResult InstrumentClipView::commandTransposeKey(int32_t offset, bool inCard
+ 	InstrumentClip* clip = getCurrentInstrumentClip();
+ 	auto nudgeType = Buttons::isShiftButtonPressed() ? VerticalNudgeType::ROW : VerticalNudgeType::OCTAVE;
+ 	if (!clip->nudgeNotesVertically(offset, nudgeType, modelStack)) {
++		// A mono clip with no notes yet still moves its grid an octave, so the first notes can go in any octave (the
++		// transpose above has no notes to move, so it changes nothing)
++		if (nudgeType == VerticalNudgeType::OCTAVE && clip->shiftEmptyMonoGridOctave(offset, currentSong)) {
++			if (getRootUI() == this) {
++				cancelAllAuditioning();
++			}
++			recalculateColours();
++			uiNeedsRendering(getRootUI(), 0xFFFFFFFF, 0xFFFFFFFF);
++		}
+ 		// Out of range, so nothing changed - leave the undo history alone.
+ 		return ActionResult::DEALT_WITH;
+ 	}
+@@ -6720,6 +7508,11 @@ shiftAllColour:
  static const uint32_t noteNudgeUIModes[] = {UI_MODE_NOTES_PRESSED, UI_MODE_HOLDING_HORIZONTAL_ENCODER_BUTTON, 0};
  
  ActionResult InstrumentClipView::horizontalEncoderAction(int32_t offset) {
@@ -36880,7 +36896,7 @@ index 75e1a7340..2158317cd 100644
  	exitedShortcutOverview = true;
  	uiNeedsRendering(this);
  	if (sdRoutineLock) {
-@@ -6849,8 +7633,8 @@ void InstrumentClipView::commandStartQuantize(int8_t offset, NudgeMode mode) {
+@@ -6849,8 +7642,8 @@ void InstrumentClipView::commandStartQuantize(int8_t offset, NudgeMode mode) {
  
  ActionResult InstrumentClipView::commandStopQuantize(int32_t y) {
  	ActionResult res;
@@ -36891,7 +36907,7 @@ index 75e1a7340..2158317cd 100644
  		InstrumentClip* clip = getCurrentInstrumentClip();
  		Output* output = clip->output;
  		OutputType outputType = output->type;
-@@ -7383,7 +8167,7 @@ abandonModRegion:
+@@ -7383,7 +8176,7 @@ abandonModRegion:
  		// view.setModRegion(newPos, max((uint32_t)distanceToNextNote + lastNote->pos - firstNote->pos,
  		// squareWidth));
  		// // This is what happens with initial press, kinda different...
@@ -36900,7 +36916,7 @@ index 75e1a7340..2158317cd 100644
  	}
  
  	uiNeedsRendering(this, 0xFFFFFFFF, 0);
-@@ -7408,13 +8192,20 @@ void InstrumentClipView::graphicsRoutine() {
+@@ -7408,13 +8201,20 @@ void InstrumentClipView::graphicsRoutine() {
  		return;
  	}
  
@@ -36922,7 +36938,7 @@ index 75e1a7340..2158317cd 100644
  	                           || currentUIMode == UI_MODE_EXPLODE_ANIMATION
  	                           || currentUIMode == UI_MODE_IMPLODE_ANIMATION || playbackHandler.ticksLeftInCountIn);
  
-@@ -7587,6 +8378,21 @@ void InstrumentClipView::notifyPlaybackBegun() {
+@@ -7587,6 +8387,21 @@ void InstrumentClipView::notifyPlaybackBegun() {
  bool InstrumentClipView::renderMainPads(uint32_t whichRows, RGB image[][kDisplayWidth + kSideBarWidth],
                                          uint8_t occupancyMask[][kDisplayWidth + kSideBarWidth],
                                          bool drawUndefinedArea) {
@@ -36944,7 +36960,7 @@ index 75e1a7340..2158317cd 100644
  	if (!image) {
  		return true;
  	}
-@@ -7596,14 +8402,23 @@ bool InstrumentClipView::renderMainPads(uint32_t whichRows, RGB image[][kDisplay
+@@ -7596,14 +8411,23 @@ bool InstrumentClipView::renderMainPads(uint32_t whichRows, RGB image[][kDisplay
  	}
  
  	if (maybeRenderShortcutsOverview(whichRows, image, occupancyMask, drawUndefinedArea)) {
@@ -36968,7 +36984,7 @@ index 75e1a7340..2158317cd 100644
  	PadLEDs::renderingLock = false;
  
  	return true;
-@@ -7646,6 +8461,9 @@ void InstrumentClipView::performActualRender(uint32_t whichRows, RGB* image,
+@@ -7646,6 +8470,9 @@ void InstrumentClipView::performActualRender(uint32_t whichRows, RGB* image,
  				                   occupancyMaskOfRow, true, modelStackWithNoteRow->getLoopLength(),
  				                   clip->allowNoteTails(modelStackWithNoteRow), renderWidth, xScroll, xZoom, 0,
  				                   renderWidth, false);
@@ -36978,7 +36994,7 @@ index 75e1a7340..2158317cd 100644
  			}
  
  			if (drawUndefinedArea) {
-@@ -7694,6 +8512,12 @@ void InstrumentClipView::modEncoderAction(int32_t whichModEncoder, int32_t offse
+@@ -7694,6 +8521,12 @@ void InstrumentClipView::modEncoderAction(int32_t whichModEncoder, int32_t offse
  
  	InstrumentClip* clip = getCurrentInstrumentClip();
  
@@ -36991,7 +37007,7 @@ index 75e1a7340..2158317cd 100644
  	char modelStackMemory[MODEL_STACK_MAX_SIZE];
  	ModelStack* modelStack = setupModelStackWithSong(modelStackMemory, currentSong);
  
-@@ -8415,3 +9239,380 @@ void InstrumentClipView::blinkSelectedNoteRow(int32_t whichMainRows) {
+@@ -8415,3 +9248,380 @@ void InstrumentClipView::blinkSelectedNoteRow(int32_t whichMainRows) {
  	uiNeedsRendering(getRootUI(), whichMainRows, 0xFFFFFFFF);
  	uiTimerManager.setTimer(TimerName::NOTE_ROW_BLINK, 180);
  }
@@ -46321,7 +46337,7 @@ index e1bc1eff7..c040ee971 100644
  		if (playbackHandler.recording == RecordingMode::OFF) {
  			finishLinearRecording(modelStack);
 diff --git a/src/deluge/model/clip/instrument_clip.cpp b/src/deluge/model/clip/instrument_clip.cpp
-index babfd8541..87e620849 100644
+index babfd8541..532475992 100644
 --- a/src/deluge/model/clip/instrument_clip.cpp
 +++ b/src/deluge/model/clip/instrument_clip.cpp
 @@ -27,13 +27,16 @@
@@ -46418,9 +46434,9 @@ index babfd8541..87e620849 100644
 -		               pendingNoteOn->ticksLate);
 +		    ->sendNote(modelStackWithThreeMainThings, true, noteCode, mpeValues, MIDI_CHANNEL_NONE,
 +		               pendingNoteOn->velocity, pendingNoteOn->sampleSyncLength, pendingNoteOn->ticksLate);
- 	}
- }
- 
++	}
++}
++
 +void InstrumentClip::playAutofillHit(ModelStackWithTimelineCounter* modelStack, int32_t noteRowId, int32_t velocity,
 +                                     int32_t semitones) {
 +	NoteRow* noteRow = noteRows.getElement(noteRowId);
@@ -46450,9 +46466,9 @@ index babfd8541..87e620849 100644
 +	sendPendingNoteOn(modelStack, &pendingNoteOn);
 +	if (soundDrum) {
 +		soundDrum->transpose = oldTranspose;
-+	}
-+}
-+
+ 	}
+ }
+ 
 +void InstrumentClip::stopAutofillHit(ModelStackWithTimelineCounter* modelStack, int32_t noteRowId) {
 +	NoteRow* noteRow = noteRows.getElement(noteRowId);
 +	if (output->type != OutputType::KIT || !noteRow->drum) {
@@ -46527,7 +46543,7 @@ index babfd8541..87e620849 100644
  		else if (!strcmp(tagName, "inKeyRowInterval")) {
  			keyboardState.inKey.rowInterval = reader.readTagOrAttributeValueInt();
  		}
-@@ -3663,6 +3777,143 @@ void InstrumentClip::ensureScrollWithinKitBounds() {
+@@ -3663,6 +3777,162 @@ void InstrumentClip::ensureScrollWithinKitBounds() {
  }
  
  // Make sure not a Kit before calling this
@@ -46598,6 +46614,25 @@ index babfd8541..87e620849 100644
 +	}
 +	yNote += 12 * monoGridOctave;
 +	return getYVisualFromYNote(yNote, song);
++}
++
++bool InstrumentClip::shiftEmptyMonoGridOctave(int32_t direction, Song* song) {
++	if (!direction || !isMono() || containsAnyNotes()) {
++		return false;
++	}
++	// The grid's bottom row, as getMonoYScroll() works it out, and its top an octave up
++	int32_t yNote = ((uint16_t)(song->key.rootNote + 120) % 12) + 60;
++	if (yNote > 66) {
++		yNote -= 12;
++	}
++	const int32_t octave = monoGridOctave + ((direction > 0) ? 1 : -1);
++	const int32_t bottom = yNote + 12 * octave;
++	if (bottom < 0 || bottom + 12 > kMaxMIDIValue) {
++		return false;
++	}
++	monoGridOctave = octave;
++	yScroll = getMonoYScroll(song);
++	return true;
 +}
 +
 +bool InstrumentClip::ensureMonoScaleMode(Song* song) {
@@ -46671,7 +46706,7 @@ index babfd8541..87e620849 100644
  bool InstrumentClip::isScrollWithinRange(int32_t scrollAmount, int32_t newYNote) {
  
  	if (output->type == OutputType::SYNTH) {
-@@ -3776,48 +4027,54 @@ Instrument* InstrumentClip::changeOutputType(ModelStackWithTimelineCounter* mode
+@@ -3776,48 +4046,54 @@ Instrument* InstrumentClip::changeOutputType(ModelStackWithTimelineCounter* mode
  
  	// Synth / Kit
  	else {
@@ -46762,7 +46797,7 @@ index babfd8541..87e620849 100644
  
  		display->displayLoadingAnimationText("Loading");
 diff --git a/src/deluge/model/clip/instrument_clip.h b/src/deluge/model/clip/instrument_clip.h
-index b6e15e334..be16342a3 100644
+index b6e15e334..9ce685523 100644
 --- a/src/deluge/model/clip/instrument_clip.h
 +++ b/src/deluge/model/clip/instrument_clip.h
 @@ -47,6 +47,12 @@ enum class VerticalNudgeType { ROW, OCTAVE };
@@ -46778,7 +46813,7 @@ index b6e15e334..be16342a3 100644
  	explicit InstrumentClip(Song* song = nullptr);
  	~InstrumentClip() override;
  	void increaseLengthWithRepeats(ModelStackWithTimelineCounter* modelStack, int32_t newLength,
-@@ -122,6 +128,51 @@ public:
+@@ -122,6 +128,54 @@ public:
  	bool wrapEditing;
  	uint32_t wrapEditLevel{};
  
@@ -46796,6 +46831,9 @@ index b6e15e334..be16342a3 100644
 +	bool monoShiftsNoteCode() const;
 +	/// The yScroll that puts the scale's root on the bottom row
 +	int32_t getMonoYScroll(Song* song);
++	/// A mono clip with no notes yet: moves the grid an octave (direction's sign), so the rows and audition pads play
++	/// there and the first notes land there. False, changing nothing, past the ends of the note range.
++	bool shiftEmptyMonoGridOctave(int32_t direction, Song* song);
 +	/// A mono clip's 8 rows are steps of the scale, so a mono clip out of scale mode goes into it, the way pressing
 +	/// SCALE does. Returns whether it changed. Clips sending chromatic MIDI transpose can't be in scale mode.
 +	bool ensureMonoScaleMode(Song* song);

@@ -1,6 +1,6 @@
 <a id="readme-top"></a>
 
-# BRIBELUGE: Deluge Bribes FW v1.54
+# BRIBELUGE: Deluge Bribes FW v1.54.1
 
 > **Contributing and beta testing:** anyone is welcome to contribute and beta test. Please send bug reports and feature requests through the [Issues](https://github.com/thisisbribery/deluge-bribes-v1/issues) tab, and code changes through [Pull requests](https://github.com/thisisbribery/deluge-bribes-v1/pulls). Fair warning: I'm not overly responsive, and this won't turn into a wild free-for-all feature set. It's designed to be a contained set of instruments. Open to input though! This repo is for Bribeluge only: to contribute to the Deluge firmware itself, go to the [community firmware](https://github.com/SynthstromAudible/DelugeFirmware) ([delugecommunity.com](https://delugecommunity.com/)).
 
@@ -10,7 +10,7 @@ I build Bribeluge for those who want more wonk, more destruction options, more s
 
 **Built on the community firmware:** Bribeluge is a set of additions. The firmware underneath is the work of Rohan Hill and Synthstrom Audible, who made the Deluge and open sourced its firmware, and of the volunteers who have built the [Deluge Community Firmware](https://delugecommunity.com/) since. Anything Bribeluge does that isn't in the numbered list below is theirs, not mine: see the community firmware's own [feature list](https://github.com/SynthstromAudible/DelugeFirmware/blob/v1.3.0/docs/community_features.md). More in [Design and credit](#design-and-credit).
 
-**Source code (GPL-3.0):** the complete source, with the community firmware's full history and contributors, is at [thisisbribery/DelugeFirmware](https://github.com/thisisbribery/DelugeFirmware), a fork of the community firmware. This release is tag [`bribes-v1.54`](https://github.com/thisisbribery/DelugeFirmware/tree/bribes-v1.54), the exact commit the bin was built from, and a full source download on the [v1.54 release](https://github.com/thisisbribery/deluge-bribes-v1/releases/tag/v1.54). See [Source code](#source-code).
+**Source code (GPL-3.0):** the complete source, with the community firmware's full history and contributors, is at [thisisbribery/DelugeFirmware](https://github.com/thisisbribery/DelugeFirmware), a fork of the community firmware. This release is tag [`bribes-v1.54.1`](https://github.com/thisisbribery/DelugeFirmware/tree/bribes-v1.54.1), the exact commit the bin was built from, and a full source download on the [v1.54.1 release](https://github.com/thisisbribery/deluge-bribes-v1/releases/tag/v1.54.1). See [Source code](#source-code).
 
 What Bribeluge adds:
 
@@ -63,9 +63,9 @@ Names in **bold capitals** in brackets are what the 7-segment display shows.
 
 **Everything in one zip:** the firmware, every preset below and the steps for putting them on the SD card download together from [thisisbribery.com/bribeluge](https://www.thisisbribery.com/bribeluge/#download). The files here are the same ones, piece by piece.
 
-[`firmware/deluge-bribes-v1.54.bin`](firmware/deluge-bribes-v1.54.bin)
+[`firmware/deluge-bribes-v1.54.1.bin`](firmware/deluge-bribes-v1.54.1.bin)
 
-SHA-256: `f7c09ff215179692659e5aa23172ebeb816fad614ade5a7f28cb57b8f81aed49`
+SHA-256: `4b68de2da12e2053282dab363af1551aa9f090988365c7abf38f49c5e379e4e1`
 
 Presets (optional), copied to the same place on the SD card:
 
@@ -95,7 +95,7 @@ Presets (optional), copied to the same place on the SD card:
 
 ## Install
 
-1. Copy `deluge-bribes-v1.54.bin` to the top level of the Deluge's SD card. Remove any other `.bin` files from the top level.
+1. Copy `deluge-bribes-v1.54.1.bin` to the top level of the Deluge's SD card. Remove any other `.bin` files from the top level.
 2. Turn the Deluge off.
 3. Hold **SHIFT** and switch the Deluge on. Let go once it starts loading the new firmware.
 
@@ -253,7 +253,7 @@ Mono is a setting on the clip, so it carries over if you switch the track betwee
 - **8 fixed rows:** the scale's first 8 steps from the song's root, root at the bottom. With a 7-note scale that's one octave plus the root an octave up. The grid doesn't scroll up or down; it follows your notes instead (see below).
 - **One note per column:** placing a note clears that column on the other rows.
 - **Octaves:** hold a note and turn the up/down knob (without pressing it) to shift it up to 4 octaves either way. The display shows the note it now plays, e.g. **D#5**, and you hear it.
-- **Transposing the whole clip:** press and turn the up/down knob (with no note held) to move every note up or down an octave, as on any synth clip. The 8 rows follow the notes to their new octave, so they stay on the grid.
+- **Transposing the whole clip:** press and turn the up/down knob (with no note held) to move every note up or down an octave, as on any synth clip. The 8 rows follow the notes to their new octave, so they stay on the grid. On a clip with no notes yet it moves the 8 rows themselves, so the audition pads and your first notes play in that octave.
 - **The grid stays put while you edit:** adding and removing notes never moves the 8 rows, so a note placed on the bottom row stays on the bottom row and plays in that octave.
 - **Ratchets:** hold a note, then press and turn the up/down knob. This is the Deluge's normal note repeat.
 - **Holding a note** shows and sounds the note it actually plays, octave included.
@@ -299,6 +299,7 @@ Set **Mono Scale** (**MSCL**) to **CUSTOM** and each of the 8 rows sends its own
 <details>
 <summary>Changelog</summary>
 
+- **v1.54.1:** *fixed:* on a clip with no notes, pressing and turning the up/down knob didn't change octave (since v1.23), so you had to place notes first.
 - **v1.23:** *fixed:* loading a song with a mono clip lost the rest of that clip (notes included) and every clip after it, and a kit or synth left with no clip was thrown away (**E044** on test builds). The files were never damaged.
 - **v1.16.2:** *fixed:* a new synth clip, or SHIFT + SYNTH's first preset, could come up as an old unsaved 303 left in memory, bringing the mono sequencer and scale lock with it.
 - **v1.16.1:** mono clips always play in scale mode.
@@ -2018,6 +2019,7 @@ My approach to Bribeluge isn't to stack features on top of the Deluge's existing
 
 Newest first: what changed in each release, why, and what it taught me.
 
+- **v1.54.1: Empty mono clips change octave.** On a [mono sequencer](#4-mono-sequencer) clip with no notes, like a fresh 303, pressing and turning the up/down knob moves the 8 rows an octave again, so you can pick the octave before placing anything. *Why:* you had to place a note before you could move. *Learned:* the community firmware fixed its octave transpose (in v1.3.0, which Bribeluge took in v1.23) so that it does nothing on a clip with no notes, and the mono grid had only ever moved by riding on that transpose. Now an empty mono clip moves its grid itself.
 - **v1.54: VOID and the stutter modes.** [VOID](#35-void-reverb), a huge delay-reverb, joins the reverb models, with its room size turned into its time. The stutter gets [modes](#36-stutter-modes): OCTAVES, SHUFFLE and DRONE, the micro-loop engine from Seal Eggs, with four variations each and a mix that goes fully wet. Both are on the companion's sound page under every panel. *Why:* the reverbs stopped at rooms and halls, and the stutter could only repeat. *Learned:* VOID is one of six delay-reverbs in the model it comes from. On the Deluge the other five came out as spread-out echoes more than reverbs, so only VOID stayed. A stutter mode that chopped each beat into repeats of its own start was cut for the same reason: it didn't hold up on the hardware. The micro-loops share the stutter's memory, taken when you press the knob and given back when you let go, so they cost nothing while you aren't holding it.
 - **v1.53.1: The 303, 12% cheaper again.** The same sound for less CPU: one [303](#9-303-synth) voice went from about 3.1 to 2.8 microseconds a sample at 2x and from 2.0 to 1.8 at 1x, now under BROOG. *Why:* with 4x gone, the rest of the 303's cost was worth a look. *Learned:* on the Deluge's processor a float comparison hands its result to the integer side through an instruction that waits for everything before it to finish, and GCC was doing that comparison again every time it checked a setting like "is the drive on", 52 times through the loop. Testing those settings on the number's bits instead, NEON's min and max for the clamps, and a NEON reciprocal for the divides in the clipper curves took all 52 out. Checked against v1.53 on the Mac, the output only differs in the last bit of the filter's maths, the same as nudging one coefficient by its smallest step.
 - **v1.53: The 303 for two thirds of the CPU.** The [303](#9-303-synth) runs at 2x, with 1x as an option, under **303 > [Oversampling](#oversampling)**. *Why:* one 303 voice was taking about 20% of the Deluge, two and a half times BROOG and three times BRUNO106 or BROPHET. *Learned:* Open303 runs its oscillator, filter, drive and a 12-pole decimator four times for every sample. Measured on the Deluge with the same song playing, one voice costs 4.6 microseconds a sample at 4x, 3.1 at 2x and 2.0 at 1x, and by ear 2x held up against 4x. The 2x decimator is a new 10-pole one built to Open303's own spec. Running the filter slower has a catch: Open303's fitted coefficients go unstable at full resonance above about a sixth of the rate they run at, so the cutoff tops out at 15 kHz at 2x and 7.5 kHz at 1x. Also *fixed:* in the [synth browser](#13-synth-browser), a type with no presets yet, like the 303, kept its blank synth as SYNT and a number instead of the type name.
