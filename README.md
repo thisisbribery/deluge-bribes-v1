@@ -1,6 +1,6 @@
 <a id="readme-top"></a>
 
-# BRIBELUGE: Deluge Bribes FW v1.53
+# BRIBELUGE: Deluge Bribes FW v1.53.1
 
 > **Contributing and beta testing:** anyone is welcome to contribute and beta test. Please send bug reports and feature requests through the [Issues](https://github.com/thisisbribery/deluge-bribes-v1/issues) tab, and code changes through [Pull requests](https://github.com/thisisbribery/deluge-bribes-v1/pulls). Fair warning: I'm not overly responsive, and this won't turn into a wild free-for-all feature set. It's designed to be a contained set of instruments. Open to input though! This repo is for Bribeluge only: to contribute to the Deluge firmware itself, go to the [community firmware](https://github.com/SynthstromAudible/DelugeFirmware) ([delugecommunity.com](https://delugecommunity.com/)).
 
@@ -10,7 +10,7 @@ I build Bribeluge for those who want more wonk, more destruction options, more s
 
 **Built on the community firmware:** Bribeluge is a set of additions. The firmware underneath is the work of Rohan Hill and Synthstrom Audible, who made the Deluge and open sourced its firmware, and of the volunteers who have built the [Deluge Community Firmware](https://delugecommunity.com/) since. Anything Bribeluge does that isn't in the numbered list below is theirs, not mine: see the community firmware's own [feature list](https://github.com/SynthstromAudible/DelugeFirmware/blob/v1.3.0/docs/community_features.md). More in [Design and credit](#design-and-credit).
 
-**Source code (GPL-3.0):** the complete source, with the community firmware's full history and contributors, is at [thisisbribery/DelugeFirmware](https://github.com/thisisbribery/DelugeFirmware), a fork of the community firmware. This release is tag [`bribes-v1.53`](https://github.com/thisisbribery/DelugeFirmware/tree/bribes-v1.53), the exact commit the bin was built from, and a full source download on the [v1.53 release](https://github.com/thisisbribery/deluge-bribes-v1/releases/tag/v1.53). See [Source code](#source-code).
+**Source code (GPL-3.0):** the complete source, with the community firmware's full history and contributors, is at [thisisbribery/DelugeFirmware](https://github.com/thisisbribery/DelugeFirmware), a fork of the community firmware. This release is tag [`bribes-v1.53.1`](https://github.com/thisisbribery/DelugeFirmware/tree/bribes-v1.53.1), the exact commit the bin was built from, and a full source download on the [v1.53.1 release](https://github.com/thisisbribery/deluge-bribes-v1/releases/tag/v1.53.1). See [Source code](#source-code).
 
 What Bribeluge adds:
 
@@ -61,9 +61,9 @@ Names in **bold capitals** in brackets are what the 7-segment display shows.
 
 **Everything in one zip:** the firmware, every preset below and the steps for putting them on the SD card download together from [thisisbribery.com/bribeluge](https://www.thisisbribery.com/bribeluge/#download). The files here are the same ones, piece by piece.
 
-[`firmware/deluge-bribes-v1.53.bin`](firmware/deluge-bribes-v1.53.bin)
+[`firmware/deluge-bribes-v1.53.1.bin`](firmware/deluge-bribes-v1.53.1.bin)
 
-SHA-256: `ee205850d841234dab706f2c7463a81b0968f1846e5eeae9def3ab818be9038d`
+SHA-256: `139ee94da1a3328400a4fcad76e01779ee91d8511a2d5432793f9476c2e026ff`
 
 Presets (optional), copied to the same place on the SD card:
 
@@ -93,7 +93,7 @@ Presets (optional), copied to the same place on the SD card:
 
 ## Install
 
-1. Copy `deluge-bribes-v1.53.bin` to the top level of the Deluge's SD card. Remove any other `.bin` files from the top level.
+1. Copy `deluge-bribes-v1.53.1.bin` to the top level of the Deluge's SD card. Remove any other `.bin` files from the top level.
 2. Turn the Deluge off.
 3. Hold **SHIFT** and switch the Deluge on. Let go once it starts loading the new firmware.
 
@@ -717,8 +717,8 @@ The last item in the sound menu under **303**, **Oversampling** (**OVER**): how 
 
 | Setting | CPU, one 303 | Sound |
 |---|---|---|
-| **2x** (the default) | about 14% of the Deluge | Clean to 20 kHz: anything the drive and DIRT add above that is filtered off before it can fold back. The cutoff reaches 15 kHz |
-| **1x** | about 9% | Drive, DIRT and the clipper fizz in the top end as they fold back, the oscillator's top octave is duller, and the cutoff tops out at 7.5 kHz, so bright accents and big sweeps can't open all the way |
+| **2x** (the default) | about 12% of the Deluge | Clean to 20 kHz: anything the drive and DIRT add above that is filtered off before it can fold back. The cutoff reaches 15 kHz |
+| **1x** | about 8% | Drive, DIRT and the clipper fizz in the top end as they fold back, the oscillator's top octave is duller, and the cutoff tops out at 7.5 kHz, so bright accents and big sweeps can't open all the way |
 
 Open303 itself runs at 4x, which cost about 20% of the Deluge for one 303 voice (measured on the same song, see [Measuring CPU and memory](#measuring-cpu-and-memory)). I couldn't hear 4x pay for itself, so it's gone: every 303, saved before v1.53 or not, plays at 2x unless you pick 1x.
 
@@ -757,6 +757,7 @@ The four knobs are Deluge parameters, so they can be parameter locked and automa
 <details>
 <summary>Changelog</summary>
 
+- **v1.53.1:** about 12% less CPU, the same sound.
 - **v1.53:** Oversampling, 2x or 1x, instead of Open303's 4x: a 303 costs about two thirds of the CPU it did.
 - **v1.51:** Shikaka Piranha. Filter FM took Accent's place on the CUSTOM 2 gold knob.
 - **v1.32:** the 303 is a type in the synth browser.
@@ -1956,6 +1957,7 @@ My approach to Bribeluge isn't to stack features on top of the Deluge's existing
 
 Newest first: what changed in each release, why, and what it taught me.
 
+- **v1.53.1: The 303, 12% cheaper again.** The same sound for less CPU: one [303](#9-303-synth) voice went from about 3.1 to 2.8 microseconds a sample at 2x and from 2.0 to 1.8 at 1x, now under BROOG. *Why:* with 4x gone, the rest of the 303's cost was worth a look. *Learned:* on the Deluge's processor a float comparison hands its result to the integer side through an instruction that waits for everything before it to finish, and GCC was doing that comparison again every time it checked a setting like "is the drive on", 52 times through the loop. Testing those settings on the number's bits instead, NEON's min and max for the clamps, and a NEON reciprocal for the divides in the clipper curves took all 52 out. Checked against v1.53 on the Mac, the output only differs in the last bit of the filter's maths, the same as nudging one coefficient by its smallest step.
 - **v1.53: The 303 for two thirds of the CPU.** The [303](#9-303-synth) runs at 2x, with 1x as an option, under **303 > [Oversampling](#oversampling)**. *Why:* one 303 voice was taking about 20% of the Deluge, two and a half times BROOG and three times BRUNO106 or BROPHET. *Learned:* Open303 runs its oscillator, filter, drive and a 12-pole decimator four times for every sample. Measured on the Deluge with the same song playing, one voice costs 4.6 microseconds a sample at 4x, 3.1 at 2x and 2.0 at 1x, and by ear 2x held up against 4x. The 2x decimator is a new 10-pole one built to Open303's own spec. Running the filter slower has a catch: Open303's fitted coefficients go unstable at full resonance above about a sixth of the rate they run at, so the cutoff tops out at 15 kHz at 2x and 7.5 kHz at 1x. Also *fixed:* in the [synth browser](#13-synth-browser), a type with no presets yet, like the 303, kept its blank synth as SYNT and a number instead of the type name.
 - **v1.52: BROOG.** A three oscillator monosynth after the Minimoog Model D, [BROOG](#34-broog), from the laws of Idle Foundry's CA-72: an open source model of the instrument derived from its circuit, every board simulated in SPICE and calibrated against a real one. Three oscillators with the Model D's waveforms, ranges and frequency dials, its mixer and noise, oscillator 3 and noise through the mod wheel to the pitch and to the filter at audio rate, and its transistor ladder, which joins every LPF list as **Broog**. Bribe mods on top: sync 2>1, linear FM 3>1, slop, drive and the feedback trick. It starts mono. 22 presets, and a companion panel in the Model D's walnut look or the later black one with blue backlit scales, with rocker switches. *Why:* the Deluge had poly synths from the Prophet and the Juno, but not the monosynth they all came after. *Learned:* CA-72's own light voice runs its filter at eight times the sample rate with a full Newton solve, far too heavy for the Deluge. Its fitted laws are what carry the sound, so BROOG keeps those and solves the ladder once a sample, starting from the last sample's answer: three saws through it come within half a dB of CA-72's input stage, and it rings in tune to 3.5 kHz.
 - **v1.51: Shikaka Piranha.** The [303](#9-303-synth) gets nine more controls after the classic TB-303 mods: accent decay, soft attack, filter tracking, filter FM at audio rate, a clipper after the amp, three accent sweep speeds, the accent sweep on or off, high resonance that self-oscillates, and a wider SHIK range for the cutoff and env mod. They're in the 303's menu, on the OSC2 column's pads (which pulse Bribery pink with [Pad Guides](#12-pad-guides)), and on a redrawn companion 303 panel, which also gets delay time and feedback. Filter FM is on the CUSTOM 2 gold knob in place of Accent. Every new control starts where the 303 sits, so older songs sound the same. *Why:* the stock 303 is narrow on purpose, and these are the moves that took it from bass line to lead, squeal and noise. *Learned:* doubling the filter's feedback for high resonance made a whistle loud enough to swamp DIRT's input stage and eat the note, and Drive then clipped mostly whistle, so the sound got thinner and quieter. Keeping the normal feedback as it was and putting only the extra through its own limiter lets the whistle settle at a set level on top of the note. Filter FM on the clean 303 and LP18 filters could also run away at high resonance, so they get a limiter whenever it's on.

@@ -19593,10 +19593,10 @@ index 000000000..ce8acd265
 +} // namespace deluge::dsp
 diff --git a/src/deluge/dsp/tb303/open303.cpp b/src/deluge/dsp/tb303/open303.cpp
 new file mode 100644
-index 000000000..4fe5e3343
+index 000000000..9d821b7ab
 --- /dev/null
 +++ b/src/deluge/dsp/tb303/open303.cpp
-@@ -0,0 +1,768 @@
+@@ -0,0 +1,771 @@
 +/*
 + * Copyright © 2026 Synthstrom Audible Limited
 + *
@@ -19647,9 +19647,10 @@ index 000000000..4fe5e3343
 +
 +/// 2 to the x, to within 2e-7: the whole part straight into the exponent, and a polynomial for the fraction
 +[[gnu::always_inline]] inline float fastExp2(float x) {
-+	x = std::clamp(x, -126.f, 126.f);
-+	int32_t whole = (int32_t)x;
-+	whole -= (x < (float)whole) ? 1 : 0; // Round down rather than towards zero
++	x = clampTo(x, -126.f, 126.f);
++	// Round down: truncating x + 128, never negative, does it without a compare (a near-zero negative x can land on 0
++	// rather than -1, leaving a fraction just below 0, where the polynomial is still right)
++	int32_t whole = (int32_t)(x + 128.f) - 128;
 +	float f = x - (float)whole;
 +	float p = 1.8775767e-3f;
 +	p = p * f + 8.9893406e-3f;
@@ -19841,13 +19842,13 @@ index 000000000..4fe5e3343
 +}
 +
 +TeeBeeFilter::Coefficients TeeBeeFilter::coefficientsFor(float cutoff) const {
-+	float wc = twoPiOverSampleRate * std::clamp(cutoff, lowestCutoff_, highestCutoff_);
++	float wc = twoPiOverSampleRate * clampTo(cutoff, lowestCutoff_, highestCutoff_);
 +	float r = resonanceSkewed;
 +
 +	if (mode_ != FilterMode::LP18) {
 +		// Ala mystran and kunn, from the KVR thread
 +		float fx = wc * (0.70710678f / (2.f * kPiF));
-+		float b0 = (0.00045522346f + 6.1922189f * fx) / (1.f + 12.358354f * fx + 4.4156345f * (fx * fx));
++		float b0 = (0.00045522346f + 6.1922189f * fx) * reciprocal(1.f + 12.358354f * fx + 4.4156345f * (fx * fx));
 +		float k = fx * (fx * (fx * (fx * (fx * (fx + 7198.6997f) - 5837.7917f) - 476.47308f) + 614.95611f) + 213.87126f)
 +		          + 16.998792f;
 +		float g = k * (1.f / 17.f);
@@ -20123,7 +20124,7 @@ index 000000000..4fe5e3343
 +	// bite first. A plain note peaks near 1 and an accent near 3.
 +	constexpr float kDriveLowCut = 0.5f;
 +	constexpr float kDriveLowCoeff = 2.f * kPiF * 250.f / (kSampleRate * oversampling);
-+	const bool driven = controls.drive > 0.f;
++	const bool driven = isPositive(controls.drive);
 +	const float drivePre = driveIn;
 +	const float drivePost = driveOut;
 +	const float toneCoeff = driveToneCoeff;
@@ -20133,8 +20134,8 @@ index 000000000..4fe5e3343
 +
 +	// Fully saw or fully square only needs the one wavetable
 +	const float blend = controls.waveform;
-+	const bool sawOnly = blend == 0.f;
-+	const bool squareOnly = blend == 1.f;
++	const bool sawOnly = isZero(blend);
++	const bool squareOnly = floatBits(blend) == floatBits(1.f);
 +	const float sawLevel = 1.f - blend;
 +	const float squareLevel = 0.5f * blend;
 +
@@ -20145,6 +20146,7 @@ index 000000000..4fe5e3343
 +	                                                  : kSweepHeld;
 +	const bool fast = controls.sweepSpeed == SweepSpeed::FAST;
 +	const float sweepKick = sweepKickNow;
++	const bool accentOn = isPositive(accentGain); // Set by the note, so tested here rather than every sample
 +	const float sweepUp = leakyCoeff(fast ? 3.f : 60.f, kSampleRate);
 +	const float sweepDown = leakyCoeff(fast ? 15.f : 400.f, kSampleRate);
 +	// The FAST sweep cools off over about a quarter second: -1 / (250 ms) in log2 per sample
@@ -20152,9 +20154,9 @@ index 000000000..4fe5e3343
 +	// The VCA: the main envelope lifts it, and more on an accent while the sweep circuit is in
 +	const float vcaEnvelope = 0.45f + ((sweepMode != kSweepOff) ? 4.f * accentGain : 0.f);
 +	// Filter tracking, from the note through the slide, centred on C2 as on the Devil Fish's bottom octave
-+	const bool tracking = controls.tracking != 0.f;
++	const bool tracking = !isZero(controls.tracking);
 +	// Filter FM from the VCA's output, at audio rate, so the coefficients are worked out every sample
-+	const bool fmOn = controls.filterFm != 0.f;
++	const bool fmOn = !isZero(controls.filterFm);
 +	const float fmDepth = controls.filterFm;
 +	const Muffler muffler = controls.muffler;
 +	const bool muffled = muffler != Muffler::OFF;
@@ -20187,12 +20189,13 @@ index 000000000..4fe5e3343
 +			mainEnv *= mainEnvCoeff;
 +			float sweep = 0.f;
 +			if (sweepMode == kSweepNormal) {
-+				rc2 = ((accentGain > 0.f) ? mainEnv : 0.f) * (1.f - rc2Coeff) + rc2Coeff * rc2;
++				rc2 = (accentOn ? mainEnv : 0.f) * (1.f - rc2Coeff) + rc2Coeff * rc2;
 +				sweep = accentGain * rc2;
 +			}
 +			else if (sweepMode == kSweepHeld) {
-+				float target = (accentGain > 0.f) ? sweepKick * mainEnv : 0.f;
-+				rc2 = target + ((target > rc2) ? sweepUp : sweepDown) * (rc2 - target);
++				float target = accentOn ? sweepKick * mainEnv : 0.f;
++				const float fromTarget = rc2 - target; // Below the target (sign set): charging
++				rc2 = target + ((floatBits(fromTarget) < 0) ? sweepUp : sweepDown) * fromTarget;
 +				sweep = sweepAmount * rc2;
 +			}
 +			envelope[i] = mainEnv;
@@ -20204,7 +20207,7 @@ index 000000000..4fe5e3343
 +				firstCutoff = cutoffNow * fastExp2(exponent);
 +			}
 +		}
-+		if (sweepFatigue > 0.f) {
++		if (isPositive(sweepFatigue)) {
 +			sweepFatigue *= fastExp2((float)n * kFatigueLog2);
 +		}
 +		done += n;
@@ -20228,7 +20231,7 @@ index 000000000..4fe5e3343
 +		for (int32_t i = 0; i < n; i++) {
 +			// Oscillator pitch, through the slide
 +			pitchSlew = oscFreq + pitchSlewCoeff * (pitchSlew - oscFreq);
-+			if (pitchSlew > 0.f && pitchSlew < 20000.f) {
++			if (isPositive(pitchSlew) && isBelow(pitchSlew, 20000.f)) {
 +				increment = (uint32_t)(pitchSlew * (4294967296.f / (kSampleRate * oversampling)));
 +			}
 +
@@ -20247,8 +20250,8 @@ index 000000000..4fe5e3343
 +			if (ampNoteOn) {
 +				amp += vcaEnvelope * envelope[i];
 +			}
-+			if (attackRamp < 1.f) {
-+				attackRamp = std::min(attackRamp + attackStep, 1.f);
++			if (isBelow(attackRamp, 1.f)) {
++				attackRamp = clampTo(attackRamp + attackStep, 0.f, 1.f);
 +				amp *= attackRamp;
 +			}
 +			amp = ampDeClicker.process(amp);
@@ -20262,7 +20265,7 @@ index 000000000..4fe5e3343
 +			const float* square = wavetables::tables[wavetables::SQUARE][table];
 +
 +			if (fmOn) {
-+				float swing = std::clamp(fmDepth * fmLast, -8.f, 8.f);
++				float swing = clampTo(fmDepth * fmLast, -8.f, 8.f);
 +				TeeBeeFilter::Coefficients c = filter.coefficientsFor(cutoffs[i] * fastExp2(swing));
 +				ladder.jumpTo(c, c, 1);
 +			}
@@ -20314,7 +20317,7 @@ index 000000000..4fe5e3343
 +			}
 +			fmLast = out;
 +			out *= gain;
-+			*sample++ += (int32_t)std::clamp(out, -2147483520.f, 2147483520.f);
++			*sample++ += toInt32Saturated(out);
 +		}
 +	}
 +
@@ -20367,10 +20370,10 @@ index 000000000..4fe5e3343
 +} // namespace deluge::dsp::tb303
 diff --git a/src/deluge/dsp/tb303/open303.h b/src/deluge/dsp/tb303/open303.h
 new file mode 100644
-index 000000000..0896a75ee
+index 000000000..a39d4ed63
 --- /dev/null
 +++ b/src/deluge/dsp/tb303/open303.h
-@@ -0,0 +1,437 @@
+@@ -0,0 +1,503 @@
 +/*
 + * Copyright © 2026 Synthstrom Audible Limited
 + *
@@ -20410,12 +20413,81 @@ index 000000000..0896a75ee
 +
 +#include <algorithm>
 +#include <array>
++#include <bit>
 +#include <cstdint>
 +#include <span>
++#if defined(__ARM_NEON) || defined(__ARM_NEON__)
++#include <arm_neon.h>
++#endif
 +
 +// A mono TB-303 voice: Open303's oscillator, filter, envelopes, accent and slide, in single precision. Notes that
 +// overlap slide, as on Open303 and the 303 itself; a note with velocity 100 or more is accented.
 +namespace deluge::dsp::tb303 {
++
++// The render loop's arithmetic, without the Cortex-A9's slow paths. A float std::clamp is a compare whose flags go to
++// the integer core (vcmp, vmrs), stalling until the compare finishes; a float divide takes 15 cycles. These give the
++// same answers (the reciprocal to within a float's rounding) the quick way.
++
++/// x held between lo and hi: NEON's min and max on one lane, as BROPHET does
++[[gnu::always_inline]] inline float clampTo(float x, float lo, float hi) {
++#if defined(__ARM_NEON) || defined(__ARM_NEON__)
++	return vget_lane_f32(vmin_f32(vmax_f32(vdup_n_f32(x), vdup_n_f32(lo)), vdup_n_f32(hi)), 0);
++#else
++	return std::clamp(x, lo, hi);
++#endif
++}
++
++/// 1 / d: NEON's 8 bit estimate and two Newton steps, which bring it to a float's precision
++[[gnu::always_inline]] inline float reciprocal(float d) {
++#if defined(__ARM_NEON) || defined(__ARM_NEON__)
++	const float32x2_t v = vdup_n_f32(d);
++	float32x2_t r = vrecpe_f32(v);
++	r = vmul_f32(r, vrecps_f32(v, r));
++	r = vmul_f32(r, vrecps_f32(v, r));
++	return vget_lane_f32(r, 0);
++#else
++	return 1.f / d;
++#endif
++}
++
++/// The soft clip the 303's clippers share: tanh-like, x (27 + x^2) / (27 + 9 x^2), flat at +-1 from +-3. x must be in
++/// [-3, 3].
++[[gnu::always_inline]] inline float rationalClip(float x) {
++	const float x2 = x * x;
++	return x * (27.f + x2) * reciprocal(27.f + 9.f * x2);
++}
++
++/// Float tests done on the bits, in the integer core. A flag from a float compare is a vcmp and vmrs that GCC does
++/// again wherever the flag is used, inside the loops too; these it keeps in a register. Exact, NaN aside.
++[[gnu::always_inline]] inline int32_t floatBits(float x) {
++	return std::bit_cast<int32_t>(x);
++}
++/// x > 0
++[[gnu::always_inline]] inline bool isPositive(float x) {
++	return floatBits(x) > 0;
++}
++/// x == 0 (either sign)
++[[gnu::always_inline]] inline bool isZero(float x) {
++	return (std::bit_cast<uint32_t>(x) << 1) == 0;
++}
++/// x < limit, for limit > 0
++[[gnu::always_inline]] inline bool isBelow(float x, float limit) {
++	return floatBits(x) < floatBits(limit);
++}
++
++/// To int32, saturating, as the hardware's float to integer conversion does
++[[gnu::always_inline]] inline int32_t toInt32Saturated(float x) {
++#if defined(__arm__)
++	asm("vcvt.s32.f32 %0, %0" : "+t"(x));
++	return std::bit_cast<int32_t>(x);
++#elif defined(__aarch64__)
++	int32_t out;
++	asm("fcvtzs %w0, %s1" : "=r"(out) : "w"(x));
++	return out;
++#else
++	return (int32_t)std::clamp(x, -2147483520.f, 2147483520.f);
++#endif
++}
 +
 +/// Band-limited 303 saw and square, one table per octave, shared by every 303 sound
 +namespace wavetables {
@@ -20641,15 +20713,14 @@ index 000000000..0896a75ee
 +	[[gnu::always_inline]] static inline float dirt(float x) {
 +		constexpr float kBias = 0.2f;
 +		constexpr float kBiasOut = kBias - (4.f / 27.f) * kBias * kBias * kBias;
-+		x = std::clamp(x + kBias, -1.5f, 1.5f);
++		x = clampTo(x + kBias, -1.5f, 1.5f);
 +		return x - (4.f / 27.f) * x * x * x - kBiasOut;
 +	}
 +
 +	/// Tanh-like, flat at +-limit from 3 times that. On the extra feedback, its limit sets how loud the
 +	/// self-oscillation gets: it settles where the limited extra makes up what the normal feedback lacks.
 +	[[gnu::always_inline]] static inline float hotClip(float x, float limit) {
-+		x = std::clamp(x * (1.f / limit), -3.f, 3.f);
-+		return limit * x * (27.f + x * x) / (27.f + 9.f * x * x);
++		return limit * rationalClip(clampTo(x * (1.f / limit), -3.f, 3.f));
 +	}
 +
 +	Coefficients now{0.f, 0.f, 0.f, 1.f};
@@ -20719,8 +20790,7 @@ index 000000000..0896a75ee
 +	[[gnu::always_inline]] static inline float overdrive(float x) {
 +		constexpr float kBias = 0.2f;
 +		constexpr float kBiasOut = kBias * (27.f + kBias * kBias) / (27.f + 9.f * kBias * kBias);
-+		x = std::clamp(x + kBias, -3.f, 3.f);
-+		return x * (27.f + x * x) / (27.f + 9.f * x * x) - kBiasOut;
++		return rationalClip(clampTo(x + kBias, -3.f, 3.f)) - kBiasOut;
 +	}
 +	/// The muffler's clipper, on what's left above its bass split. A plain note's top end peaks near 0.9 and an
 +	/// accent's near 2.8: SOFT rounds off from about 0.6, so it barely touches plain notes and squashes accents, and
@@ -20728,12 +20798,11 @@ index 000000000..0896a75ee
 +	template <Muffler kind>
 +	[[gnu::always_inline]] static inline float muffle(float x) {
 +		if constexpr (kind == Muffler::HARD) {
-+			return std::clamp(x, -0.7f, 0.7f);
++			return clampTo(x, -0.7f, 0.7f);
 +		}
 +		else {
 +			constexpr float t = 1.2f;
-+			x = std::clamp(x * (1.f / t), -3.f, 3.f);
-+			return t * x * (27.f + x * x) / (27.f + 9.f * x * x);
++			return t * rationalClip(clampTo(x * (1.f / t), -3.f, 3.f));
 +		}
 +	}
 +	void setBass(bool fish);
