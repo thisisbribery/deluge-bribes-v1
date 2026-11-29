@@ -49,10 +49,10 @@ index 0c5a8e055..63e3141ba 100644
  constexpr int32_t SAMPLE_MAX_TRANSPOSE = 24;
  constexpr int32_t SAMPLE_MIN_TRANSPOSE = (-96);
 diff --git a/src/deluge/dsp/CMakeLists.txt b/src/deluge/dsp/CMakeLists.txt
-index 1cbefef8a..12ea71e81 100644
+index 1cbefef8a..050b5db98 100644
 --- a/src/deluge/dsp/CMakeLists.txt
 +++ b/src/deluge/dsp/CMakeLists.txt
-@@ -8,6 +8,23 @@ file (GLOB_RECURSE deluge_dsp_SOURCES
+@@ -8,6 +8,25 @@ file (GLOB_RECURSE deluge_dsp_SOURCES
  
  add_library(deluge_dsp STATIC ${deluge_dsp_SOURCES})
  
@@ -70,6 +70,8 @@ index 1cbefef8a..12ea71e81 100644
 +  ${CMAKE_CURRENT_LIST_DIR}/drum_synth/bruno106_hpf.cpp
 +  ${CMAKE_CURRENT_LIST_DIR}/drum_synth/bruno106_chorus.cpp
 +  ${CMAKE_CURRENT_LIST_DIR}/filter/bruno106.cpp
++  ${CMAKE_CURRENT_LIST_DIR}/drum_synth/broog.cpp
++  ${CMAKE_CURRENT_LIST_DIR}/filter/broog.cpp
 +  PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON
 +)
 +
@@ -735,6 +737,782 @@ index 66fd217ba..2bcac1cb0 100644
 +	void applyTone(std::span<StereoSample> samples, int32_t tone);
  	[[nodiscard]] constexpr int32_t getAmountToWriteBeforeReadingBegins() const { return secondaryBuffer.size(); }
  };
+diff --git a/src/deluge/dsp/drum_synth/broog.cpp b/src/deluge/dsp/drum_synth/broog.cpp
+new file mode 100644
+index 000000000..2e2071b87
+--- /dev/null
++++ b/src/deluge/dsp/drum_synth/broog.cpp
+@@ -0,0 +1,663 @@
++/*
++ * BROOG: a 1970s three oscillator monosynth's voice as a Deluge synth engine, after Idle Foundry's CA-72.
++ *
++ * Portions Copyright (C) 2026 Idle Foundry Ltd. (CA-72, GPL-3.0-or-later).
++ * Deluge integration and the Bribe mods Copyright © 2026 the Deluge community.
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ *
++ * The laws are CA-72's (crates/ca72/src/light.rs `laws`, voice.rs's knob tracks), at 44.1 kHz. Not affiliated with or
++ * endorsed by Idle Foundry or Moog Music.
++ */
++
++#include "dsp/drum_synth/broog.h"
++#include <algorithm>
++#include <arm_neon.h>
++#include <cmath>
++
++// Loops here are kept whole (not cloned for every combination of the switches they test), so the engine's code stays
++// small enough to sit in the I-cache beside the rest of the render
++#pragma GCC optimize("no-unswitch-loops")
++
++namespace deluge::dsp::drum_synth::broog {
++
++FilterFm filterFm{};
++
++namespace {
++
++constexpr float kRate = 44100.f;
++constexpr float kInvCycle = 1.f / 4294967296.f;
++
++// ---- The waveforms (light.rs laws) ----
++// The triangle: CA-72's Q2/Q1 source curve (light.rs triangle_source), its knees and its reset step, sampled
++constexpr int32_t kTriPoints = 128;
++constexpr float triangleSource(float p) {
++	constexpr float kV0 = 1.5566981f, kSlope = -7.3142695f, kCurvature = 0.020533603f, kMean = -0.19010404f,
++	                kScale = 2.116305f;
++	constexpr float kKnees[2][3] = {{0.34542942f, 0.13680515f, 0.6440923f}, {0.48223457f, 0.020794975f, 13.92329f}};
++	float v = kV0 + kSlope * p + kCurvature * p * p;
++	for (const auto& k : kKnees) {
++		const float x = p - k[0];
++		const float hinge = (x <= 0.f) ? 0.f : (x < k[1]) ? x * x / (2.f * k[1]) : x - 0.5f * k[1];
++		v += k[2] * hinge;
++	}
++	return (v - kMean) / kScale;
++}
++struct TriTable {
++	float v[kTriPoints + 1];
++	constexpr TriTable() : v{} {
++		for (int32_t i = 0; i <= kTriPoints; i++) {
++			v[i] = triangleSource(static_cast<float>(i) / kTriPoints);
++		}
++	}
++};
++constexpr TriTable kTri{};
++constexpr float kTriJump = -0.069952772f;    ///< At its reset, the step (value(0) - value(1))
++constexpr float kTriResetSlope = -6.902809f; ///< ...and the slope's change, a cycle
++constexpr float kTriCorner = 0.4926f;        ///< Its bottom corner (the second knee's middle)
++constexpr float kTriCornerSlope = 6.9028f;
++constexpr float kTriCornerWidth = 0.0208f; ///< The knee's width: a corner to band-limit once a sample is wider
++
++constexpr float kTrianglePeak = 0.89530206f;
++constexpr float kSharkTri = 0.82817548f; ///< The shark tooth: the triangle and sawtooth through R030 / R031
++constexpr float kSharkSaw = 0.17182452f;
++constexpr float kSharkPeak = kSharkTri * kTrianglePeak + kSharkSaw;
++// The rectangles' duty cycles and levels against the sawtooth (Factory pulse profile)
++constexpr float kDuty[3] = {0.48447033f, 0.30409349f, 0.18917401f};
++constexpr float kRectLevel[3] = {1.056762f, 1.056852f, 1.056932f};
++constexpr float kOsc3Level = 0.914f; ///< Its sawtooth through the reverse sawtooth's stage
++// Each waveform's source resistance, ohm (TRIANGLE, SHARK, SAW, rectangles), and the sawtooth's channel at VOLUME 10
++constexpr float kSourceOhms[4] = {687.f, 8461.594f, 2246.f, 3500.f};
++constexpr float kChannelNorm = 2.617066624e-05f;
++
++// ---- The noise (Paul Kellet's pink, CA-72's levels and bands, moved to 44.1 kHz) ----
++constexpr float kWhiteScale = 0.95851448f;
++constexpr float kPinkPoles[3] = {0.99744244f, 0.95979453f, 0.54235738f};
++constexpr float kPinkGains[3] = {0.10779396f, 0.32220488f, 1.12036372f};
++constexpr float kRed[2] = {0.99455903f, 0.05440972f};
++constexpr float kWhiteHp = 0.99148788f, kWhiteLp = 0.75943346f;
++constexpr float kPinkHp = 0.99431717f, kPinkLp = 0.60390178f;
++constexpr float kWhite = 0.600f, kPink = 0.440f;
++
++// ---- The modulation (light.rs laws: the wheel fully forward) ----
++// Oscillator 3's swing (-1 to 1) as semitones, and its centre, by waveform: triangle, reverse sawtooth, sawtooth,
++// rectangle (one sided)
++constexpr float kModSwing[4] = {-8.93f, -8.85f, -8.81f, -9.32f};
++constexpr float kModCentre[4] = {0.f, -1.47f, -0.69f, 8.54f};
++constexpr float kFilterPerSemitone = 0.2632f;
++constexpr float kNoiseSemisRms = 2.80f, kNoiseOctavesRms = 0.679f;
++constexpr float kPinkRms = 0.425f, kRedRms = 2.163f; ///< The noise the modulation takes, white or pink selected
++
++// The coupling after the filter and the VCA's (13 Hz), as a TPT one pole
++constexpr float kCouplingG = 0.00092523648f;
++
++/// 2^x, near enough for pitch (within about 2e-7 relatively), for -60 < x < 60, without a library call. The integer
++/// part by a convert (an add-and-subtract trick would be folded away under -ffast-math).
++inline float fastExp2(float x) {
++	const int32_t i = static_cast<int32_t>(x + 64.f) - 64;
++	const float f = x - static_cast<float>(i);
++	const float p =
++	    1.f
++	    + f
++	          * (0.69314718f
++	             + f * (0.2402265f + f * (0.05550411f + f * (0.009618129f + f * (0.001333355f + f * 0.000154035f)))));
++	union {
++		float f;
++		int32_t i;
++	} u{p};
++	u.i += i << 23;
++	return u.f;
++}
++
++/// x held to lo..hi by NEON's min and max: a VFP compare would wait for its flags (vmrs), which stalls the A9
++[[gnu::always_inline]] inline float clampNeon(float x, float lo, float hi) {
++	return vget_lane_f32(vmin_f32(vmax_f32(vdup_n_f32(x), vdup_n_f32(lo)), vdup_n_f32(hi)), 0);
++}
++
++/// -1 to 1 from the seed
++[[gnu::always_inline]] inline float uniform(uint32_t& seed) {
++	seed ^= seed << 13;
++	seed ^= seed >> 17;
++	seed ^= seed << 5;
++	return static_cast<float>(static_cast<int32_t>(seed)) * (1.f / 2147483648.f);
++}
++
++/// KR-106's 4th order polyBLEP (as BRUNO106), halved: the residual for a unit step up at phase 0, over two samples
++/// either side of it. t is the phase (0 to 1), dt the step a sample, invDt its inverse. Only called near an edge.
++[[gnu::noinline]] float blep(float t, float dt, float invDt) {
++	const float dt2 = dt + dt;
++	if (t < dt) {
++		const float x = t * invDt;
++		const float x2 = x * x;
++		return 0.125f * x2 * x2 - 0.33333333f * x2 * x + 0.66666667f * x - 0.5f;
++	}
++	if (t < dt2) {
++		const float u = 1.f - (t - dt) * invDt;
++		const float u2 = u * u;
++		return -0.04166667f * u2 * u2;
++	}
++	if (t > 1.f - dt) {
++		const float x = (t - 1.f) * invDt;
++		const float x2 = x * x;
++		return -0.125f * x2 * x2 - 0.33333333f * x2 * x + 0.66666667f * x + 0.5f;
++	}
++	if (t > 1.f - dt2) {
++		const float u = 1.f + (t - 1.f + dt) * invDt;
++		const float u2 = u * u;
++		return 0.04166667f * u2 * u2;
++	}
++	return 0.f;
++}
++
++/// The 2-point polyBLAMP's residual for the slope rising by one a sample at phase 0. Only called near the corner.
++[[gnu::noinline]] float blamp(float t, float invDt, bool after) {
++	const float x = after ? 1.f - t * invDt : 1.f + (t - 1.f) * invDt;
++	return x * x * x * (1.f / 6.f);
++}
++
++/// The waveforms as the render loops play them: oscillator 3's reverse sawtooth is its own
++enum class Shape : uint8_t { TRIANGLE, SHARK, SAW, REVERSE, RECT };
++
++/// Per buffer, for one oscillator
++struct OscRun {
++	uint32_t inc;
++	uint32_t inc2; ///< Twice it: the polyBLEP's reach
++	float dt, invDt;
++	Shape shape;
++	float level; ///< The rectangle's level against the sawtooth
++	uint32_t duty;
++	float centre; ///< The rectangle's mean, taken out as the coupling does
++	bool corner;  ///< The triangle's bottom corner wants band-limiting
++};
++
++constexpr uint32_t kCornerPhase = static_cast<uint32_t>(0.4926 * 4294967296.0);
++
++/// The triangle (CA-72's source curve) at a phase, band-limited at its reset and, when asked, its bottom corner
++[[gnu::always_inline]] inline float triangleAt(const OscRun& o, uint32_t phase) {
++	const int32_t i = static_cast<int32_t>(phase >> 25);
++	const float f = static_cast<float>(phase & 0x01FFFFFF) * (1.f / 33554432.f);
++	float tri = kTri.v[i] + (kTri.v[i + 1] - kTri.v[i]) * f;
++	if (phase < o.inc2 || phase > ~o.inc2) [[unlikely]] {
++		const float p = static_cast<float>(phase) * kInvCycle;
++		tri += kTriJump * blep(p, o.dt, o.invDt);
++		if (phase < o.inc || phase > ~o.inc) {
++			tri += kTriResetSlope * o.dt * blamp(p, o.invDt, phase < o.inc);
++		}
++	}
++	if (o.corner) {
++		const uint32_t c = phase - kCornerPhase;
++		if (c < o.inc || c > ~o.inc) [[unlikely]] {
++			tri += kTriCornerSlope * o.dt * blamp(static_cast<float>(c) * kInvCycle, o.invDt, c < o.inc);
++		}
++	}
++	return tri;
++}
++
++/// The falling sawtooth (jumps up at its reset)
++[[gnu::always_inline]] inline float sawAt(const OscRun& o, uint32_t phase) {
++	const float p = static_cast<float>(phase) * kInvCycle;
++	float x = 1.f - 2.f * p;
++	if (phase < o.inc2 || phase > ~o.inc2) [[unlikely]] {
++		x += 2.f * blep(p, o.dt, o.invDt);
++	}
++	return x;
++}
++
++constexpr float kSign[2] = {-1.f, 1.f};
++
++[[gnu::always_inline]] inline float rectAt(const OscRun& o, uint32_t phase) {
++	float x = kSign[phase < o.duty];
++	if (phase < o.inc2 || phase > ~o.inc2) [[unlikely]] {
++		x += 2.f * blep(static_cast<float>(phase) * kInvCycle, o.dt, o.invDt);
++	}
++	const uint32_t d = phase - o.duty;
++	if (d < o.inc2 || d > ~o.inc2) [[unlikely]] {
++		x -= 2.f * blep(static_cast<float>(d) * kInvCycle, o.dt, o.invDt);
++	}
++	return o.level * x - o.centre;
++}
++
++template <Shape S>
++[[gnu::always_inline]] inline float shapeAt(const OscRun& o, uint32_t phase) {
++	if constexpr (S == Shape::TRIANGLE) {
++		return triangleAt(o, phase);
++	}
++	else if constexpr (S == Shape::SHARK) {
++		return kSharkTri * triangleAt(o, phase) + kSharkSaw * sawAt(o, phase);
++	}
++	else if constexpr (S == Shape::SAW) {
++		return sawAt(o, phase);
++	}
++	else if constexpr (S == Shape::REVERSE) {
++		return -sawAt(o, phase);
++	}
++	else {
++		return rectAt(o, phase);
++	}
++}
++
++/// The naive waveform (sync's step), no band-limiting
++float naive(const OscRun& o, uint32_t phase) {
++	const float p = static_cast<float>(phase) * kInvCycle;
++	const int32_t i = static_cast<int32_t>(phase >> 25);
++	const float tri = kTri.v[i] + (kTri.v[i + 1] - kTri.v[i]) * (p * kTriPoints - static_cast<float>(i));
++	switch (o.shape) {
++	case Shape::TRIANGLE:
++		return tri;
++	case Shape::SHARK:
++		return kSharkTri * tri + kSharkSaw * (1.f - 2.f * p);
++	case Shape::SAW:
++		return 1.f - 2.f * p;
++	case Shape::REVERSE:
++		return 2.f * p - 1.f;
++	default:
++		return o.level * kSign[phase < o.duty] - o.centre;
++	}
++}
++
++/// One oscillator over a buffer: added into out at its channel's gain (ramped), and its own samples into raw (the
++/// modulation's source) when raw isn't null. incs: an increment a sample (the modulation), or null for o.inc.
++template <Shape S>
++[[gnu::noinline]] void oscLoop(const OscRun& o, uint32_t& phaseRef, float gain, float dGain, const uint32_t* incs,
++                               float* out, float* raw, int32_t n) {
++	uint32_t phase = phaseRef;
++	if (incs != nullptr) {
++		for (int32_t i = 0; i < n; i++) {
++			phase += incs[i];
++			const float w = shapeAt<S>(o, phase);
++			gain += dGain;
++			out[i] += gain * w;
++			if (raw != nullptr) {
++				raw[i] = w;
++			}
++		}
++	}
++	else {
++		const uint32_t inc = o.inc;
++		for (int32_t i = 0; i < n; i++) {
++			phase += inc;
++			const float w = shapeAt<S>(o, phase);
++			gain += dGain;
++			out[i] += gain * w;
++			if (raw != nullptr) {
++				raw[i] = w;
++			}
++		}
++	}
++	phaseRef = phase;
++}
++
++void oscPass(const OscRun& o, uint32_t& phase, float gain, float dGain, const uint32_t* incs, float* out, float* raw,
++             int32_t n) {
++	switch (o.shape) {
++	case Shape::TRIANGLE:
++		oscLoop<Shape::TRIANGLE>(o, phase, gain, dGain, incs, out, raw, n);
++		break;
++	case Shape::SHARK:
++		oscLoop<Shape::SHARK>(o, phase, gain, dGain, incs, out, raw, n);
++		break;
++	case Shape::SAW:
++		oscLoop<Shape::SAW>(o, phase, gain, dGain, incs, out, raw, n);
++		break;
++	case Shape::REVERSE:
++		oscLoop<Shape::REVERSE>(o, phase, gain, dGain, incs, out, raw, n);
++		break;
++	default:
++		oscLoop<Shape::RECT>(o, phase, gain, dGain, incs, out, raw, n);
++		break;
++	}
++}
++
++/// Oscillator 2 hard synced to oscillator 1 (a Bribe mod): reset where oscillator 1 resets, part way through a sample,
++/// its step band-limited by putting half of it on the sample before (so oscillator 2 plays a sample late)
++void syncPass(const OscRun& o1, uint32_t phase1, const uint32_t* incs1, const OscRun& o2, uint32_t& phaseRef,
++              float gain, float dGain, const uint32_t* incs2, float* out, int32_t n, float& held) {
++	uint32_t phase = phaseRef;
++	float prev = held;
++	for (int32_t i = 0; i < n; i++) {
++		const uint32_t i1 = (incs1 != nullptr) ? incs1[i] : o1.inc;
++		const uint32_t i2 = (incs2 != nullptr) ? incs2[i] : o2.inc;
++		const uint32_t before = phase1;
++		phase1 += i1;
++		phase += i2;
++		float now;
++		if (phase1 < before) [[unlikely]] {
++			const float after = static_cast<float>(phase1) / static_cast<float>(std::max<uint32_t>(i1, 1u));
++			const uint32_t newPhase = static_cast<uint32_t>(after * static_cast<float>(i2));
++			const float step = naive(o2, 0) - naive(o2, phase - newPhase);
++			phase = newPhase;
++			now = naive(o2, phase) - step * 0.5f * (1.f - after) * (1.f - after);
++			prev += step * 0.5f * after * after;
++		}
++		else {
++			switch (o2.shape) {
++			case Shape::TRIANGLE:
++				now = shapeAt<Shape::TRIANGLE>(o2, phase);
++				break;
++			case Shape::SHARK:
++				now = shapeAt<Shape::SHARK>(o2, phase);
++				break;
++			case Shape::SAW:
++				now = shapeAt<Shape::SAW>(o2, phase);
++				break;
++			default:
++				now = shapeAt<Shape::RECT>(o2, phase);
++				break;
++			}
++		}
++		gain += dGain;
++		out[i] += gain * prev;
++		prev = now;
++	}
++	held = prev;
++	phaseRef = phase;
++}
++
++Shape shapeFor(Wave w, bool third) {
++	switch (w) {
++	case Wave::TRIANGLE:
++		return Shape::TRIANGLE;
++	case Wave::SHARK:
++		return third ? Shape::REVERSE : Shape::SHARK;
++	case Wave::SAW:
++		return Shape::SAW;
++	default:
++		return Shape::RECT;
++	}
++}
++
++OscRun runFor(Wave w, float inc, bool third) {
++	OscRun o{};
++	inc = std::clamp(inc, 1.f, 0.45f * 4294967296.f);
++	o.inc = static_cast<uint32_t>(inc);
++	o.inc2 = o.inc + o.inc;
++	o.dt = inc * kInvCycle;
++	o.invDt = 1.f / o.dt;
++	o.shape = shapeFor(w, third);
++	const int32_t r = std::clamp<int32_t>(static_cast<int32_t>(w) - static_cast<int32_t>(Wave::SQUARE), 0, 2);
++	o.duty = static_cast<uint32_t>(kDuty[r] * 4294967296.f);
++	o.level = kRectLevel[r];
++	o.centre = kRectLevel[r] * (2.f * kDuty[r] - 1.f);
++	o.corner = o.dt > kTriCornerWidth * 0.5f;
++	return o;
++}
++
++/// A waveform's peak (oscillator 3 as the modulation's source, scaled to swing -1 to 1) and its place in the
++/// modulation's laws: triangle, reverse sawtooth, sawtooth, rectangle
++float peakOf(Shape s) {
++	switch (s) {
++	case Shape::TRIANGLE:
++		return kTrianglePeak;
++	case Shape::SHARK:
++		return kSharkPeak;
++	case Shape::SAW:
++	case Shape::REVERSE:
++		return 1.f;
++	default:
++		return kRectLevel[0];
++	}
++}
++int32_t modIndex(Shape s) {
++	switch (s) {
++	case Shape::REVERSE:
++		return 1;
++	case Shape::SAW:
++		return 2;
++	case Shape::RECT:
++		return 3;
++	default:
++		return 0;
++	}
++}
++
++/// voice.rs's VOLUME_TRACK: the knob's wiper as a fraction of its track
++float volumeTrack(float v) {
++	static constexpr float kAt[6] = {0.f, 0.2f, 0.4f, 0.6f, 0.8f, 1.f};
++	static constexpr float kTrack[6] = {0.f, 0.1548f, 0.3777f, 0.6226f, 0.8453f, 1.f};
++	v = std::clamp(v, 0.f, 1.f);
++	const int32_t i = std::min<int32_t>(static_cast<int32_t>(v * 5.f), 4);
++	return kTrack[i] + (kTrack[i + 1] - kTrack[i]) * (v - kAt[i]) * 5.f;
++}
++
++/// A loaded 25K pot's wiper through `series` ohm to the bus, `source` ohm behind it (light.rs channel)
++float law(float p, float source, float series) {
++	p = std::clamp(p, 0.f, 1.f);
++	const float up = source + 25e3f * (1.f - p);
++	const float down = std::max(25e3f * p, 1e-3f);
++	return (down / (up + down)) / (up * down / (up + down) + series);
++}
++
++/// Scratch for one render: oscillator 3's samples, the noise the modulation reads, the modulated increments
++constexpr int32_t kChunk = 64;
++struct Scratch {
++	std::array<float, kChunk> osc3, modNoise;
++	std::array<uint32_t, kChunk> inc1, inc2;
++};
++
++} // namespace
++
++float channel(float volume, Wave wave) {
++	if (volume <= 0.f) {
++		return 0.f;
++	}
++	static constexpr int32_t kSource[6] = {0, 1, 2, 3, 3, 3};
++	return law(volumeTrack(volume), kSourceOhms[kSource[std::min<int32_t>(static_cast<int32_t>(wave), 5)]], 33e3f)
++	       * (1.f / kChannelNorm);
++}
++
++float noiseChannel(float volume, bool pink) {
++	if (volume <= 0.f) {
++		return 0.f;
++	}
++	const float ohms = pink ? 26.2e3f : 700.f;
++	return law(volumeTrack(volume), ohms, 11e3f) / law(1.f, ohms, 11e3f) * (pink ? kPink : kWhite);
++}
++
++float osc2Semis(float x) {
++	x = std::clamp(x, 0.f, 1.f);
++	return (-855.506f + x * (1753.088f + x * (-94.505f + x * 19.578f)) + 0.141f) * 0.01f;
++}
++
++float osc3Semis(float x) {
++	x = std::clamp(x, 0.f, 1.f);
++	return (-862.370f + x * (1806.991f + x * (-206.463f + x * 83.185f)) + 0.092125f) * 0.01f;
++}
++
++float osc3FreeSemis(float x) {
++	x = std::clamp(x, 0.f, 1.f);
++	const float q = -3797.431f + x * (9228.8f + x * (-4699.331f + x * (3541.6f + x * (-1559.71f + x * 402.07f))));
++	// At 8', oscillator 3 rests as key 55.479 would play it
++	return (55.479f - 69.f) + (q + 0.0809375f) * 0.01f;
++}
++
++float rangeSemis(Range range) {
++	static constexpr float kSemis[6] = {-6.74f * 12.f, -24.f, -12.f, 0.f, 12.f, 24.f};
++	return kSemis[std::min<int32_t>(static_cast<int32_t>(range), 5)];
++}
++
++float wheelDepth(float wheel) {
++	const float w = std::clamp(wheel, 0.f, 1.f);
++	return w * (0.828f + w * (0.584f + w * -0.412f));
++}
++
++void trigger(Voice& v, float slop, uint32_t seed) {
++	auto rnd = [&]() { return uniform(seed); };
++	slop = std::clamp(slop, 0.f, 1.f);
++	v.slop = slop;
++	for (auto& o : v.osc) {
++		// Each oscillator a little off its key (sigma about 6 cents at full slop), and its wander somewhere in its
++		// range; the oscillators free run, so each note starts them anywhere in their cycles
++		o.detune = (rnd() + rnd() + rnd()) * 0.06f * slop;
++		o.drift = (rnd() + rnd()) * 0.03f * slop;
++		o.phase = static_cast<uint32_t>(static_cast<int32_t>(seed));
++		rnd();
++	}
++	v.seed = seed | 1u;
++}
++
++namespace {
++
++void renderChunk(Voice& v, const Settings& s, const OscRun& o1, const OscRun& o2, const OscRun& o3, float* out,
++                 int32_t n, float* fm, Scratch& sc, const float (&target)[4], const float (&step)[4]) {
++	const float mix = std::clamp(s.modMix, 0.f, 1.f);
++	const bool modulating = s.modDepth > 0.f && (s.oscMod || fm != nullptr);
++	const bool fmOn = s.fm > 0.f;
++	const bool noiseHeard = target[3] > 0.f || v.noiseGain > 0.f;
++	const bool modNoise = modulating && mix > 0.f;
++	const bool run3 = target[2] > 0.f || v.gain[2] > 0.f || modulating || fmOn;
++	std::fill_n(out, n, 0.f);
++
++	// Oscillator 3 first: heard, and the modulation's source
++	if (run3) {
++		oscPass(o3, v.osc[2].phase, v.gain[2], step[2], nullptr, out, sc.osc3.data(), n);
++	}
++
++	// The noise: white in its band, or pink in its; the modulation takes pink (white selected) or red (pink)
++	if (noiseHeard || modNoise) {
++		uint32_t seed = v.seed;
++		float pk0 = v.pink[0], pk1 = v.pink[1], pk2 = v.pink[2], red = v.red, band = v.band, bandHp = v.bandHp;
++		float g = v.noiseGain;
++		const float dg = step[3];
++		const bool pinkPath = s.pink || modNoise;
++		for (int32_t i = 0; i < n; i++) {
++			const float w = uniform(seed) * kWhiteScale;
++			float src = w;
++			if (pinkPath) {
++				pk0 = kPinkPoles[0] * pk0 + w * kPinkGains[0];
++				pk1 = kPinkPoles[1] * pk1 + w * kPinkGains[1];
++				pk2 = kPinkPoles[2] * pk2 + w * kPinkGains[2];
++				const float pink = 0.25f * (pk0 + pk1 + pk2 + w * 0.1848f);
++				red = kRed[0] * red + kRed[1] * pink;
++				sc.modNoise[i] = s.pink ? red : pink;
++				if (s.pink) {
++					src = pink;
++				}
++			}
++			const float lpA = s.pink ? kPinkLp : kWhiteLp;
++			const float hpA = s.pink ? kPinkHp : kWhiteHp;
++			band += (src - band) * lpA;
++			bandHp = hpA * bandHp + (1.f - hpA) * band;
++			g += dg;
++			out[i] += g * (band - bandHp);
++		}
++		v.seed = seed;
++		v.pink = {pk0, pk1, pk2};
++		v.red = red;
++		v.band = band;
++		v.bandHp = bandHp;
++	}
++
++	// The modulation, from oscillator 3's sample before each one (its swing to -1..1) and the noise, through the
++	// wheel: the oscillators' pitch, the filter's cutoff (handed to the ladder), and 3 > 1 FM (a Bribe mod)
++	const uint32_t* incs1 = nullptr;
++	const uint32_t* incs2 = nullptr;
++	if (modulating || fmOn) {
++		const float peak = peakOf(o3.shape);
++		const int32_t mi = modIndex(o3.shape);
++		const float swing = kModSwing[mi] / peak, centre = kModCentre[mi];
++		const float noiseSemis = kNoiseSemisRms / (s.pink ? kRedRms : kPinkRms);
++		const float noiseOct = kNoiseOctavesRms / (s.pink ? kRedRms : kPinkRms);
++		const float depth = modulating ? s.modDepth : 0.f;
++		const float fmIndex = s.fm * 2.f / peak;
++		const float inc1F = static_cast<float>(o1.inc), inc2F = static_cast<float>(o2.inc);
++		constexpr float kMaxInc = 0.45f * 4294967296.f;
++		float last3 = v.osc3;
++		for (int32_t i = 0; i < n; i++) {
++			const float o = last3 * swing + centre;
++			const float m = (1.f - mix) * o + (modNoise ? mix * sc.modNoise[i] * noiseSemis : 0.f);
++			const float r = s.oscMod ? fastExp2(depth * m * (1.f / 12.f)) : 1.f;
++			const float f1 = inc1F * r * (fmOn ? 1.f + fmIndex * last3 : 1.f);
++			sc.inc1[i] = static_cast<uint32_t>(clampNeon(f1, 0.f, kMaxInc));
++			sc.inc2[i] = static_cast<uint32_t>(clampNeon(inc2F * r, 0.f, kMaxInc));
++			if (fm != nullptr) {
++				fm[i] =
++				    depth * ((1.f - mix) * o * kFilterPerSemitone + (modNoise ? mix * sc.modNoise[i] * noiseOct : 0.f));
++			}
++			last3 = run3 ? sc.osc3[i] : 0.f;
++		}
++		incs1 = sc.inc1.data();
++		incs2 = s.oscMod ? sc.inc2.data() : nullptr;
++	}
++	v.osc3 = run3 ? sc.osc3[n - 1] : 0.f;
++
++	// Oscillators 1 and 2
++	const bool hear1 = target[0] > 0.f || v.gain[0] > 0.f;
++	const bool hear2 = target[1] > 0.f || v.gain[1] > 0.f;
++	const uint32_t phase1 = v.osc[0].phase;
++	if (hear1) {
++		oscPass(o1, v.osc[0].phase, v.gain[0], step[0], incs1, out, nullptr, n);
++	}
++	else if (incs1 != nullptr) {
++		for (int32_t i = 0; i < n; i++) {
++			v.osc[0].phase += incs1[i];
++		}
++	}
++	else {
++		v.osc[0].phase += o1.inc * static_cast<uint32_t>(n);
++	}
++	if (hear2) {
++		if (s.sync) {
++			syncPass(o1, phase1, incs1, o2, v.osc[1].phase, v.gain[1], step[1], incs2, out, n, v.syncHeld);
++		}
++		else {
++			oscPass(o2, v.osc[1].phase, v.gain[1], step[1], incs2, out, nullptr, n);
++		}
++	}
++	v.gain = {v.gain[0] + step[0] * n, v.gain[1] + step[1] * n, v.gain[2] + step[2] * n};
++	v.noiseGain += step[3] * n;
++
++	// The coupling: the waveforms' droop
++	float hp = v.hp;
++	for (int32_t i = 0; i < n; i++) {
++		const float x = out[i];
++		const float dv = (x - hp) * kCouplingG;
++		const float lp = hp + dv;
++		hp = lp + dv;
++		out[i] = x - lp;
++	}
++	v.hp = hp;
++}
++
++} // namespace
++
++void render(Voice& v, const Settings& s, uint32_t baseIncrement, float* out, int32_t n, float* fm) {
++	if (n <= 0) {
++		return;
++	}
++	// The slow wander, once a buffer: each oscillator's own, back towards its key over a couple of seconds
++	if (v.slop > 0.f) {
++		for (auto& o : v.osc) {
++			o.drift = o.drift * 0.9986f + uniform(v.seed) * 0.0042f * v.slop;
++		}
++	}
++
++	const float base = static_cast<float>(baseIncrement);
++	constexpr float kA4Inc = 440.f / kRate * 4294967296.f;
++	auto semisOf = [&](int32_t i, float semis) { return (semis + v.osc[i].detune + v.osc[i].drift) * (1.f / 12.f); };
++	const OscRun o1 = runFor(s.wave[0], base * fastExp2(semisOf(0, s.semitones[0])), false);
++	const OscRun o2 = runFor(s.wave[1], base * fastExp2(semisOf(1, s.semitones[1])), false);
++	const OscRun o3 = runFor(s.wave[2],
++	                         s.osc3Keys ? base * fastExp2(semisOf(2, s.semitones[2]))
++	                                    : kA4Inc * fastExp2(semisOf(2, s.osc3FreeSemis)),
++	                         true);
++
++	const float target[4] = {s.gain[0], s.gain[1], s.gain[2] * kOsc3Level, s.noise};
++	if (!v.started) {
++		v.gain = {target[0], target[1], target[2]};
++		v.noiseGain = target[3];
++		v.started = true;
++	}
++	const float invN = 1.f / static_cast<float>(n);
++	const float step[4] = {(target[0] - v.gain[0]) * invN, (target[1] - v.gain[1]) * invN,
++	                       (target[2] - v.gain[2]) * invN, (target[3] - v.noiseGain) * invN};
++
++	Scratch sc;
++	for (int32_t done = 0; done < n; done += kChunk) {
++		const int32_t m = std::min(kChunk, n - done);
++		renderChunk(v, s, o1, o2, o3, out + done, m, (s.filterMod && fm != nullptr) ? fm + done : nullptr, sc, target,
++		            step);
++	}
++	v.gain = {target[0], target[1], target[2]};
++	v.noiseGain = target[3];
++}
++
++} // namespace deluge::dsp::drum_synth::broog
+diff --git a/src/deluge/dsp/drum_synth/broog.h b/src/deluge/dsp/drum_synth/broog.h
+new file mode 100644
+index 000000000..54b93a1fe
+--- /dev/null
++++ b/src/deluge/dsp/drum_synth/broog.h
+@@ -0,0 +1,101 @@
++/*
++ * BROOG: a 1970s three oscillator monosynth's voice as a Deluge synth engine, after Idle Foundry's CA-72.
++ *
++ * Portions Copyright (C) 2026 Idle Foundry Ltd. (CA-72, GPL-3.0-or-later): the waveforms' shapes, levels and duty
++ * cycles, the oscillators' ranges and frequency laws, the mixer's channel law, the noise's bands and the modulation's
++ * depths, all from its light voice (crates/ca72/src/light.rs), which fits them to its circuit model of the instrument.
++ * Deluge integration and the Bribe mods (sync, 3 > 1 FM, slop) Copyright © 2026 the Deluge community.
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ *
++ * This is a modified version: three band-limited oscillators, noise and the modulation section at 1x, in float, with
++ * the Deluge's own envelopes, glide, LFOs and the BROOG ladder (dsp/filter/broog.h, in the Deluge's filter list)
++ * around it. Not affiliated with or endorsed by Idle Foundry or Moog Music.
++ */
++
++#pragma once
++
++#include <array>
++#include <cstdint>
++
++namespace deluge::dsp::drum_synth::broog {
++
++/// The waveform switch. Oscillators 1 and 2 have the shark tooth where oscillator 3 has the reverse sawtooth.
++enum class Wave : uint8_t { TRIANGLE, SHARK, SAW, SQUARE, WIDE, NARROW, NUM };
++
++/// The range switch: LO is about seven octaves below 8', the rest as their footages
++enum class Range : uint8_t { LO, R32, R16, R8, R4, R2, NUM };
++
++/// The audio-rate modulation the voice hands its ladder (oscillator 3 and noise through the wheel, FILTER MOD on):
++/// octaves added to the cutoff, a sample at a time. One voice renders and filters before the next, so one buffer
++/// serves them all; the first unison part to render fills it, the ladder empties it.
++struct FilterFm {
++	static constexpr int32_t kMaxSamples = 128;
++	std::array<float, kMaxSamples> octaves;
++	int32_t numSamples = 0; ///< 0 = nothing waiting
++};
++extern FilterFm filterFm;
++
++/// Everything a render needs, worked out from the patch and controls once per buffer
++struct Settings {
++	std::array<Wave, 3> wave;
++	std::array<float, 3> semitones; ///< Each oscillator from the key: range, FREQUENCY (2 and 3), as the laws
++	std::array<float, 3> gain;      ///< Each oscillator's mixer channel
++	float noise;                    ///< Noise channel
++	bool pink;                      ///< The noise switch on pink
++	bool osc3Keys;                  ///< OSC 3 CONTROL: oscillator 3 follows the keys
++	float osc3FreeSemis;            ///< With it off: oscillator 3's pitch from A4, semitones
++	bool oscMod;                    ///< OSCILLATOR MODULATION switch
++	bool filterMod;                 ///< FILTER MODULATION switch
++	float modMix;                   ///< MODULATION MIX, 0 = oscillator 3, 1 = noise
++	float modDepth;                 ///< The wheel's depth, 0 to 1, after its law
++	bool sync;                      ///< Bribe mod: oscillator 2 hard synced to oscillator 1
++	float fm;                       ///< Bribe mod: oscillator 3 frequency modulating oscillator 1 (linear), 0 to 1
++};
++
++/// One oscillator's running state
++struct Osc {
++	uint32_t phase;
++	float drift;  ///< Slop's slow wander, semitones
++	float detune; ///< Slop's fixed offset for this note, semitones
++};
++
++/// One voice's running state. All zeros, then trigger(), is a valid start.
++struct Voice {
++	std::array<Osc, 3> osc;
++	std::array<float, 3> gain; ///< Where the last buffer ended, to ramp from
++	float noiseGain;
++	float osc3;     ///< Oscillator 3's last sample (the modulation's source)
++	float syncHeld; ///< With sync on, oscillator 2's sample waiting to be heard (it plays a sample late)
++	float hp;       ///< The output's coupling (13 Hz)
++	std::array<float, 3> pink;
++	float red;
++	float band; ///< The noise's band limiting (low pass)
++	float bandHp;
++	float slop;
++	uint32_t seed;
++	bool started;
++};
++
++/// A new note. slop (0 to 1) spreads each oscillator's tuning and lets it wander as real ones do; seed varies per note.
++void trigger(Voice& v, float slop, uint32_t seed);
++
++/// Render n samples into out (overwriting), a full sawtooth at VOLUME 10 being 1. baseIncrement is the Deluge's pitch
++/// for the note, a cycle being 2^32. fm, when not null, takes the filter's modulation (octaves a sample) while FILTER
++/// MOD is on and the wheel forward; it is left alone otherwise.
++void render(Voice& v, const Settings& s, uint32_t baseIncrement, float* out, int32_t n, float* fm);
++
++/// A mixer VOLUME knob (0 to 1) as its channel's gain for a waveform, the loaded pots' law
++float channel(float volume, Wave wave);
++/// The noise channel
++float noiseChannel(float volume, bool pink);
++/// OSC 2 / OSC 3 FREQUENCY (0 to 1, 0.5 the centre) as semitones, as the instrument's dials
++float osc2Semis(float freq);
++float osc3Semis(float freq);
++/// OSC 3 with OSC 3 CONTROL off: semitones from A4 at FREQUENCY freq on 8'
++float osc3FreeSemis(float freq);
++/// The range switch as semitones from 8'
++float rangeSemis(Range range);
++/// The MODULATION wheel's position (0 to 1) as its depth, after the wheel's law
++float wheelDepth(float wheel);
++
++} // namespace deluge::dsp::drum_synth::broog
 diff --git a/src/deluge/dsp/drum_synth/brophet.cpp b/src/deluge/dsp/drum_synth/brophet.cpp
 new file mode 100644
 index 000000000..1f3f3f4a8
@@ -3716,10 +4494,10 @@ index 000000000..245b810c1
 +} // namespace deluge::dsp::drum_synth::cyc
 diff --git a/src/deluge/dsp/drum_synth/drum_synth.cpp b/src/deluge/dsp/drum_synth/drum_synth.cpp
 new file mode 100644
-index 000000000..ee99d0d78
+index 000000000..b5b45a60f
 --- /dev/null
 +++ b/src/deluge/dsp/drum_synth/drum_synth.cpp
-@@ -0,0 +1,2118 @@
+@@ -0,0 +1,2301 @@
 +/*
 + * Drum synth voices for the Deluge, ported from the drum, snare, cymbal and hi-hat voices of the LXR-02 firmware.
 + *
@@ -4001,6 +4779,23 @@ index 000000000..ee99d0d78
 +	params_[BRUNO_HPF] = static_cast<uint8_t>(bruno106::Hpf::FLAT);
 +}
 +
++void Patch::setBroog() {
++	params_[ENGINE] = static_cast<uint8_t>(Engine::BROOG);
++	params_[BROOG_WAVE1] = static_cast<uint8_t>(broog::Wave::SAW);
++	params_[BROOG_WAVE2] = static_cast<uint8_t>(broog::Wave::SAW);
++	params_[BROOG_WAVE3] = static_cast<uint8_t>(broog::Wave::SAW);
++	params_[BROOG_RANGE1] = static_cast<uint8_t>(broog::Range::R8);
++	params_[BROOG_RANGE2] = static_cast<uint8_t>(broog::Range::R8);
++	params_[BROOG_RANGE3] = static_cast<uint8_t>(broog::Range::R16);
++	params_[BROOG_OSC3_KEYS] = 1;
++	params_[BROOG_OSC_MOD] = 0;
++	params_[BROOG_FILTER_MOD] = 0;
++	params_[BROOG_PINK] = 0;
++	params_[BROOG_SYNC] = 0;
++	params_[BROOG_DECAY_SW] = 0;
++	params_[BROOG_MIX_OFF] = 0;
++}
++
 +void Patch::setTribe(const TribeRow& r) {
 +	params_[ENGINE] = static_cast<uint8_t>(r.engine);
 +	params_[TR_CRUSH] = r.crush;
@@ -4132,6 +4927,9 @@ index 000000000..ee99d0d78
 +	if (isBruno106(engine)) {
 +		return bruno106ControlsFor();
 +	}
++	if (isBroog(engine)) {
++		return broogControlsFor();
++	}
 +	if (isTribe(engine)) {
 +		return tribeControlsFor(tribeRow(engine));
 +	}
@@ -4219,6 +5017,23 @@ index 000000000..ee99d0d78
 +		return 1;
 +	case BRUNO_HPF:
 +		return static_cast<uint8_t>(bruno106::Hpf::NUM) - 1;
++	case BROOG_WAVE1:
++	case BROOG_WAVE2:
++	case BROOG_WAVE3:
++		return static_cast<uint8_t>(broog::Wave::NUM) - 1;
++	case BROOG_RANGE1:
++	case BROOG_RANGE2:
++	case BROOG_RANGE3:
++		return static_cast<uint8_t>(broog::Range::NUM) - 1;
++	case BROOG_OSC3_KEYS:
++	case BROOG_OSC_MOD:
++	case BROOG_FILTER_MOD:
++	case BROOG_PINK:
++	case BROOG_SYNC:
++	case BROOG_DECAY_SW:
++		return 1;
++	case BROOG_MIX_OFF:
++		return 15;
 +	case XIA_PUNCH:
 +	case SNAPPY_DECAY:
 +	case CONTROLS_VERSION:
@@ -4298,6 +5113,20 @@ index 000000000..ee99d0d78
 +	case BRUNO_PULSE:
 +	case BRUNO_HPF:
 +		return isBruno106(engine);
++	case BROOG_WAVE1:
++	case BROOG_WAVE2:
++	case BROOG_WAVE3:
++	case BROOG_RANGE1:
++	case BROOG_RANGE2:
++	case BROOG_RANGE3:
++	case BROOG_OSC3_KEYS:
++	case BROOG_OSC_MOD:
++	case BROOG_FILTER_MOD:
++	case BROOG_PINK:
++	case BROOG_SYNC:
++	case BROOG_DECAY_SW:
++	case BROOG_MIX_OFF:
++		return isBroog(engine);
 +	default:
 +		return isXia(engine);
 +	}
@@ -4407,6 +5236,14 @@ index 000000000..ee99d0d78
 +			return -1;
 +		}
 +		shared = {-1, -1, DrumControls::BRUNO_SUB, DrumControls::BRUNO_PW};
++		break;
++	case Engine::BROOG:
++		// As BROPHET: vibrato on mod rate / depth, oscillator 2's FREQUENCY and the MODULATION wheel as the
++		// characters. No drive or decay.
++		if (slot == StandardSlot::DECAY || slot == StandardSlot::DRIVE) {
++			return -1;
++		}
++		shared = {-1, -1, DrumControls::BROOG_OSC2_FREQ, DrumControls::BROOG_MOD_AMOUNT};
 +		break;
 +	case Engine::TR_KICK:
 +	case Engine::TR_SNARE:
@@ -4607,8 +5444,8 @@ index 000000000..ee99d0d78
 +		    static_cast<rings::Model>(std::min<uint8_t>(variant, static_cast<uint8_t>(rings::Model::NUM_MODELS) - 1)));
 +		return rowSetupForRings(c.value(DrumControls::RINGS_DAMPING));
 +	}
-+	if (isBrophet(engine) || isBruno106(engine)) {
-+		// A synth's envelope, not a hit's: picking BROPHET or BRUNO106 sets the rest up as a synth too (see
++	if (isSynthEngine(engine)) {
++		// A synth's envelope, not a hit's: picking BROPHET, BRUNO106 or BROOG sets the rest up as a synth too (see
 +		// setDrumEngine)
 +		return {0, 25, -1, false, 20, 0, 40, 15};
 +	}
@@ -4634,6 +5471,9 @@ index 000000000..ee99d0d78
 +	}
 +	if (isBruno106(engine)) {
 +		return bruno106ControlsFor();
++	}
++	if (isBroog(engine)) {
++		return broogControlsFor();
 +	}
 +	if (!isLxr(engine)) {
 +		return DrumControls::defaultsFor(engine);
@@ -4977,8 +5817,12 @@ index 000000000..ee99d0d78
 +		renderBruno106(settingsFrom_, controls, buffer, numSamples, basePhaseIncrement, amplitude, amplitudeIncrement);
 +		return;
 +	}
++	if (isBroog(settings_.engine)) {
++		renderBroog(settingsFrom_, controls, buffer, numSamples, basePhaseIncrement, amplitude, amplitudeIncrement);
++		return;
++	}
 +	if (isRings(settings_.engine)) {
-+		tribeReady_ = ultrakikReady_ = ginReady_ = cycReady_ = brophetReady_ = bruno106Ready_ = false;
++		tribeReady_ = ultrakikReady_ = ginReady_ = cycReady_ = brophetReady_ = bruno106Ready_ = broogReady_ = false;
 +		xiaEngine_ = Engine::DRUM;
 +		renderRings(settingsFrom_, controls, buffer, numSamples, basePhaseIncrement, amplitude, amplitudeIncrement);
 +		return;
@@ -4987,7 +5831,7 @@ index 000000000..ee99d0d78
 +		if (!tribeReady_) {
 +			xia_.tribe.reset();
 +			tribeReady_ = true;
-+			ultrakikReady_ = ginReady_ = cycReady_ = brophetReady_ = bruno106Ready_ = false;
++			ultrakikReady_ = ginReady_ = cycReady_ = brophetReady_ = bruno106Ready_ = broogReady_ = false;
 +			xiaEngine_ = Engine::DRUM;
 +		}
 +		if (pendingTrigger_) {
@@ -5005,7 +5849,7 @@ index 000000000..ee99d0d78
 +			ginReady_ = false;
 +			cycReady_ = false;
 +			brophetReady_ = false;
-+			bruno106Ready_ = false;
++			bruno106Ready_ = broogReady_ = false;
 +			xiaEngine_ = Engine::DRUM;
 +		}
 +		if (pendingTrigger_) {
@@ -5023,7 +5867,7 @@ index 000000000..ee99d0d78
 +			ultrakikReady_ = false;
 +			cycReady_ = false;
 +			brophetReady_ = false;
-+			bruno106Ready_ = false;
++			bruno106Ready_ = broogReady_ = false;
 +			xiaEngine_ = Engine::DRUM;
 +		}
 +		if (pendingTrigger_) {
@@ -5041,7 +5885,7 @@ index 000000000..ee99d0d78
 +			ginReady_ = false;
 +			ultrakikReady_ = false;
 +			brophetReady_ = false;
-+			bruno106Ready_ = false;
++			bruno106Ready_ = broogReady_ = false;
 +			xiaEngine_ = Engine::DRUM;
 +		}
 +		if (pendingTrigger_) {
@@ -5168,7 +6012,7 @@ index 000000000..ee99d0d78
 +	if (isRings(settings_.engine)) {
 +		return rings_ != nullptr && ringsReady_ && ringsAge_ >= kRingsMinSamples && rings::level(*rings_) < kQuietLevel;
 +	}
-+	if (isBrophet(settings_.engine) || isBruno106(settings_.engine)) {
++	if (isSynthEngine(settings_.engine)) {
 +		return false; // Its oscillators never fade: the Deluge's envelope ends the note
 +	}
 +	if (isUltrakik(settings_.engine)) {
@@ -5234,7 +6078,7 @@ index 000000000..ee99d0d78
 +	ginReady_ = false;
 +	ultrakikReady_ = false;
 +	brophetReady_ = false;
-+	bruno106Ready_ = false;
++	bruno106Ready_ = broogReady_ = false;
 +	tribeReady_ = false;
 +	if (engine == Engine::TIA) {
 +		xia::reset(xia_.tia);
@@ -5648,7 +6492,7 @@ index 000000000..ee99d0d78
 +                          int32_t* buffer, int32_t numSamples, uint32_t basePhaseIncrement, int32_t amplitude,
 +                          int32_t amplitudeIncrement) {
 +	if (!brophetReady_) {
-+		tribeReady_ = ultrakikReady_ = ginReady_ = cycReady_ = bruno106Ready_ = false;
++		tribeReady_ = ultrakikReady_ = ginReady_ = cycReady_ = bruno106Ready_ = broogReady_ = false;
 +		xiaEngine_ = Engine::DRUM;
 +		xia_.brophet = brophet::Voice{};
 +		brophetReady_ = true;
@@ -5718,7 +6562,7 @@ index 000000000..ee99d0d78
 +                           int32_t* buffer, int32_t numSamples, uint32_t basePhaseIncrement, int32_t amplitude,
 +                           int32_t amplitudeIncrement) {
 +	if (!bruno106Ready_) {
-+		tribeReady_ = ultrakikReady_ = ginReady_ = cycReady_ = brophetReady_ = false;
++		tribeReady_ = ultrakikReady_ = ginReady_ = cycReady_ = brophetReady_ = broogReady_ = false;
 +		xiaEngine_ = Engine::DRUM;
 +		xia_.bruno106 = bruno106::Voice{};
 +		bruno106Ready_ = true;
@@ -5838,12 +6682,129 @@ index 000000000..ee99d0d78
 +}
 +
 +} // namespace deluge::dsp::drum_synth
++
++// BROOG ---------------------------------------------------------------------------------------------------------------
++
++namespace deluge::dsp::drum_synth {
++
++broog::Settings broogSettings(const std::array<uint8_t, Patch::NUM_PARAMS>& p, const DrumControls& controls) {
++	using S = DrumControls;
++	broog::Settings s{};
++	auto wave = [&](Patch::Param w) {
++		return static_cast<broog::Wave>(std::min<uint8_t>(p[w], static_cast<uint8_t>(broog::Wave::NUM) - 1));
++	};
++	auto range = [&](Patch::Param r) {
++		return static_cast<broog::Range>(std::min<uint8_t>(p[r], static_cast<uint8_t>(broog::Range::NUM) - 1));
++	};
++	s.wave = {wave(Patch::BROOG_WAVE1), wave(Patch::BROOG_WAVE2), wave(Patch::BROOG_WAVE3)};
++	s.osc3Keys = p[Patch::BROOG_OSC3_KEYS] != 0;
++	const float osc3Freq = ringsKnob(controls, S::BROOG_OSC3_FREQ);
++	s.semitones = {broog::rangeSemis(range(Patch::BROOG_RANGE1)),
++	               broog::rangeSemis(range(Patch::BROOG_RANGE2))
++	                   + broog::osc2Semis(ringsKnob(controls, S::BROOG_OSC2_FREQ)),
++	               broog::rangeSemis(range(Patch::BROOG_RANGE3)) + broog::osc3Semis(osc3Freq)};
++	s.osc3FreeSemis = broog::rangeSemis(range(Patch::BROOG_RANGE3)) + broog::osc3FreeSemis(osc3Freq);
++	s.gain = {broog::channel(ringsKnob(controls, S::BROOG_MIX1), s.wave[0]),
++	          broog::channel(ringsKnob(controls, S::BROOG_MIX2), s.wave[1]),
++	          broog::channel(ringsKnob(controls, S::BROOG_MIX3), s.wave[2])};
++	s.pink = p[Patch::BROOG_PINK] != 0;
++	s.noise = broog::noiseChannel(ringsKnob(controls, S::BROOG_NOISE), s.pink);
++	// The mixer's rockers: a source switched off is silent whatever its volume (the oscillator still runs, so osc 3
++	// keeps modulating)
++	const uint8_t off = p[Patch::BROOG_MIX_OFF];
++	for (int32_t i = 0; i < 3; i++) {
++		if ((off >> i) & 1) {
++			s.gain[i] = 0.f;
++		}
++	}
++	if ((off & 8) != 0) {
++		s.noise = 0.f;
++	}
++	s.oscMod = p[Patch::BROOG_OSC_MOD] != 0;
++	s.filterMod = p[Patch::BROOG_FILTER_MOD] != 0;
++	s.modMix = ringsKnob(controls, S::BROOG_MOD_MIX);
++	s.modDepth = broog::wheelDepth(ringsKnob(controls, S::BROOG_MOD_AMOUNT));
++	s.sync = p[Patch::BROOG_SYNC] != 0;
++	s.fm = ringsKnob(controls, S::BROOG_FM);
++	return s;
++}
++
++DrumControls broogControlsFor() {
++	using S = DrumControls;
++	DrumControls c;
++	for (int32_t i = 0; i < S::NUM_SLOTS; i++) {
++		c.values[i] = S::fromValue(64);
++	}
++	c.values[S::BROOG_OSC2_FREQ] = S::fromValue(65);
++	c.values[S::BROOG_OSC3_FREQ] = S::fromValue(64);
++	c.values[S::BROOG_MIX1] = S::fromValue(127);
++	c.values[S::BROOG_MIX2] = S::fromValue(127);
++	c.values[S::BROOG_MIX3] = S::fromValue(0);
++	c.values[S::BROOG_NOISE] = S::fromValue(0);
++	c.values[S::BROOG_MOD_MIX] = S::fromValue(0);
++	c.values[S::BROOG_MOD_AMOUNT] = S::fromValue(0);
++	c.values[S::BROOG_SLOP] = S::fromValue(40);
++	c.values[S::BROOG_FM] = S::fromValue(0);
++	c.values[S::CYC_DRIVE] = S::fromValue(0);
++	c.values[S::LXR_DRIVE] = S::fromValue(0);
++	return c;
++}
++
++void Voice::renderBroog(const std::array<uint8_t, Patch::NUM_PARAMS>& p, const DrumControls& controls, int32_t* buffer,
++                        int32_t numSamples, uint32_t basePhaseIncrement, int32_t amplitude,
++                        int32_t amplitudeIncrement) {
++	if (!broogReady_) {
++		tribeReady_ = ultrakikReady_ = ginReady_ = cycReady_ = brophetReady_ = bruno106Ready_ = false;
++		xiaEngine_ = Engine::DRUM;
++		xia_.broog = broog::Voice{};
++		broogReady_ = true;
++		pendingTrigger_ = true;
++	}
++	if (pendingTrigger_) {
++		pendingTrigger_ = false;
++		// Each note its own slop and starting phases
++		static uint32_t seed = 0x3C6EF372;
++		seed += 0x9E3779B9;
++		broog::trigger(xia_.broog, ringsKnob(controls, DrumControls::BROOG_SLOP), seed);
++	}
++	const broog::Settings s = broogSettings(p, controls);
++	// FILTER MOD for the ladder: this voice's first unison part to render fills it, the ladder takes it (see
++	// broog::FilterFm)
++	auto& fm = broog::filterFm;
++	float* fmOut = nullptr;
++	if (s.filterMod && s.modDepth > 0.f && fm.numSamples == 0 && numSamples <= broog::FilterFm::kMaxSamples) {
++		fmOut = fm.octaves.data();
++	}
++
++	constexpr int32_t kChunk = 64;
++	std::array<float, kChunk> chunk;
++	int32_t* out = buffer;
++	int32_t remaining = numSamples;
++	while (remaining > 0) {
++		const int32_t n = std::min(remaining, kChunk);
++		broog::render(xia_.broog, s, basePhaseIncrement, chunk.data(), n,
++		              (fmOut != nullptr) ? fmOut + (out - buffer) : nullptr);
++		for (int32_t i = 0; i < n; i++) {
++			amplitude += amplitudeIncrement;
++			// A full sawtooth lands as BRUNO106's does. q31_from_float saturates in the one instruction.
++			out[i] =
++			    add_saturate(out[i], q31_from_float(chunk[i] * static_cast<float>(amplitude) * (1.f / 2147483648.f)));
++		}
++		out += n;
++		remaining -= n;
++	}
++	if (fmOut != nullptr) {
++		fm.numSamples = numSamples;
++	}
++}
++
++} // namespace deluge::dsp::drum_synth
 diff --git a/src/deluge/dsp/drum_synth/drum_synth.h b/src/deluge/dsp/drum_synth/drum_synth.h
 new file mode 100644
-index 000000000..adcfab609
+index 000000000..8d57a9790
 --- /dev/null
 +++ b/src/deluge/dsp/drum_synth/drum_synth.h
-@@ -0,0 +1,729 @@
+@@ -0,0 +1,781 @@
 +/*
 + * Drum synth voices for the Deluge, ported from the drum, snare, cymbal and hi-hat voices of the LXR-02 firmware.
 + *
@@ -5858,6 +6819,7 @@ index 000000000..adcfab609
 +
 +#pragma once
 +
++#include "dsp/drum_synth/broog.h"
 +#include "dsp/drum_synth/brophet.h"
 +#include "dsp/drum_synth/bruno106.h"
 +#include "dsp/drum_synth/bruno106_hpf.h"
@@ -5878,8 +6840,8 @@ index 000000000..adcfab609
 +
 +/// The three LXR voice structures, then two engines from the XIA set for the Model:Cycles (see xia.h), then the Cyc
 +/// engines (see cyc.h), then GIN (see gin.h), then ULTRAKIK (see ultrakik.h), then RINGS (see rings.h), then BROPHET
-+/// (see brophet.h), then BRUNO106 (see bruno106.h), then TRIBE's eight voices (see tribe.h). New engines go on the
-+/// end: the number is saved with the sound.
++/// (see brophet.h), then BRUNO106 (see bruno106.h), then TRIBE's eight voices (see tribe.h), then BROOG (see broog.h).
++/// New engines go on the end: the number is saved with the sound.
 +enum class Engine : uint8_t {
 +	DRUM,  ///< Kick and toms: main osc, FM or mixed mod osc, pitch envelope
 +	SNARE, ///< Pitched osc with pitch envelope, plus filtered sample-and-hold noise
@@ -5909,6 +6871,8 @@ index 000000000..adcfab609
 +	TR_HAT,   ///< TRIBE hat, closed or open by its decay
 +	TR_CYMBAL,
 +	TR_COWBELL,
++	BROOG, ///< CA-72's light voice (after the Model D): three oscillators, noise, oscillator 3 as a modulator. A synth,
++	       ///< through the Deluge's filters (the BROOG one being CA-72's ladder) and envelopes.
 +	NUM_ENGINES,
 +};
 +
@@ -5945,6 +6909,16 @@ index 000000000..adcfab609
 +/// Whether an engine is BRUNO106
 +constexpr bool isBruno106(Engine engine) {
 +	return engine == Engine::BRUNO106;
++}
++
++/// Whether an engine is BROOG
++constexpr bool isBroog(Engine engine) {
++	return engine == Engine::BROOG;
++}
++
++/// Whether an engine is a synth (not a drum): its oscillators run while the Deluge's envelope holds the note
++constexpr bool isSynthEngine(Engine engine) {
++	return engine == Engine::BROPHET || engine == Engine::BRUNO106 || engine == Engine::BROOG;
 +}
 +
 +/// Whether an engine is one of TRIBE's voices
@@ -6045,6 +7019,18 @@ index 000000000..adcfab609
 +		BRUNO_SUB = 1,   ///< Sub level: Custom 2
 +		BRUNO_NOISE = 2, ///< Noise level
 +		BRUNO_SLOP = 3,  ///< Per note spread of tuning, pulse width and level, as real voices differ
++		// BROOG: the mixer, oscillators 2 and 3's FREQUENCY, the modulation section, plus Slop and 3 > 1 FM. No drive
++		// or decay: the Deluge's filter and envelopes do those.
++		BROOG_OSC2_FREQ = 0, ///< Oscillator 2's FREQUENCY dial, 64 = in tune, about 8.5 semitones each way: Custom 2
++		BROOG_OSC3_FREQ = 1, ///< Oscillator 3's, likewise (with OSC 3 CONTROL off, its whole range)
++		BROOG_MIX1 = 2,      ///< The mixer's VOLUMEs
++		BROOG_MIX2 = 3,
++		BROOG_MIX3 = 4,
++		BROOG_NOISE = 5,
++		BROOG_MOD_MIX = 6,    ///< MODULATION MIX: oscillator 3 (0) to noise (127)
++		BROOG_MOD_AMOUNT = 7, ///< The MODULATION wheel: the Deluge's Y (mod wheel) is cabled to it. Custom 3
++		BROOG_SLOP = 8,       ///< Each oscillator a little off and wandering, as real ones are
++		BROOG_FM = 9,         ///< Bribe mod: oscillator 3 frequency modulating oscillator 1, linearly
 +		// TRIBE: its twelve knobs, in tribe::Knob order, drive and decay on the shared slots
 +		TR_MORPH = 0,      ///< 808 to 909: Custom 2
 +		TR_TONE = 1,       ///< Custom 3
@@ -6272,6 +7258,20 @@ index 000000000..adcfab609
 +		BRUNO_HPF,   ///< bruno106::Hpf: the slider, run once per track on the summed voices (see Sound::render)
 +		// TRIBE. Its knobs are on Deluge params (see DrumControls); Punch is XIA_PUNCH, as on the Cyc engines.
 +		TR_CRUSH, ///< 0-127: sample rate and bit depth, towards the 909's 6-bit cymbal ROMs and past
++		// BROOG's switches. Its continuous settings are on Deluge params: see DrumControls.
++		BROOG_WAVE1,      ///< broog::Wave
++		BROOG_WAVE2,      ///< broog::Wave
++		BROOG_WAVE3,      ///< broog::Wave (its SHARK place the reverse sawtooth)
++		BROOG_RANGE1,     ///< broog::Range
++		BROOG_RANGE2,     ///< broog::Range
++		BROOG_RANGE3,     ///< broog::Range
++		BROOG_OSC3_KEYS,  ///< OSC 3 CONTROL: 1 = oscillator 3 follows the keys
++		BROOG_OSC_MOD,    ///< OSCILLATOR MODULATION: 1 = on
++		BROOG_FILTER_MOD, ///< FILTER MODULATION: 1 = on
++		BROOG_PINK,       ///< The noise switch: 0 white, 1 pink
++		BROOG_SYNC,       ///< Bribe mod: 1 = oscillator 2 synced to oscillator 1
++		BROOG_DECAY_SW,   ///< The DECAY switch as the Companion panel last set it: 1 = releases follow the decays
++		BROOG_MIX_OFF,    ///< The mixer's on / off rockers, a bit each set for off: 1 osc 1, 2 osc 2, 4 osc 3, 8 noise
 +		NUM_PARAMS,
 +	};
 +
@@ -6300,6 +7300,9 @@ index 000000000..adcfab609
 +	/// Switch to BRUNO106 with its switches at their defaults: saw on, pulse off. Its continuous settings are on Deluge
 +	/// params: see bruno106ControlsFor().
 +	void setBruno106();
++	/// Switch to BROOG with its switches at their defaults: three sawtooths, 8', 8' and 16', oscillator 3 on the keys,
++	/// no modulation switched in, white noise. Its continuous settings are on Deluge params: see broogControlsFor().
++	void setBroog();
 +	/// Switch to a TRIBE voice, as one of TRIBE's kit rows has it (see tribeRow()). Its knobs are on Deluge params: see
 +	/// tribeControlsFor().
 +	void setTribe(const TribeRow& row);
@@ -6381,6 +7384,12 @@ index 000000000..adcfab609
 +
 +/// BRUNO106's starting knobs: square width, no sub or noise, a little slop
 +DrumControls bruno106ControlsFor();
++
++/// BROOG's settings from its controls and patch
++broog::Settings broogSettings(const std::array<uint8_t, Patch::NUM_PARAMS>& p, const DrumControls& controls);
++
++/// BROOG's starting knobs: oscillators 1 and 2 full, 2 a hair sharp, oscillator 3 off, a little slop
++DrumControls broogControlsFor();
 +
 +/// A GIN kit sound's continuous settings, as controls
 +DrumControls ginControlsFor(const gin::KitSound& sound);
@@ -6503,6 +7512,8 @@ index 000000000..adcfab609
 +	                    int32_t numSamples, uint32_t basePhaseIncrement, int32_t amplitude, int32_t amplitudeIncrement);
 +	void renderTribe(const std::array<uint8_t, Patch::NUM_PARAMS>& p, const DrumControls& controls, int32_t* buffer,
 +	                 int32_t numSamples, uint32_t basePhaseIncrement, int32_t amplitude, int32_t amplitudeIncrement);
++	void renderBroog(const std::array<uint8_t, Patch::NUM_PARAMS>& p, const DrumControls& controls, int32_t* buffer,
++	                 int32_t numSamples, uint32_t basePhaseIncrement, int32_t amplitude, int32_t amplitudeIncrement);
 +
 +	void updateSettings(const Patch& patch, const DrumControls& controls);
 +	void startLxr();
@@ -6547,6 +7558,7 @@ index 000000000..adcfab609
 +		ultrakik::Voice ultrakik;
 +		brophet::Voice brophet;
 +		bruno106::Voice bruno106;
++		broog::Voice broog;
 +		tribe::Voice tribe;
 +	} xia_{};
 +	std::array<int32_t, xia::kBlockSize> xiaBlock_{};
@@ -6557,6 +7569,7 @@ index 000000000..adcfab609
 +	bool ultrakikReady_ = false;          ///< xia_ holds ULTRAKIK's state
 +	bool brophetReady_ = false;           ///< xia_ holds BROPHET's state
 +	bool bruno106Ready_ = false;          ///< xia_ holds BRUNO106's state
++	bool broogReady_ = false;             ///< xia_ holds BROOG's state
 +	bool tribeReady_ = false;             ///< xia_ holds TRIBE's state
 +	int32_t polyModEnvelope_ = INT32_MIN; ///< BROPHET's poly mod envelope, as the Deluge gives it
 +	rings::Voice* rings_ = nullptr;       ///< RINGS' state, given by the Deluge voice
@@ -15688,6 +16701,480 @@ index a6d15453b..288d1e2e0 100644
  #include <stddef.h>
  
  template <typename T, size_t size, size_t alignment = 16>
+diff --git a/src/deluge/dsp/filter/broog.cpp b/src/deluge/dsp/filter/broog.cpp
+new file mode 100644
+index 000000000..de0506160
+--- /dev/null
++++ b/src/deluge/dsp/filter/broog.cpp
+@@ -0,0 +1,389 @@
++/*
++ * BROOG filter: the transistor ladder of a 1970s three oscillator monosynth, after Idle Foundry's CA-72.
++ *
++ * Portions Copyright (C) 2026 Idle Foundry Ltd. (CA-72, GPL-3.0-or-later).
++ * Deluge integration Copyright © 2026 the Deluge community.
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ *
++ * The laws are CA-72's light.rs `laws` (EMPHASIS's loop gains through its knob's taper, the corner, the passband,
++ * the ring's level, the input pair's DRIVE and BIAS, the DRIVE ceiling), tabled at 44.1 kHz. Not affiliated with or
++ * endorsed by Idle Foundry or Moog Music.
++ */
++
++#include "dsp/filter/broog.h"
++#include "dsp/drum_synth/broog.h"
++#include "util/functions.h"
++#include <algorithm>
++#include <arm_neon.h>
++#include <cmath>
++
++namespace deluge::dsp::filter {
++
++namespace {
++
++constexpr float kUnit = 134217728.f; // 2^27: a full sawtooth at VOLUME 10
++constexpr float kRate = 44100.f;
++constexpr float kPi = 3.14159265f;
++
++/// The input pair: the bus into its tanh, off its centre by kBias (its second harmonic)
++constexpr float kPairDrive = 0.69f;
++constexpr float kBias = 0.10f;
++constexpr float kDriveCeiling = -0.045f; ///< DRIVE lowers the pair's limit to its gain to this power
++
++/// EMPHASIS (0 to 1, the Deluge's resonance) as the loop gain at the cutoffs in kLoopAtLog2: CA-72's emphasis_law
++/// through R14's taper and its threshold, every 1/32 of the knob. And how much of the corner's rise above the ring's
++/// pitch is left (1 until it rings).
++constexpr int32_t kEmphasisPoints = 33;
++constexpr float kLoopAtLog2[10] = {5.9f, 6.44f, 6.864f, 7.783f, 8.75f, 9.745f, 10.749f, 11.752f, 12.747f, 13.711f};
++constexpr float kLoop[kEmphasisPoints][10] = {
++    {0.1375f, 0.1450f, 0.1488f, 0.1563f, 0.1892f, 0.2241f, 0.2297f, 0.2335f, 0.2335f, 0.2335f},
++    {0.1604f, 0.1691f, 0.1734f, 0.1822f, 0.2160f, 0.2518f, 0.2576f, 0.2614f, 0.2614f, 0.2614f},
++    {0.1834f, 0.1933f, 0.1981f, 0.2080f, 0.2428f, 0.2796f, 0.2855f, 0.2893f, 0.2893f, 0.2893f},
++    {0.2063f, 0.2174f, 0.2227f, 0.2339f, 0.2695f, 0.3073f, 0.3133f, 0.3171f, 0.3171f, 0.3171f},
++    {0.2293f, 0.2414f, 0.2473f, 0.2597f, 0.2962f, 0.3350f, 0.3411f, 0.3449f, 0.3449f, 0.3449f},
++    {0.2521f, 0.2655f, 0.2718f, 0.2855f, 0.3229f, 0.3626f, 0.3689f, 0.3726f, 0.3726f, 0.3726f},
++    {0.2750f, 0.2895f, 0.2963f, 0.3112f, 0.3496f, 0.3902f, 0.3966f, 0.4004f, 0.4004f, 0.4004f},
++    {0.3388f, 0.3565f, 0.3648f, 0.3831f, 0.4240f, 0.4673f, 0.4741f, 0.4778f, 0.4778f, 0.4778f},
++    {0.4294f, 0.4517f, 0.4620f, 0.4851f, 0.5296f, 0.5767f, 0.5840f, 0.5878f, 0.5878f, 0.5878f},
++    {0.6066f, 0.6529f, 0.7314f, 0.7674f, 0.8254f, 0.8864f, 0.8965f, 0.9021f, 0.9023f, 0.9023f},
++    {0.7825f, 0.8573f, 1.0241f, 1.0742f, 1.1476f, 1.2245f, 1.2379f, 1.2460f, 1.2465f, 1.2465f},
++    {0.9187f, 1.0157f, 1.2508f, 1.3117f, 1.3972f, 1.4863f, 1.5023f, 1.5123f, 1.5130f, 1.5130f},
++    {1.0815f, 1.2116f, 1.5099f, 1.6116f, 1.7198f, 1.8214f, 1.8432f, 1.8557f, 1.8563f, 1.8715f},
++    {1.2859f, 1.4700f, 1.8125f, 2.0183f, 2.1709f, 2.2842f, 2.3182f, 2.3348f, 2.3342f, 2.3976f},
++    {1.3411f, 1.5399f, 1.8943f, 2.1281f, 2.2927f, 2.4093f, 2.4466f, 2.4642f, 2.4633f, 2.5397f},
++    {1.3958f, 1.6089f, 1.9752f, 2.2368f, 2.4133f, 2.5330f, 2.5735f, 2.5922f, 2.5910f, 2.6803f},
++    {1.4498f, 1.6772f, 2.0551f, 2.3443f, 2.5325f, 2.6553f, 2.6990f, 2.7188f, 2.7172f, 2.8192f},
++    {1.5058f, 1.7480f, 2.1380f, 2.4557f, 2.6561f, 2.7821f, 2.8292f, 2.8501f, 2.8482f, 2.9634f},
++    {1.5611f, 1.8179f, 2.2198f, 2.5657f, 2.7781f, 2.9073f, 2.9577f, 2.9796f, 2.9774f, 3.1056f},
++    {1.6155f, 1.8868f, 2.3005f, 2.6740f, 2.8982f, 3.0306f, 3.0842f, 3.1072f, 3.1047f, 3.2458f},
++    {1.6981f, 1.9911f, 2.4227f, 2.8383f, 3.0804f, 3.2175f, 3.2761f, 3.3007f, 3.2977f, 3.4583f},
++    {1.7855f, 2.1017f, 2.5521f, 3.0122f, 3.2733f, 3.4154f, 3.4793f, 3.5056f, 3.5021f, 3.6832f},
++    {1.8792f, 2.2245f, 2.6917f, 3.1925f, 3.4713f, 3.6230f, 3.6804f, 3.7224f, 3.7641f, 4.0054f},
++    {1.9631f, 2.3391f, 2.8187f, 3.3536f, 3.6352f, 3.8212f, 4.0644f, 4.0638f, 4.0641f, 4.0641f},
++    {2.0348f, 2.4402f, 3.0205f, 3.4679f, 3.7310f, 4.3536f, 4.4537f, 4.4483f, 4.4344f, 4.4344f},
++    {2.1584f, 2.6344f, 3.3689f, 3.6293f, 4.0781f, 4.9661f, 5.1317f, 5.1613f, 5.1509f, 5.1509f},
++    {2.2661f, 2.8066f, 3.5239f, 3.8900f, 4.4932f, 5.5842f, 5.7924f, 5.8392f, 5.8309f, 5.8309f},
++    {2.3613f, 2.9497f, 3.6285f, 4.1847f, 5.0731f, 6.2140f, 6.4303f, 6.4803f, 6.4728f, 6.4728f},
++    {2.5473f, 3.2153f, 3.8140f, 4.5527f, 6.0428f, 7.2605f, 7.4923f, 7.5472f, 7.5405f, 7.5405f},
++    {2.8035f, 3.4887f, 4.1363f, 4.9850f, 7.1691f, 8.4824f, 8.7287f, 8.7927f, 8.7878f, 8.7878f},
++    {3.0803f, 3.7070f, 4.3613f, 5.4687f, 8.2329f, 9.9195f, 10.4099f, 10.6191f, 10.5848f, 10.5848f},
++    {3.3141f, 3.9223f, 4.5562f, 6.0308f, 9.2500f, 11.4617f, 12.2308f, 12.6309f, 12.5694f, 12.5694f},
++    {3.5597f, 4.2416f, 4.7608f, 6.6212f, 10.1519f, 12.4634f, 13.3107f, 13.8639f, 13.8097f, 13.8097f},
++};
++constexpr float kCornerShare[kEmphasisPoints] = {1.f,     1.f,     1.f,     1.f, 1.f, 1.f, 1.f, 1.f, 1.f, 1.f, 1.f,
++                                                 1.f,     1.f,     1.f,     1.f, 1.f, 1.f, 1.f, 1.f, 1.f, 1.f, 1.f,
++                                                 0.8101f, 0.4388f, 0.1324f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f};
++/// The ladder's corner above the ring's pitch, octaves (until it rings), and the ring's own pitch raised once it does
++constexpr float kCornerAt[4] = {6.2f, 7.78f, 9.74f, 11.75f};
++constexpr float kCorner[4] = {-0.1f, 0.048f, 0.088f, 0.111f};
++constexpr float kRaiseAt[5] = {6.44f, 7.78f, 8.75f, 11.75f, 12.75f};
++constexpr float kRaise[5] = {0.001f, -0.0015f, 0.0085f, 0.0065f, -0.0025f};
++/// The passband against the open filter's as the cutoff falls (dB)
++constexpr float kPassAt[13] = {5.2f,   5.5f,   5.81f,   6.345f,  6.787f,  7.257f, 7.745f,
++                               8.306f, 8.878f, 10.045f, 10.626f, 14.229f, 14.55f};
++constexpr float kPassDb[13] = {-4.1f, -3.4f, -2.8f, -2.0f, -1.5f, -1.1f, -0.8f, -0.45f, -0.2f, 0.1f, 0.3f, 0.1f, 0.f};
++/// Ringing, the pair's limit raised this much (its every stage a pair)
++constexpr float kRingAt[15] = {6.34f,  6.79f,  7.26f,  7.74f,  8.31f,  8.88f,  9.46f, 10.04f,
++                               10.63f, 11.21f, 11.79f, 12.37f, 12.87f, 13.38f, 13.87f};
++constexpr float kRingLevel[15] = {1.738f, 1.352f, 1.239f, 1.236f, 1.205f, 1.212f, 1.228f, 1.235f,
++                                  1.226f, 1.244f, 1.264f, 1.300f, 1.350f, 1.376f, 1.451f};
++
++template <size_t N>
++float interp(const float (&xs)[N], const float (&ys)[N], float x) {
++	if (x <= xs[0]) {
++		return ys[0];
++	}
++	for (size_t i = 1; i < N; i++) {
++		if (x <= xs[i]) {
++			return ys[i - 1] + (ys[i] - ys[i - 1]) * (x - xs[i - 1]) / (xs[i] - xs[i - 1]);
++		}
++	}
++	return ys[N - 1];
++}
++
++/// atan for 0 to 8 (the Deluge's tanned cutoff), within about 0.002 rad
++float atanSmall(float x) {
++	const bool big = x > 1.f;
++	const float t = big ? 1.f / x : x;
++	const float t2 = t * t;
++	const float a = t * (0.9998660f + t2 * (-0.3302995f + t2 * (0.1801410f + t2 * (-0.0851330f + t2 * 0.0208351f))));
++	return big ? 1.5707963f - a : a;
++}
++
++/// x held to -lim..lim by NEON's min and max: a VFP compare would wait for its flags (vmrs), which stalls the A9
++[[gnu::always_inline]] inline float clampNeon(float x, float lim) {
++	return vget_lane_f32(vmin_f32(vmax_f32(vdup_n_f32(x), vdup_n_f32(-lim)), vdup_n_f32(lim)), 0);
++}
++
++/// The stage gain for a corner of w = pi f / fs: tan by its Padé form (as CA-72), as G / (1 + G)
++[[gnu::always_inline]] inline float stageGain(float w) {
++	w = clampNeon(w, 1.4f);
++	const float w2 = w * w;
++	const float t = w * (15.f - w2) / (15.f - 6.f * w2);
++	return t / (1.f + t);
++}
++
++/// tanh, rational (CA-72's): within 2.4%, exactly odd, +-1 beyond +-3
++[[gnu::always_inline]] inline float pairTanh(float x) {
++	x = clampNeon(x, 3.f);
++	const float x2 = x * x;
++	return x * (27.f + x2) / (27.f + 9.f * x2);
++}
++
++/// 2^x for the cutoff's modulation, |x| < 16 (the integer part by a convert: -ffast-math folds the rounding trick)
++[[gnu::always_inline]] inline float exp2Fast(float x) {
++	x = clampNeon(x, 15.f);
++	const int32_t i = static_cast<int32_t>(x + 16.f) - 16;
++	const float f = x - static_cast<float>(i);
++	const float p = 1.f + f * (0.69314718f + f * (0.2402265f + f * (0.05550411f + f * 0.009618129f)));
++	union {
++		float f;
++		int32_t i;
++	} u{p};
++	u.i += i << 23;
++	return u.f;
++}
++
++/// The mixer's hiss, which the ring starts from: a tiny kick at the start of each buffer
++[[gnu::always_inline]] inline float hiss(uint32_t& seed) {
++	seed ^= seed << 13;
++	seed ^= seed >> 17;
++	seed ^= seed << 5;
++	return static_cast<float>(static_cast<int32_t>(seed)) * (2e-4f / 2147483648.f);
++}
++
++struct Pair {
++	float top, invTop, restBias;
++};
++
++/// One sample through the ladder: the input pair's loop solved by one Newton step from the last sample's answer (its
++/// slope taken as at the centre, so a hard driven pair settles over a few samples instead of overshooting)
++[[gnu::always_inline]] inline float tick(float x, BroogFilter::State& st, float g, float k, float inv, const Pair& p) {
++	const float h = 1.f - g;
++	const float g2 = g * g;
++	const float g4 = g2 * g2;
++	const float rest = h * (g * (g * (g * st.s[0] + st.s[1]) + st.s[2]) + st.s[3]);
++	const float q = k * g4;
++	const float v = x - k * rest + kBias;
++	const float t = p.top * pairTanh((v - q * st.u) * p.invTop) - p.restBias;
++	float y = st.u - (st.u - t) * inv;
++	st.u = y;
++	for (float& s : st.s) {
++		const float d = (y - s) * g;
++		const float o = d + s;
++		s = o + d;
++		y = o;
++	}
++	return y;
++}
++
++} // namespace
++
++struct BroogFilter::Run {
++	Coefs c;
++	Coefs d; ///< A sample's step
++	Pair pair;
++	float inGain, outGain;
++	const float* fm; ///< FILTER MOD's octaves, or nullptr
++	float w;
++};
++
++q31_t BroogFilter::setConfig(q31_t frequency, q31_t resonance, FilterMode mode, q31_t morph, q31_t filterGain) {
++	(void)mode;
++	if (cached_ && frequency == lastFrequency_ && resonance == lastResonance_ && morph == lastMorph_) {
++		from_ = to_;
++		return filterGain;
++	}
++	cached_ = true;
++	lastFrequency_ = frequency;
++	lastResonance_ = resonance;
++	lastMorph_ = morph;
++
++	// The Deluge's cutoff as tan(pi fc / fs), 1 = 2^28, as its ladders take it: where this one rings
++	const float tanned =
++	    std::max(static_cast<float>(instantTan(lshiftAndSaturate<5>(frequency))) * (1.f / 268435456.f), 1e-5f);
++	const float w0 = atanSmall(tanned);
++	const float log2Hz = log2f(w0 * (kRate / kPi));
++
++	// EMPHASIS: the loop gain at this cutoff, between the fitted ones
++	const float e = std::clamp(static_cast<float>(resonance) * (1.f / 536870912.f), 0.f, 1.f);
++	const float at = e * (kEmphasisPoints - 1);
++	const int32_t ei = std::min<int32_t>(static_cast<int32_t>(at), kEmphasisPoints - 2);
++	const float ef = at - static_cast<float>(ei);
++	const float k0 = interp(kLoopAtLog2, kLoop[0], log2Hz);
++	const float k =
++	    interp(kLoopAtLog2, kLoop[ei], log2Hz) * (1.f - ef) + interp(kLoopAtLog2, kLoop[ei + 1], log2Hz) * ef;
++	const float corner = kCornerShare[ei] * (1.f - ef) + kCornerShare[ei + 1] * ef;
++	// The ladder's own corner: above the ring's pitch until it rings, then the ring raised a hair
++	const float octaves =
++	    interp(kCornerAt, kCorner, log2Hz) * corner + interp(kRaiseAt, kRaise, log2Hz) * (1.f - corner);
++	w_ = w0 * exp2f(octaves);
++	const float g = stageGain(w_);
++	const float g2 = g * g;
++	to_ = {g, k, 1.f / (1.f + k * g2 * g2)};
++	if (!primed_) {
++		from_ = to_;
++		primed_ = true;
++	}
++
++	// DRIVE (the morph knob, 0 to 1): up to 24 dB into the pair, its limit lowered as the circuit's every stage holds
++	// a driven input; ringing, the limit raised for the ring's level. About a third of it taken back off after, so it
++	// grows louder as it saturates.
++	const float drive = std::clamp(static_cast<float>(morph) * (1.f / 2147483648.f), 0.f, 1.f);
++	const float gain = exp2f(4.f * drive);
++	const float lift = 1.f + (1.f - corner) * (interp(kRingAt, kRingLevel, log2Hz) - 1.f);
++	top_ = std::min(exp2f(4.f * drive * kDriveCeiling), 1.f) * lift;
++	invTop_ = 1.f / top_;
++	restBias_ = top_ * pairTanh(kBias * invTop_);
++	inGain_ = kPairDrive * gain / kUnit;
++	// The open ladder's passband (the pair's slope at its bias over 1 + its loop at no emphasis), brought to 1, and the
++	// circuit's own droop at the lowest cutoffs
++	const float b = kBias * invTop_;
++	const float slope = 1.f - (b * b); // tanh's slope near its centre, near enough
++	const float pass = exp2f(interp(kPassAt, kPassDb, log2Hz) * (3.3219281f / 20.f));
++	outGain_ = (kUnit / 2147483648.f) * (1.f + slope * k0) / (kPairDrive * slope) * pass * exp2f(-1.4f * drive);
++	return filterGain;
++}
++
++BroogFilter::Run BroogFilter::runFor(int32_t numSamples) {
++	Run run{};
++	const float inv = (numSamples > 0) ? 1.f / static_cast<float>(numSamples) : 0.f;
++	run.c = from_;
++	run.d = {(to_.g - from_.g) * inv, (to_.k - from_.k) * inv, (to_.inv - from_.inv) * inv};
++	run.pair = {top_, invTop_, restBias_};
++	run.inGain = inGain_;
++	run.outGain = outGain_;
++	run.w = w_;
++	// A BROOG voice's FILTER MOD, if its engine left any for this buffer
++	auto& fm = drum_synth::broog::filterFm;
++	run.fm = (fm.numSamples >= numSamples && numSamples > 0) ? fm.octaves.data() : nullptr;
++	fm.numSamples = 0;
++	return run;
++}
++
++void BroogFilter::done() {
++	from_ = to_;
++}
++
++namespace {
++/// The ramped coefficients a sample on
++[[gnu::always_inline]] inline void ramp(BroogFilter::Coefs& c, const BroogFilter::Coefs& d) {
++	c.g += d.g;
++	c.k += d.k;
++	c.inv += d.inv;
++}
++/// With FILTER MOD: the corner moved by this sample's octaves
++[[gnu::always_inline]] inline BroogFilter::Coefs modulated(const BroogFilter::Coefs& c, float w, float octaves) {
++	const float g = stageGain(w * exp2Fast(octaves));
++	const float g2 = g * g;
++	return {g, c.k, 1.f / (1.f + c.k * g2 * g2)};
++}
++} // namespace
++
++// Each loop works on local copies of the state and coefficients, kept in registers. FILTER MOD gets loops of its own,
++// so the plain ones carry nothing of it.
++
++void BroogFilter::doFilter(q31_t* startSample, q31_t* endSample, int32_t sampleIncrement) {
++	const int32_t n = static_cast<int32_t>((endSample - startSample + sampleIncrement - 1) / sampleIncrement);
++	if (n <= 0) {
++		return;
++	}
++	Run run = runFor(n);
++	State st = l;
++	Coefs c = run.c;
++	*startSample = add_saturate(*startSample, static_cast<q31_t>(hiss(seed_) / run.inGain));
++	if (run.fm == nullptr) {
++		for (q31_t* s = startSample; s < endSample; s += sampleIncrement) {
++			ramp(c, run.d);
++			*s = q31_from_float(tick(static_cast<float>(*s) * run.inGain, st, c.g, c.k, c.inv, run.pair) * run.outGain);
++		}
++	}
++	else {
++		const float* fm = run.fm;
++		for (q31_t* s = startSample; s < endSample; s += sampleIncrement) {
++			ramp(c, run.d);
++			const Coefs m = modulated(c, run.w, *fm++);
++			*s = q31_from_float(tick(static_cast<float>(*s) * run.inGain, st, m.g, m.k, m.inv, run.pair) * run.outGain);
++		}
++	}
++	l = st;
++	done();
++}
++
++void BroogFilter::doFilterStereo(q31_t* startSample, q31_t* endSample) {
++	const int32_t n = static_cast<int32_t>((endSample - startSample) >> 1);
++	if (n <= 0) {
++		return;
++	}
++	Run run = runFor(n);
++	State sl = l;
++	State sr = r;
++	Coefs c = run.c;
++	const q31_t kick = static_cast<q31_t>(hiss(seed_) / run.inGain);
++	startSample[0] = add_saturate(startSample[0], kick);
++	startSample[1] = add_saturate(startSample[1], -kick);
++	const float* fm = run.fm;
++	for (q31_t* s = startSample; s < endSample; s += 2) {
++		ramp(c, run.d);
++		const Coefs m = (fm != nullptr) ? modulated(c, run.w, *fm++) : c;
++		s[0] = q31_from_float(tick(static_cast<float>(s[0]) * run.inGain, sl, m.g, m.k, m.inv, run.pair) * run.outGain);
++		s[1] = q31_from_float(tick(static_cast<float>(s[1]) * run.inGain, sr, m.g, m.k, m.inv, run.pair) * run.outGain);
++	}
++	l = sl;
++	r = sr;
++	done();
++}
++
++void BroogFilter::doFilterFeedback(q31_t* startSample, q31_t* endSample, int32_t sampleIncrement, FeedbackChannel& fb,
++                                   q31_t gain) {
++	const int32_t n = static_cast<int32_t>((endSample - startSample + sampleIncrement - 1) / sampleIncrement);
++	if (n <= 0) {
++		return;
++	}
++	Run run = runFor(n);
++	State st = l;
++	Coefs c = run.c;
++	*startSample = add_saturate(*startSample, static_cast<q31_t>(hiss(seed_) / run.inGain));
++	const float* fm = run.fm;
++	feedbackLoopMono(startSample, endSample, sampleIncrement, fb, gain, [&](q31_t in) {
++		ramp(c, run.d);
++		const Coefs m = (fm != nullptr) ? modulated(c, run.w, *fm++) : c;
++		return q31_from_float(tick(static_cast<float>(in) * run.inGain, st, m.g, m.k, m.inv, run.pair) * run.outGain);
++	});
++	l = st;
++	done();
++}
++
++void BroogFilter::doFilterStereoFeedback(q31_t* startSample, q31_t* endSample, FeedbackChannel& fbL,
++                                         FeedbackChannel& fbR, q31_t gain) {
++	const int32_t n = static_cast<int32_t>((endSample - startSample) >> 1);
++	if (n <= 0) {
++		return;
++	}
++	Run run = runFor(n);
++	State sl = l;
++	State sr = r;
++	Coefs c = run.c;
++	Coefs m = c;
++	const float* fm = run.fm;
++	const q31_t kick = static_cast<q31_t>(hiss(seed_) / run.inGain);
++	startSample[0] = add_saturate(startSample[0], kick);
++	startSample[1] = add_saturate(startSample[1], -kick);
++	feedbackLoopStereo(
++	    startSample, endSample, fbL, fbR, gain,
++	    [&](q31_t in) {
++		    ramp(c, run.d); // left runs first on each sample, right uses the same coefficients
++		    m = (fm != nullptr) ? modulated(c, run.w, *fm++) : c;
++		    return q31_from_float(tick(static_cast<float>(in) * run.inGain, sl, m.g, m.k, m.inv, run.pair)
++		                          * run.outGain);
++	    },
++	    [&](q31_t in) {
++		    return q31_from_float(tick(static_cast<float>(in) * run.inGain, sr, m.g, m.k, m.inv, run.pair)
++		                          * run.outGain);
++	    });
++	l = sl;
++	r = sr;
++	done();
++}
++
++} // namespace deluge::dsp::filter
+diff --git a/src/deluge/dsp/filter/broog.h b/src/deluge/dsp/filter/broog.h
+new file mode 100644
+index 000000000..e5e4363e2
+--- /dev/null
++++ b/src/deluge/dsp/filter/broog.h
+@@ -0,0 +1,73 @@
++/*
++ * BROOG filter: the transistor ladder of a 1970s three oscillator monosynth, after Idle Foundry's CA-72, in the
++ * Deluge's LPF list.
++ *
++ * Portions Copyright (C) 2026 Idle Foundry Ltd. (CA-72, GPL-3.0-or-later): the input pair and its bias, the emphasis
++ * law, the corner, the passband and the ring's level, from its light voice (crates/ca72/src/light.rs), fitted there to
++ * its circuit model of the instrument.
++ * Deluge integration Copyright © 2026 the Deluge community.
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ *
++ * This is a modified version: four TPT one-pole stages with the input pair's tanh around them, at 1x (CA-72 runs it
++ * at 8x), the loop solved by one Newton step from the last sample's answer; the Deluge's cutoff, resonance and drive.
++ * Not affiliated with or endorsed by Idle Foundry or Moog Music.
++ */
++
++#pragma once
++
++#include "dsp/filter/filter.h"
++#include "util/fixedpoint.h"
++
++namespace deluge::dsp::filter {
++
++/// The ladder. Its cutoff is where it rings; emphasis past about 37 of 50 rings it, the bass falling as it rises, as
++/// the instrument's does. Morph is drive, up to 24 dB into the input pair. A BROOG voice's FILTER MOD comes in a
++/// sample at a time (see drum_synth::broog::FilterFm). Runs in float, a full sawtooth at VOLUME 10 being 2^27.
++class BroogFilter : public Filter<BroogFilter> {
++public:
++	BroogFilter() = default;
++	q31_t setConfig(q31_t frequency, q31_t resonance, FilterMode mode, q31_t morph, q31_t filterGain);
++	void doFilter(q31_t* startSample, q31_t* endSample, int32_t sampleIncrement);
++	void doFilterStereo(q31_t* startSample, q31_t* endSample);
++	void doFilterFeedback(q31_t* startSample, q31_t* endSample, int32_t sampleIncrement, FeedbackChannel& fb,
++	                      q31_t gain);
++	void doFilterStereoFeedback(q31_t* startSample, q31_t* endSample, FeedbackChannel& fbL, FeedbackChannel& fbR,
++	                            q31_t gain);
++	void resetFilter() {
++		l = {};
++		r = {};
++		seed_ = 0x6869'7373u;
++		primed_ = false;
++		cached_ = false;
++	}
++
++	/// One channel's ladder
++	struct State {
++		float s[4];
++		float u; ///< The input pair's last output: where the next sample's Newton step starts
++	};
++	/// The coefficients, stepping across a buffer
++	struct Coefs {
++		float g, k, inv; ///< Stage gain, loop gain, the Newton step's 1 / (1 + k g^4)
++	};
++
++private:
++	struct Run;
++	[[nodiscard]] Run runFor(int32_t numSamples);
++	void done();
++
++	State l{};
++	State r{};
++	Coefs from_{};                                    ///< Where the last buffer ended
++	Coefs to_{};                                      ///< Where this one ends
++	float w_ = 0.f;                                   ///< This buffer's ladder corner, pi f / fs, for FILTER MOD
++	float top_ = 1.f, invTop_ = 1.f, restBias_ = 0.f; ///< The input pair's limit (DRIVE and the ring's lift)
++	float inGain_ = 0.f;                              ///< q31 to the pair's units, with DRIVE
++	float outGain_ = 0.f; ///< Back to q31 (as q31_from_float takes it), the passband at no emphasis brought to 1
++	uint32_t seed_ = 0x6869'7373u; ///< The mixer's hiss, which the ring starts from
++	bool primed_ = false;
++	bool cached_ = false;
++	q31_t lastFrequency_ = 0, lastResonance_ = 0, lastMorph_ = 0;
++};
++
++} // namespace deluge::dsp::filter
 diff --git a/src/deluge/dsp/filter/brophet.cpp b/src/deluge/dsp/filter/brophet.cpp
 new file mode 100644
 index 000000000..a0d2bd9b0
@@ -16542,10 +18029,10 @@ index 1011b6bed..9115eee05 100644
  	 * reset the internal filter state to avoid clicks and pops
  	 * All zeroes must be a valid reset state as the filter data will be zeroed by the filterset
 diff --git a/src/deluge/dsp/filter/filter_set.cpp b/src/deluge/dsp/filter/filter_set.cpp
-index 5c972a78c..84652fb76 100644
+index 5c972a78c..8a5e4bfc6 100644
 --- a/src/deluge/dsp/filter/filter_set.cpp
 +++ b/src/deluge/dsp/filter/filter_set.cpp
-@@ -23,63 +23,153 @@ namespace deluge::dsp::filter {
+@@ -23,63 +23,169 @@ namespace deluge::dsp::filter {
  
  q31_t tempRenderBuffer[SSI_TX_BUFFER_NUM_SAMPLES * 2]; // * 2 to accomodate stereo samples
  
@@ -16619,6 +18106,14 @@ index 5c972a78c..84652fb76 100644
 +				lpfilter.bruno106.filterMono(startSample, endSample, sampleIncrement);
 +			}
 +		}
++		else if (lpfMode_ == FilterMode::BROOG) {
++			if (feedback) {
++				lpfilter.broog.filterMonoFeedback(startSample, endSample, sampleIncrement, feedbackL_, feedback);
++			}
++			else {
++				lpfilter.broog.filterMono(startSample, endSample, sampleIncrement);
++			}
++		}
 +		else if ((lpfMode_ == FilterMode::SVF_BAND) || (lpfMode_ == FilterMode::SVF_NOTCH)) {
 +			if (feedback) {
 +				lpfilter.svf.filterMonoFeedback(startSample, endSample, sampleIncrement, feedbackL_, feedback);
@@ -16659,6 +18154,14 @@ index 5c972a78c..84652fb76 100644
 +			}
 +			else {
 +				lpfilter.bruno106.filterStereo(startSample, endSample);
++			}
++		}
++		else if (lpfMode_ == FilterMode::BROOG) {
++			if (feedback) {
++				lpfilter.broog.filterStereoFeedback(startSample, endSample, feedbackL_, feedbackR_, feedback);
++			}
++			else {
++				lpfilter.broog.filterStereo(startSample, endSample);
 +			}
 +		}
 +		else if ((lpfMode_ == FilterMode::SVF_BAND) || (lpfMode_ == FilterMode::SVF_NOTCH)) {
@@ -16720,7 +18223,7 @@ index 5c972a78c..84652fb76 100644
  
  		break;
  
-@@ -89,8 +179,8 @@ q31_t tempRenderBuffer[SSI_TX_BUFFER_NUM_SAMPLES * 2]; // * 2 to accomodate ster
+@@ -89,8 +195,8 @@ q31_t tempRenderBuffer[SSI_TX_BUFFER_NUM_SAMPLES * 2]; // * 2 to accomodate ster
  		int32_t length = endSample - startSample;
  		memcpy(tempRenderBuffer, startSample, length * sizeof(q31_t));
  
@@ -16731,7 +18234,7 @@ index 5c972a78c..84652fb76 100644
  
  		for (int i = 0; i < length; i++) {
  			startSample[i] += tempRenderBuffer[i];
-@@ -99,21 +189,41 @@ q31_t tempRenderBuffer[SSI_TX_BUFFER_NUM_SAMPLES * 2]; // * 2 to accomodate ster
+@@ -99,21 +205,41 @@ q31_t tempRenderBuffer[SSI_TX_BUFFER_NUM_SAMPLES * 2]; // * 2 to accomodate ster
  	}
  }
  // expects to receive an interleaved stereo stream
@@ -16779,7 +18282,7 @@ index 5c972a78c..84652fb76 100644
  
  		break;
  	case FilterRoute::PARALLEL:
-@@ -121,9 +231,9 @@ q31_t tempRenderBuffer[SSI_TX_BUFFER_NUM_SAMPLES * 2]; // * 2 to accomodate ster
+@@ -121,9 +247,9 @@ q31_t tempRenderBuffer[SSI_TX_BUFFER_NUM_SAMPLES * 2]; // * 2 to accomodate ster
  
  		memcpy(tempRenderBuffer, startSample, length * sizeof(q31_t));
  
@@ -16791,7 +18294,7 @@ index 5c972a78c..84652fb76 100644
  
  		for (int i = 0; i < length; i++) {
  			startSample[i] += tempRenderBuffer[i];
-@@ -145,14 +255,28 @@ int32_t FilterSet::setConfig(q31_t lpfFrequency, q31_t lpfResonance, FilterMode
+@@ -145,14 +271,35 @@ int32_t FilterSet::setConfig(q31_t lpfFrequency, q31_t lpfResonance, FilterMode
  	hpfResonance = (hpfResonance >> 21) << 21;
  
  	if (LPFOn) {
@@ -16809,6 +18312,12 @@ index 5c972a78c..84652fb76 100644
 +			}
 +			filterGain = lpfilter.bruno106.configure(lpfFrequency, lpfResonance, lpfMode_, lpfMorph, filterGain);
 +		}
++		else if (lpfMode_ == FilterMode::BROOG) {
++			if (lastLPFMode_ != FilterMode::BROOG) {
++				lpfilter.broog.reset(lastLPFMode_ == FilterMode::OFF);
++			}
++			filterGain = lpfilter.broog.configure(lpfFrequency, lpfResonance, lpfMode_, lpfMorph, filterGain);
++		}
 +		else if ((lpfMode_ == FilterMode::SVF_BAND) || (lpfMode_ == FilterMode::SVF_NOTCH)) {
  			if (SpecificFilter(lastLPFMode_).getFamily() != FilterFamily::SVF) {
  				lpfilter.svf.reset(lastLPFMode_ == FilterMode::OFF);
@@ -16818,33 +18327,36 @@ index 5c972a78c..84652fb76 100644
  		else {
 -			if (SpecificFilter(lastLPFMode_).getFamily() != FilterFamily::LP_LADDER) {
 +			if (SpecificFilter(lastLPFMode_).getFamily() != FilterFamily::LP_LADDER
-+			    || lastLPFMode_ == FilterMode::BROPHET || lastLPFMode_ == FilterMode::BRUNO106) {
++			    || lastLPFMode_ == FilterMode::BROPHET || lastLPFMode_ == FilterMode::BRUNO106
++			    || lastLPFMode_ == FilterMode::BROOG) {
  				lpfilter.ladder.reset(lastLPFMode_ == FilterMode::OFF);
  			}
  			filterGain = lpfilter.ladder.configure(lpfFrequency, lpfResonance, lpfMode_, lpfMorph, filterGain);
 diff --git a/src/deluge/dsp/filter/filter_set.h b/src/deluge/dsp/filter/filter_set.h
-index 34c70810a..82d642e80 100644
+index 34c70810a..541215ac1 100644
 --- a/src/deluge/dsp/filter/filter_set.h
 +++ b/src/deluge/dsp/filter/filter_set.h
-@@ -18,6 +18,8 @@
+@@ -18,6 +18,9 @@
  #pragma once
  
  #include "definitions_cxx.hpp"
++#include "dsp/filter/broog.h"
 +#include "dsp/filter/brophet.h"
 +#include "dsp/filter/bruno106.h"
  #include "dsp/filter/hpladder.h"
  #include "dsp/filter/lpladder.h"
  #include "dsp/filter/svf.h"
-@@ -32,6 +34,8 @@ namespace deluge::dsp::filter {
+@@ -32,6 +35,9 @@ namespace deluge::dsp::filter {
  union LowPass {
  	LpLadderFilter ladder;
  	SVFilter svf;
 +	BrophetFilter brophet;
 +	Bruno106Filter bruno106;
++	BroogFilter broog;
  	LowPass() {}
  };
  
-@@ -50,10 +54,13 @@ public:
+@@ -50,10 +56,13 @@ public:
  	                  q31_t hpfResonance, FilterMode hpfmode, q31_t hpfMorph, q31_t filterGain, FilterRoute routing,
  	                  bool adjustVolumeForHPFResonance, q31_t* overallOscAmplitude);
  
@@ -16860,7 +18372,7 @@ index 34c70810a..82d642e80 100644
  
  	// used to check whether the filter is used at all
  	inline bool isLPFOn() { return LPFOn; }
-@@ -67,10 +74,11 @@ private:
+@@ -67,10 +76,11 @@ private:
  	FilterMode lastHPFMode_;
  	FilterRoute routing_;
  
@@ -16876,7 +18388,7 @@ index 34c70810a..82d642e80 100644
  
  	// all filters share a state. This is fine since they just hold plain data and initialization is handled by
  	// reset/configure calls.  This is faster than using a variant at the cost of not throwing on incorrect access.
-@@ -81,5 +89,9 @@ private:
+@@ -81,5 +91,9 @@ private:
  
  	bool LPFOn;
  	bool HPFOn;
@@ -20180,10 +21692,10 @@ index 000000000..9872e7267
 +} // namespace deluge::gui::context_menu
 diff --git a/src/deluge/gui/context_menu/synth_instrument.cpp b/src/deluge/gui/context_menu/synth_instrument.cpp
 new file mode 100644
-index 000000000..4bf98cf9f
+index 000000000..3caa2de79
 --- /dev/null
 +++ b/src/deluge/gui/context_menu/synth_instrument.cpp
-@@ -0,0 +1,522 @@
+@@ -0,0 +1,528 @@
 +/*
 + * Copyright © 2026 the Deluge community.
 + *
@@ -20290,6 +21802,8 @@ index 000000000..4bf98cf9f
 +	                     && dsp::drum_synth::isBrophet(synth->sources[0].drumPatch().engine());
 +	const bool bruno106 = synth->sources[0].oscType == OscType::DRUM_SYNTH
 +	                      && dsp::drum_synth::isBruno106(synth->sources[0].drumPatch().engine());
++	const bool broog = synth->sources[0].oscType == OscType::DRUM_SYNTH
++	                   && dsp::drum_synth::isBroog(synth->sources[0].drumPatch().engine());
 +	const bool wavetable =
 +	    synth->getSynthMode() == SynthMode::SUBTRACTIVE
 +	    && (synth->sources[0].oscType == OscType::WAVETABLE || synth->sources[1].oscType == OscType::WAVETABLE);
@@ -20301,9 +21815,10 @@ index 000000000..4bf98cf9f
 +		if (rings      ? type.rings
 +		    : brophet  ? type.brophet
 +		    : bruno106 ? type.bruno106
++		    : broog    ? type.broog
 +		    : dx       ? type.dx
-+		         : (!type.dx && !type.rings && !type.brophet && !type.bruno106 && type.mode == synth->getSynthMode()
-+		            && type.wavetable == wavetable)) {
++		               : (!type.dx && !type.rings && !type.brophet && !type.bruno106 && !type.broog
++                    && type.mode == synth->getSynthMode() && type.wavetable == wavetable)) {
 +			return i;
 +		}
 +	}
@@ -20394,9 +21909,12 @@ index 000000000..4bf98cf9f
 +	else if (synthType.mode != synth->getSynthMode()) {
 +		synth->setSynthMode(synthType.mode, currentSong);
 +	}
-+	if (synthType.rings || synthType.brophet || synthType.bruno106) {
++	if (synthType.rings || synthType.brophet || synthType.bruno106 || synthType.broog) {
 +		using dsp::drum_synth::Engine;
-+		const Engine engine = synthType.rings ? Engine::RINGS : synthType.brophet ? Engine::BROPHET : Engine::BRUNO106;
++		const Engine engine = synthType.rings     ? Engine::RINGS
++		                      : synthType.brophet ? Engine::BROPHET
++		                      : synthType.broog   ? Engine::BROOG
++		                                          : Engine::BRUNO106;
 +		// The engine is set up as SYNTH MODE sets it, which goes through the sound editor's sound
 +		if (soundEditor.setup(clip, &synthModeMenu, 0)) {
 +			gui::menu_item::drum_synth::setDrumEngine(engine, 0, true);
@@ -20809,7 +22327,7 @@ index 000000000..2ddbac357
 +extern SynthCategoryMenu synthCategoryMenu;
 +} // namespace deluge::gui::context_menu
 diff --git a/src/deluge/gui/l10n/english.json b/src/deluge/gui/l10n/english.json
-index 683a26648..e235574b2 100644
+index 683a26648..aead706cd 100644
 --- a/src/deluge/gui/l10n/english.json
 +++ b/src/deluge/gui/l10n/english.json
 @@ -47,6 +47,8 @@
@@ -21111,7 +22629,7 @@ index 683a26648..e235574b2 100644
      "STRING_FOR_MOD_MATRIX": "Mod matrix",
      "STRING_FOR_CHECKSUM_FAIL": "Checksum fail",
      "STRING_FOR_WRONG_SIZE": "Wrong size?",
-@@ -997,9 +1233,155 @@
+@@ -997,9 +1233,197 @@
      "STRING_FOR_DEFAULT_CLIP_TYPE": "Clip Type",
      "STRING_FOR_DEFAULT_NEW_CLIP_TYPE": "New Clip Type",
      "STRING_FOR_DEFAULT_USE_LAST_CLIP_TYPE": "Use Last Clip Type",
@@ -21206,6 +22724,48 @@ index 683a26648..e235574b2 100644
 +    "STRING_FOR_BRUNO_HPF_FLAT": "Flat",
 +    "STRING_FOR_BRUNO_HPF_236": "236 Hz",
 +    "STRING_FOR_BRUNO_HPF_754": "754 Hz",
++    "STRING_FOR_BROOG": "BROOG",
++    "STRING_FOR_BROOG_FILTER": "Broog",
++    "STRING_FOR_SYNTH_TYPE_BROOG": "Broog",
++    "STRING_FOR_BROOG_WAVE1": "Osc 1 wave",
++    "STRING_FOR_BROOG_WAVE2": "Osc 2 wave",
++    "STRING_FOR_BROOG_WAVE3": "Osc 3 wave",
++    "STRING_FOR_BROOG_RANGE1": "Osc 1 range",
++    "STRING_FOR_BROOG_RANGE2": "Osc 2 range",
++    "STRING_FOR_BROOG_RANGE3": "Osc 3 range",
++    "STRING_FOR_BROOG_FREQ2": "Osc 2 freq",
++    "STRING_FOR_BROOG_FREQ3": "Osc 3 freq",
++    "STRING_FOR_BROOG_MIX1": "Osc 1 level",
++    "STRING_FOR_BROOG_MIX2": "Osc 2 level",
++    "STRING_FOR_BROOG_MIX3": "Osc 3 level",
++    "STRING_FOR_BROOG_NOISE": "Noise level",
++    "STRING_FOR_BROOG_NOISE_COLOUR": "Noise colour",
++    "STRING_FOR_BROOG_OSC3_KEYS": "Osc 3 keys",
++    "STRING_FOR_BROOG_MOD_MIX": "Mod mix",
++    "STRING_FOR_BROOG_MOD_AMOUNT": "Mod amount",
++    "STRING_FOR_BROOG_OSC_MOD": "Osc mod",
++    "STRING_FOR_BROOG_FILTER_MOD": "Filter mod",
++    "STRING_FOR_BROOG_SLOP": "Slop",
++    "STRING_FOR_BROOG_FM": "FM 3>1",
++    "STRING_FOR_BROOG_SYNC": "Sync 2>1",
++    "STRING_FOR_BROOG_TRI_SHORT": "Tri",
++    "STRING_FOR_BROOG_SHARK": "Shark tooth",
++    "STRING_FOR_BROOG_SHARK_SHORT": "Shark",
++    "STRING_FOR_BROOG_REVERSE": "Reverse saw",
++    "STRING_FOR_BROOG_REVERSE_SHORT": "Rev saw",
++    "STRING_FOR_BROOG_SQUARE_SHORT": "Square",
++    "STRING_FOR_BROOG_WIDE": "Wide pulse",
++    "STRING_FOR_BROOG_WIDE_SHORT": "Wide",
++    "STRING_FOR_BROOG_NARROW": "Narrow pulse",
++    "STRING_FOR_BROOG_NARROW_SHORT": "Narrow",
++    "STRING_FOR_BROOG_LO": "Lo",
++    "STRING_FOR_BROOG_32": "32'",
++    "STRING_FOR_BROOG_16": "16'",
++    "STRING_FOR_BROOG_8": "8'",
++    "STRING_FOR_BROOG_4": "4'",
++    "STRING_FOR_BROOG_2": "2'",
++    "STRING_FOR_BROOG_WHITE": "White",
++    "STRING_FOR_BROOG_PINK": "Pink",
 +    "STRING_FOR_VOICE_SPREAD": "Pan spread",
 +    "STRING_FOR_VOICE_SPREAD_SHORT": "PSPR",
 +    "STRING_FOR_VOICE_SPREAD_MODE": "Spread mode",
@@ -21332,7 +22892,7 @@ index 000000000..87187d520
 +
 +} // namespace deluge::l10n
 diff --git a/src/deluge/gui/l10n/g_english.cpp b/src/deluge/gui/l10n/g_english.cpp
-index 0032e81ac..6517ec956 100644
+index 0032e81ac..20f0693c8 100644
 --- a/src/deluge/gui/l10n/g_english.cpp
 +++ b/src/deluge/gui/l10n/g_english.cpp
 @@ -60,6 +60,8 @@ PLACE_SDRAM_DATA Language english{
@@ -21634,7 +23194,7 @@ index 0032e81ac..6517ec956 100644
          {STRING_FOR_MOD_MATRIX, "Mod matrix"},
          {STRING_FOR_CHECKSUM_FAIL, "Checksum fail"},
          {STRING_FOR_WRONG_SIZE, "Wrong size?"},
-@@ -1010,10 +1246,156 @@ PLACE_SDRAM_DATA Language english{
+@@ -1010,10 +1246,198 @@ PLACE_SDRAM_DATA Language english{
          {STRING_FOR_DEFAULT_CLIP_TYPE, "Clip Type"},
          {STRING_FOR_DEFAULT_NEW_CLIP_TYPE, "New Clip Type"},
          {STRING_FOR_DEFAULT_USE_LAST_CLIP_TYPE, "Use Last Clip Type"},
@@ -21728,6 +23288,48 @@ index 0032e81ac..6517ec956 100644
 +        {STRING_FOR_BRUNO_HPF_FLAT, "Flat"},
 +        {STRING_FOR_BRUNO_HPF_236, "236 Hz"},
 +        {STRING_FOR_BRUNO_HPF_754, "754 Hz"},
++        {STRING_FOR_BROOG, "BROOG"},
++        {STRING_FOR_BROOG_FILTER, "Broog"},
++        {STRING_FOR_SYNTH_TYPE_BROOG, "Broog"},
++        {STRING_FOR_BROOG_WAVE1, "Osc 1 wave"},
++        {STRING_FOR_BROOG_WAVE2, "Osc 2 wave"},
++        {STRING_FOR_BROOG_WAVE3, "Osc 3 wave"},
++        {STRING_FOR_BROOG_RANGE1, "Osc 1 range"},
++        {STRING_FOR_BROOG_RANGE2, "Osc 2 range"},
++        {STRING_FOR_BROOG_RANGE3, "Osc 3 range"},
++        {STRING_FOR_BROOG_FREQ2, "Osc 2 freq"},
++        {STRING_FOR_BROOG_FREQ3, "Osc 3 freq"},
++        {STRING_FOR_BROOG_MIX1, "Osc 1 level"},
++        {STRING_FOR_BROOG_MIX2, "Osc 2 level"},
++        {STRING_FOR_BROOG_MIX3, "Osc 3 level"},
++        {STRING_FOR_BROOG_NOISE, "Noise level"},
++        {STRING_FOR_BROOG_NOISE_COLOUR, "Noise colour"},
++        {STRING_FOR_BROOG_OSC3_KEYS, "Osc 3 keys"},
++        {STRING_FOR_BROOG_MOD_MIX, "Mod mix"},
++        {STRING_FOR_BROOG_MOD_AMOUNT, "Mod amount"},
++        {STRING_FOR_BROOG_OSC_MOD, "Osc mod"},
++        {STRING_FOR_BROOG_FILTER_MOD, "Filter mod"},
++        {STRING_FOR_BROOG_SLOP, "Slop"},
++        {STRING_FOR_BROOG_FM, "FM 3>1"},
++        {STRING_FOR_BROOG_SYNC, "Sync 2>1"},
++        {STRING_FOR_BROOG_TRI_SHORT, "Tri"},
++        {STRING_FOR_BROOG_SHARK, "Shark tooth"},
++        {STRING_FOR_BROOG_SHARK_SHORT, "Shark"},
++        {STRING_FOR_BROOG_REVERSE, "Reverse saw"},
++        {STRING_FOR_BROOG_REVERSE_SHORT, "Rev saw"},
++        {STRING_FOR_BROOG_SQUARE_SHORT, "Square"},
++        {STRING_FOR_BROOG_WIDE, "Wide pulse"},
++        {STRING_FOR_BROOG_WIDE_SHORT, "Wide"},
++        {STRING_FOR_BROOG_NARROW, "Narrow pulse"},
++        {STRING_FOR_BROOG_NARROW_SHORT, "Narrow"},
++        {STRING_FOR_BROOG_LO, "Lo"},
++        {STRING_FOR_BROOG_32, "32'"},
++        {STRING_FOR_BROOG_16, "16'"},
++        {STRING_FOR_BROOG_8, "8'"},
++        {STRING_FOR_BROOG_4, "4'"},
++        {STRING_FOR_BROOG_2, "2'"},
++        {STRING_FOR_BROOG_WHITE, "White"},
++        {STRING_FOR_BROOG_PINK, "Pink"},
 +        {STRING_FOR_VOICE_SPREAD, "Pan spread"},
 +        {STRING_FOR_VOICE_SPREAD_SHORT, "PSPR"},
 +        {STRING_FOR_VOICE_SPREAD_MODE, "Spread mode"},
@@ -21792,7 +23394,7 @@ index 0032e81ac..6517ec956 100644
  };
  } // namespace deluge::l10n::built_in
 diff --git a/src/deluge/gui/l10n/g_seven_segment.cpp b/src/deluge/gui/l10n/g_seven_segment.cpp
-index 2024bd2f7..0a41d5420 100644
+index 2024bd2f7..8227dd880 100644
 --- a/src/deluge/gui/l10n/g_seven_segment.cpp
 +++ b/src/deluge/gui/l10n/g_seven_segment.cpp
 @@ -323,6 +323,58 @@ PLACE_SDRAM_DATA Language seven_segment{
@@ -22052,7 +23654,7 @@ index 2024bd2f7..0a41d5420 100644
          {STRING_FOR_LOOP_TOO_SHORT, "CANT"},
          {STRING_FOR_LOOP_HALVED, "HALF"},
          {STRING_FOR_LOOP_TOO_LONG, "CANT"},
-@@ -563,8 +792,154 @@ PLACE_SDRAM_DATA Language seven_segment{
+@@ -563,8 +792,196 @@ PLACE_SDRAM_DATA Language seven_segment{
          {STRING_FOR_NOTE_ROW_EDITOR_FILL, "FILL"},
          {STRING_FOR_DEFAULT_NEW_CLIP_TYPE, "TYPE"},
          {STRING_FOR_DEFAULT_USE_LAST_CLIP_TYPE, "LAST"},
@@ -22144,6 +23746,48 @@ index 2024bd2f7..0a41d5420 100644
 +        {STRING_FOR_BRUNO_HPF_FLAT, "FLAT"},
 +        {STRING_FOR_BRUNO_HPF_236, "236"},
 +        {STRING_FOR_BRUNO_HPF_754, "754"},
++        {STRING_FOR_BROOG, "BROOG"},
++        {STRING_FOR_BROOG_FILTER, "BROOG"},
++        {STRING_FOR_SYNTH_TYPE_BROOG, "BROOG"},
++        {STRING_FOR_BROOG_WAVE1, "WAV1"},
++        {STRING_FOR_BROOG_WAVE2, "WAV2"},
++        {STRING_FOR_BROOG_WAVE3, "WAV3"},
++        {STRING_FOR_BROOG_RANGE1, "RNG1"},
++        {STRING_FOR_BROOG_RANGE2, "RNG2"},
++        {STRING_FOR_BROOG_RANGE3, "RNG3"},
++        {STRING_FOR_BROOG_FREQ2, "FRQ2"},
++        {STRING_FOR_BROOG_FREQ3, "FRQ3"},
++        {STRING_FOR_BROOG_MIX1, "LVL1"},
++        {STRING_FOR_BROOG_MIX2, "LVL2"},
++        {STRING_FOR_BROOG_MIX3, "LVL3"},
++        {STRING_FOR_BROOG_NOISE, "NOIS"},
++        {STRING_FOR_BROOG_NOISE_COLOUR, "NCOL"},
++        {STRING_FOR_BROOG_OSC3_KEYS, "KEY3"},
++        {STRING_FOR_BROOG_MOD_MIX, "MMIX"},
++        {STRING_FOR_BROOG_MOD_AMOUNT, "MAMT"},
++        {STRING_FOR_BROOG_OSC_MOD, "OMOD"},
++        {STRING_FOR_BROOG_FILTER_MOD, "FMOD"},
++        {STRING_FOR_BROOG_SLOP, "SLOP"},
++        {STRING_FOR_BROOG_FM, "FM31"},
++        {STRING_FOR_BROOG_SYNC, "SYNC"},
++        {STRING_FOR_BROOG_TRI_SHORT, "TRI"},
++        {STRING_FOR_BROOG_SHARK, "SHRK"},
++        {STRING_FOR_BROOG_SHARK_SHORT, "SHRK"},
++        {STRING_FOR_BROOG_REVERSE, "RSAW"},
++        {STRING_FOR_BROOG_REVERSE_SHORT, "RSAW"},
++        {STRING_FOR_BROOG_SQUARE_SHORT, "SQR"},
++        {STRING_FOR_BROOG_WIDE, "WIDE"},
++        {STRING_FOR_BROOG_WIDE_SHORT, "WIDE"},
++        {STRING_FOR_BROOG_NARROW, "NARW"},
++        {STRING_FOR_BROOG_NARROW_SHORT, "NARW"},
++        {STRING_FOR_BROOG_LO, "LO"},
++        {STRING_FOR_BROOG_32, "32"},
++        {STRING_FOR_BROOG_16, "16"},
++        {STRING_FOR_BROOG_8, "8"},
++        {STRING_FOR_BROOG_4, "4"},
++        {STRING_FOR_BROOG_2, "2"},
++        {STRING_FOR_BROOG_WHITE, "WHIT"},
++        {STRING_FOR_BROOG_PINK, "PINK"},
 +        {STRING_FOR_VOICE_SPREAD, "PAN SPREAD"},
 +        {STRING_FOR_VOICE_SPREAD_SHORT, "PSPR"},
 +        {STRING_FOR_VOICE_SPREAD_MODE, "SPREAD MODE"},
@@ -22303,7 +23947,7 @@ index 63586cdc2..9963afd88 100644
 +int32_t recentLookupByContent(std::string_view text, size_t depth = 16);
  } // namespace deluge::l10n
 diff --git a/src/deluge/gui/l10n/seven_segment.json b/src/deluge/gui/l10n/seven_segment.json
-index bc5dd6c8c..c63ebfcf0 100644
+index bc5dd6c8c..6e95cd23d 100644
 --- a/src/deluge/gui/l10n/seven_segment.json
 +++ b/src/deluge/gui/l10n/seven_segment.json
 @@ -334,6 +334,58 @@
@@ -22576,7 +24220,7 @@ index bc5dd6c8c..c63ebfcf0 100644
  
          "STRING_FOR_LOOP_TOO_SHORT": "CANT",
          "STRING_FOR_LOOP_HALVED": "HALF",
-@@ -605,9 +847,155 @@
+@@ -605,9 +847,197 @@
  
          "STRING_FOR_DEFAULT_NEW_CLIP_TYPE": "TYPE",
          "STRING_FOR_DEFAULT_USE_LAST_CLIP_TYPE": "LAST",
@@ -22671,6 +24315,48 @@ index bc5dd6c8c..c63ebfcf0 100644
 +        "STRING_FOR_BRUNO_HPF_FLAT": "FLAT",
 +        "STRING_FOR_BRUNO_HPF_236": "236",
 +        "STRING_FOR_BRUNO_HPF_754": "754",
++        "STRING_FOR_BROOG": "BROOG",
++        "STRING_FOR_BROOG_FILTER": "BROOG",
++        "STRING_FOR_SYNTH_TYPE_BROOG": "BROOG",
++        "STRING_FOR_BROOG_WAVE1": "WAV1",
++        "STRING_FOR_BROOG_WAVE2": "WAV2",
++        "STRING_FOR_BROOG_WAVE3": "WAV3",
++        "STRING_FOR_BROOG_RANGE1": "RNG1",
++        "STRING_FOR_BROOG_RANGE2": "RNG2",
++        "STRING_FOR_BROOG_RANGE3": "RNG3",
++        "STRING_FOR_BROOG_FREQ2": "FRQ2",
++        "STRING_FOR_BROOG_FREQ3": "FRQ3",
++        "STRING_FOR_BROOG_MIX1": "LVL1",
++        "STRING_FOR_BROOG_MIX2": "LVL2",
++        "STRING_FOR_BROOG_MIX3": "LVL3",
++        "STRING_FOR_BROOG_NOISE": "NOIS",
++        "STRING_FOR_BROOG_NOISE_COLOUR": "NCOL",
++        "STRING_FOR_BROOG_OSC3_KEYS": "KEY3",
++        "STRING_FOR_BROOG_MOD_MIX": "MMIX",
++        "STRING_FOR_BROOG_MOD_AMOUNT": "MAMT",
++        "STRING_FOR_BROOG_OSC_MOD": "OMOD",
++        "STRING_FOR_BROOG_FILTER_MOD": "FMOD",
++        "STRING_FOR_BROOG_SLOP": "SLOP",
++        "STRING_FOR_BROOG_FM": "FM31",
++        "STRING_FOR_BROOG_SYNC": "SYNC",
++        "STRING_FOR_BROOG_TRI_SHORT": "TRI",
++        "STRING_FOR_BROOG_SHARK": "SHRK",
++        "STRING_FOR_BROOG_SHARK_SHORT": "SHRK",
++        "STRING_FOR_BROOG_REVERSE": "RSAW",
++        "STRING_FOR_BROOG_REVERSE_SHORT": "RSAW",
++        "STRING_FOR_BROOG_SQUARE_SHORT": "SQR",
++        "STRING_FOR_BROOG_WIDE": "WIDE",
++        "STRING_FOR_BROOG_WIDE_SHORT": "WIDE",
++        "STRING_FOR_BROOG_NARROW": "NARW",
++        "STRING_FOR_BROOG_NARROW_SHORT": "NARW",
++        "STRING_FOR_BROOG_LO": "LO",
++        "STRING_FOR_BROOG_32": "32",
++        "STRING_FOR_BROOG_16": "16",
++        "STRING_FOR_BROOG_8": "8",
++        "STRING_FOR_BROOG_4": "4",
++        "STRING_FOR_BROOG_2": "2",
++        "STRING_FOR_BROOG_WHITE": "WHIT",
++        "STRING_FOR_BROOG_PINK": "PINK",
 +        "STRING_FOR_VOICE_SPREAD": "PAN SPREAD",
 +        "STRING_FOR_VOICE_SPREAD_SHORT": "PSPR",
 +        "STRING_FOR_VOICE_SPREAD_MODE": "SPREAD MODE",
@@ -22734,7 +24420,7 @@ index bc5dd6c8c..c63ebfcf0 100644
      }
  }
 diff --git a/src/deluge/gui/l10n/strings.h b/src/deluge/gui/l10n/strings.h
-index 2039f041f..a1a3ae665 100644
+index 2039f041f..d36db5363 100644
 --- a/src/deluge/gui/l10n/strings.h
 +++ b/src/deluge/gui/l10n/strings.h
 @@ -64,6 +64,8 @@ enum class String : size_t {
@@ -23045,7 +24731,7 @@ index 2039f041f..a1a3ae665 100644
  
  	// string for favourites feature
  	STRING_FOR_FAVOURITES_EMPTY,
-@@ -1145,6 +1383,152 @@ enum class String : size_t {
+@@ -1145,6 +1383,194 @@ enum class String : size_t {
  
  	STRING_FOR_CHORD_KEYBOARD_MODE_ROW,
  	STRING_FOR_CHORD_KEYBOARD_MODE_COLUMN,
@@ -23130,6 +24816,48 @@ index 2039f041f..a1a3ae665 100644
 +	STRING_FOR_BRUNO_HPF_FLAT,
 +	STRING_FOR_BRUNO_HPF_236,
 +	STRING_FOR_BRUNO_HPF_754,
++	STRING_FOR_BROOG,
++	STRING_FOR_BROOG_FILTER,
++	STRING_FOR_SYNTH_TYPE_BROOG,
++	STRING_FOR_BROOG_WAVE1,
++	STRING_FOR_BROOG_WAVE2,
++	STRING_FOR_BROOG_WAVE3,
++	STRING_FOR_BROOG_RANGE1,
++	STRING_FOR_BROOG_RANGE2,
++	STRING_FOR_BROOG_RANGE3,
++	STRING_FOR_BROOG_FREQ2,
++	STRING_FOR_BROOG_FREQ3,
++	STRING_FOR_BROOG_MIX1,
++	STRING_FOR_BROOG_MIX2,
++	STRING_FOR_BROOG_MIX3,
++	STRING_FOR_BROOG_NOISE,
++	STRING_FOR_BROOG_NOISE_COLOUR,
++	STRING_FOR_BROOG_OSC3_KEYS,
++	STRING_FOR_BROOG_MOD_MIX,
++	STRING_FOR_BROOG_MOD_AMOUNT,
++	STRING_FOR_BROOG_OSC_MOD,
++	STRING_FOR_BROOG_FILTER_MOD,
++	STRING_FOR_BROOG_SLOP,
++	STRING_FOR_BROOG_FM,
++	STRING_FOR_BROOG_SYNC,
++	STRING_FOR_BROOG_TRI_SHORT,
++	STRING_FOR_BROOG_SHARK,
++	STRING_FOR_BROOG_SHARK_SHORT,
++	STRING_FOR_BROOG_REVERSE,
++	STRING_FOR_BROOG_REVERSE_SHORT,
++	STRING_FOR_BROOG_SQUARE_SHORT,
++	STRING_FOR_BROOG_WIDE,
++	STRING_FOR_BROOG_WIDE_SHORT,
++	STRING_FOR_BROOG_NARROW,
++	STRING_FOR_BROOG_NARROW_SHORT,
++	STRING_FOR_BROOG_LO,
++	STRING_FOR_BROOG_32,
++	STRING_FOR_BROOG_16,
++	STRING_FOR_BROOG_8,
++	STRING_FOR_BROOG_4,
++	STRING_FOR_BROOG_2,
++	STRING_FOR_BROOG_WHITE,
++	STRING_FOR_BROOG_PINK,
 +	STRING_FOR_VOICE_SPREAD,
 +	STRING_FOR_VOICE_SPREAD_SHORT,
 +	STRING_FOR_VOICE_SPREAD_MODE,
@@ -23664,10 +25392,10 @@ index 000000000..466e7dab2
 +} // namespace deluge::gui::menu_item::delay
 diff --git a/src/deluge/gui/menu_item/drum_synth/editor.cpp b/src/deluge/gui/menu_item/drum_synth/editor.cpp
 new file mode 100644
-index 000000000..bd47bc9e7
+index 000000000..1ae9a903a
 --- /dev/null
 +++ b/src/deluge/gui/menu_item/drum_synth/editor.cpp
-@@ -0,0 +1,426 @@
+@@ -0,0 +1,431 @@
 +/*
 + * Copyright © 2026 the Deluge community.
 + *
@@ -23792,6 +25520,9 @@ index 000000000..bd47bc9e7
 +	if (deluge::dsp::drum_synth::isTribe(engine)) {
 +		return layouts_[11];
 +	}
++	if (deluge::dsp::drum_synth::isBroog(engine)) {
++		return layouts_[12];
++	}
 +	if (deluge::dsp::drum_synth::isBruno106(engine)) {
 +		return layouts_[10];
 +	}
@@ -23844,6 +25575,8 @@ index 000000000..bd47bc9e7
 +		return l10n::getView(STRING_FOR_BROPHET);
 +	case Engine::BRUNO106:
 +		return l10n::getView(STRING_FOR_BRUNO106);
++	case Engine::BROOG:
++		return l10n::getView(STRING_FOR_BROOG);
 +	case Engine::ULTRAKIK:
 +		return l10n::getView(STRING_FOR_DRUM_ENGINE_ULTRAKIK);
 +	case Engine::GIN:
@@ -24096,10 +25829,10 @@ index 000000000..bd47bc9e7
 +} // namespace deluge::gui::menu_item::drum_synth
 diff --git a/src/deluge/gui/menu_item/drum_synth/editor.h b/src/deluge/gui/menu_item/drum_synth/editor.h
 new file mode 100644
-index 000000000..103c0824b
+index 000000000..b969312f2
 --- /dev/null
 +++ b/src/deluge/gui/menu_item/drum_synth/editor.h
-@@ -0,0 +1,104 @@
+@@ -0,0 +1,105 @@
 +/*
 + * Copyright © 2026 the Deluge community.
 + *
@@ -24157,9 +25890,10 @@ index 000000000..103c0824b
 +
 +	Editor(l10n::String name, Layout drumLayout, Layout snareLayout, Layout metalLayout, Layout tiaLayout,
 +	       Layout iiaLayout, Layout cycLayout, Layout ginLayout, Layout ultrakikLayout, Layout ringsLayout,
-+	       Layout brophetLayout, Layout bruno106Layout, Layout tribeLayout, MenuItem* fullMenu)
-+	    : MenuItem(name), layouts_{drumLayout, snareLayout,    metalLayout, tiaLayout,     iiaLayout,      cycLayout,
-+	                               ginLayout,  ultrakikLayout, ringsLayout, brophetLayout, bruno106Layout, tribeLayout},
++	       Layout brophetLayout, Layout bruno106Layout, Layout tribeLayout, Layout broogLayout, MenuItem* fullMenu)
++	    : MenuItem(name),
++	      layouts_{drumLayout,     snareLayout, metalLayout,   tiaLayout,      iiaLayout,   cycLayout,  ginLayout,
++	               ultrakikLayout, ringsLayout, brophetLayout, bruno106Layout, tribeLayout, broogLayout},
 +	      fullMenu_(fullMenu) {}
 +
 +	void beginSession(MenuItem* navigatedBackwardFrom) override;
@@ -24195,8 +25929,8 @@ index 000000000..103c0824b
 +	void changed();
 +
 +	/// LXR drum, snare and metal, TIA, IIA, one shared by all the Cyc engines, then GIN, ULTRAKIK, RINGS, BROPHET,
-+	/// BRUNO106, and one shared by TRIBE's voices
-+	std::array<Layout, 12> layouts_;
++	/// BRUNO106, one shared by TRIBE's voices, then BROOG
++	std::array<Layout, 13> layouts_;
 +	MenuItem* fullMenu_;
 +	int32_t selectedColumn_ = 0;
 +};
@@ -24206,10 +25940,10 @@ index 000000000..103c0824b
 +} // namespace deluge::gui::menu_item::drum_synth
 diff --git a/src/deluge/gui/menu_item/drum_synth/param.h b/src/deluge/gui/menu_item/drum_synth/param.h
 new file mode 100644
-index 000000000..e7070ee30
+index 000000000..db5ca7253
 --- /dev/null
 +++ b/src/deluge/gui/menu_item/drum_synth/param.h
-@@ -0,0 +1,938 @@
+@@ -0,0 +1,1027 @@
 +/*
 + * Copyright © 2026 the Deluge community.
 + *
@@ -24343,6 +26077,30 @@ index 000000000..e7070ee30
 +	user(params::LOCAL_ENV_1_SUSTAIN, 12);
 +	user(params::LOCAL_ENV_1_RELEASE, 15);
 +	setCable(params::LOCAL_LPF_FREQ, PatchSource::ENVELOPE_1, 18);
++}
++
++/// BROOG is a monosynth: the BROOG filter (CA-72's ladder) half closed, envelope 2 opening it as the filter contour,
++/// envelope 1 as the loudness contour, mono (poly is a switch away), and the mod wheel on its MODULATION wheel
++inline void setupBroogSound() {
++	namespace params = deluge::modulation::params;
++	Sound& sound = *soundEditor.currentSound;
++	auto user = [](int32_t p, int32_t value) { setSoundParam(p, getParamFromUserValue(p, value)); };
++	sound.lpfMode = FilterMode::BROOG;
++	if (!soundEditor.editingKitRow()) {
++		sound.polyphonic = PolyphonyMode::MONO;
++	}
++	user(params::LOCAL_LPF_FREQ, 24);
++	user(params::LOCAL_LPF_RESONANCE, 10);
++	user(params::LOCAL_ENV_0_ATTACK, 0);
++	user(params::LOCAL_ENV_0_DECAY, 20);
++	user(params::LOCAL_ENV_0_SUSTAIN, 50);
++	user(params::LOCAL_ENV_0_RELEASE, 6);
++	user(params::LOCAL_ENV_1_ATTACK, 0);
++	user(params::LOCAL_ENV_1_DECAY, 22);
++	user(params::LOCAL_ENV_1_SUSTAIN, 14);
++	user(params::LOCAL_ENV_1_RELEASE, 6);
++	setCable(params::LOCAL_LPF_FREQ, PatchSource::ENVELOPE_1, 20);
++	setCable(deluge::dsp::drum_synth::kDrumControlParams[DrumControls::BROOG_MOD_AMOUNT], PatchSource::Y, 50);
 +}
 +
 +/// Set the sound being edited up as a drum synth row sits in its kit: transpose, both envelopes as percussive
@@ -24490,6 +26248,9 @@ index 000000000..e7070ee30
 +	else if (deluge::dsp::drum_synth::isBruno106(engine)) {
 +		patch.setBruno106();
 +	}
++	else if (deluge::dsp::drum_synth::isBroog(engine)) {
++		patch.setBroog();
++	}
 +	else {
 +		patch.setPreset(deluge::dsp::drum_synth::presetForLxrEngine(engine));
 +	}
@@ -24501,6 +26262,9 @@ index 000000000..e7070ee30
 +	}
 +	if (deluge::dsp::drum_synth::isBruno106(engine)) {
 +		setupBruno106Sound();
++	}
++	if (deluge::dsp::drum_synth::isBroog(engine)) {
++		setupBroogSound();
 +	}
 +	// TRIBE's accent: velocity strikes harder
 +	if (deluge::dsp::drum_synth::isTribe(engine)) {
@@ -24663,6 +26427,18 @@ index 000000000..e7070ee30
 +		const auto* sound = static_cast<Sound*>(modControllable);
 +		return sound->sources[0].oscType == OscType::DRUM_SYNTH
 +		       && deluge::dsp::drum_synth::isBruno106(sound->sources[0].drumPatch().engine());
++	}
++};
++
++/// A continuous setting of BROOG
++class BroogControl final : public Control {
++public:
++	using Control::Control;
++
++	bool isRelevant(ModControllableAudio* modControllable, int32_t whichThing) const override {
++		const auto* sound = static_cast<Sound*>(modControllable);
++		return sound->sources[0].oscType == OscType::DRUM_SYNTH
++		       && deluge::dsp::drum_synth::isBroog(sound->sources[0].drumPatch().engine());
 +	}
 +};
 +
@@ -24887,6 +26663,53 @@ index 000000000..e7070ee30
 +		(void)optType;
 +		using enum l10n::String;
 +		return {l10n::getView(STRING_FOR_RINGS_POLY_4), l10n::getView(STRING_FOR_RINGS_POLY_2)};
++	}
++};
++
++/// A BROOG oscillator's waveform switch: oscillator 3 has the reverse sawtooth in the shark tooth's place
++class BroogWave final : public Choice {
++public:
++	BroogWave(l10n::String name, Patch::Param param, bool third) : Choice(name, param), third_(third) {}
++
++	deluge::vector<std::string_view> getOptions(OptType optType) override {
++		using enum l10n::String;
++		const bool s = optType == OptType::SHORT;
++		return {l10n::getView(s ? STRING_FOR_BROOG_TRI_SHORT : STRING_FOR_TRIANGLE),
++		        l10n::getView(third_ ? (s ? STRING_FOR_BROOG_REVERSE_SHORT : STRING_FOR_BROOG_REVERSE)
++		                             : (s ? STRING_FOR_BROOG_SHARK_SHORT : STRING_FOR_BROOG_SHARK)),
++		        l10n::getView(STRING_FOR_SAW),
++		        l10n::getView(s ? STRING_FOR_BROOG_SQUARE_SHORT : STRING_FOR_SQUARE),
++		        l10n::getView(s ? STRING_FOR_BROOG_WIDE_SHORT : STRING_FOR_BROOG_WIDE),
++		        l10n::getView(s ? STRING_FOR_BROOG_NARROW_SHORT : STRING_FOR_BROOG_NARROW)};
++	}
++
++private:
++	bool third_;
++};
++
++/// A BROOG oscillator's range switch: LO (sub audio), then the footages
++class BroogRange final : public Choice {
++public:
++	using Choice::Choice;
++
++	deluge::vector<std::string_view> getOptions(OptType optType) override {
++		(void)optType;
++		using enum l10n::String;
++		return {l10n::getView(STRING_FOR_BROOG_LO), l10n::getView(STRING_FOR_BROOG_32),
++		        l10n::getView(STRING_FOR_BROOG_16), l10n::getView(STRING_FOR_BROOG_8),
++		        l10n::getView(STRING_FOR_BROOG_4),  l10n::getView(STRING_FOR_BROOG_2)};
++	}
++};
++
++/// BROOG's noise switch
++class BroogNoiseColour final : public Choice {
++public:
++	explicit BroogNoiseColour(l10n::String name) : Choice(name, Patch::BROOG_PINK) {}
++
++	deluge::vector<std::string_view> getOptions(OptType optType) override {
++		(void)optType;
++		using enum l10n::String;
++		return {l10n::getView(STRING_FOR_BROOG_WHITE), l10n::getView(STRING_FOR_BROOG_PINK)};
 +	}
 +};
 +
@@ -25188,7 +27011,7 @@ index cf6866ce8..5953b3122 100644
  	}
  }
 diff --git a/src/deluge/gui/menu_item/filter/mode.h b/src/deluge/gui/menu_item/filter/mode.h
-index 51b360b01..40c661abc 100644
+index 51b360b01..66e041e6c 100644
 --- a/src/deluge/gui/menu_item/filter/mode.h
 +++ b/src/deluge/gui/menu_item/filter/mode.h
 @@ -20,6 +20,7 @@
@@ -25233,16 +27056,17 @@ index 51b360b01..40c661abc 100644
  		if (info.getSlot() == FilterSlot::HPF) {
  			return {
  			    l10n::getView(shortOpt ? STRING_FOR_SVF_BAND_SHORT : STRING_FOR_SVF_BAND),
-@@ -74,6 +89,8 @@ public:
+@@ -74,6 +89,9 @@ public:
  		    l10n::getView(shortOpt ? STRING_FOR_12DB_LADDER_SHORT : STRING_FOR_12DB_LADDER),
  		    l10n::getView(shortOpt ? STRING_FOR_24DB_LADDER_SHORT : STRING_FOR_24DB_LADDER),
  		    l10n::getView(STRING_FOR_DRIVE),
 +		    l10n::getView(STRING_FOR_BROPHET_FILTER),
 +		    l10n::getView(STRING_FOR_BRUNO106_FILTER),
++		    l10n::getView(STRING_FOR_BROOG_FILTER),
  		    l10n::getView(shortOpt ? STRING_FOR_SVF_BAND_SHORT : STRING_FOR_SVF_BAND),
  		    l10n::getView(shortOpt ? STRING_FOR_SVF_NOTCH_SHORT : STRING_FOR_SVF_NOTCH),
  		    l10n::getView(STRING_FOR_OFF),
-@@ -81,6 +98,12 @@ public:
+@@ -81,6 +99,12 @@ public:
  	}
  
  private:
@@ -26647,10 +28471,10 @@ index 000000000..bb20e6814
 +
 +} // namespace deluge::gui::menu_item::swing
 diff --git a/src/deluge/gui/menu_item/synth_mode.h b/src/deluge/gui/menu_item/synth_mode.h
-index 02acbd45b..dd0fecd90 100644
+index 02acbd45b..e9daf8538 100644
 --- a/src/deluge/gui/menu_item/synth_mode.h
 +++ b/src/deluge/gui/menu_item/synth_mode.h
-@@ -16,33 +16,184 @@
+@@ -16,33 +16,186 @@
   */
  #pragma once
  #include "definitions_cxx.hpp"
@@ -26782,6 +28606,8 @@ index 02acbd45b..dd0fecd90 100644
 +		list.push_back({K::DRUM, ::SynthMode::SUBTRACTIVE, Engine::BROPHET, 0, STRING_FOR_BROPHET});
 +		// BRUNO106, after the KR-106
 +		list.push_back({K::DRUM, ::SynthMode::SUBTRACTIVE, Engine::BRUNO106, 0, STRING_FOR_BRUNO106});
++		// BROOG, after CA-72
++		list.push_back({K::DRUM, ::SynthMode::SUBTRACTIVE, Engine::BROOG, 0, STRING_FOR_BROOG});
 +		static constexpr std::array<Entry, 19> kDrumEngines{{
 +		    {K::DRUM, ::SynthMode::SUBTRACTIVE, Engine::DRUM, 0, STRING_FOR_DRUM_ENGINE_DRUM},
 +		    {K::DRUM, ::SynthMode::SUBTRACTIVE, Engine::SNARE, 0, STRING_FOR_DRUM_ENGINE_SNARE},
@@ -26839,7 +28665,7 @@ index 02acbd45b..dd0fecd90 100644
  					if (soundDrum->sources[0].oscType <= kLastRingmoddableOscType
  					    && soundDrum->sources[1].oscType <= kLastRingmoddableOscType) {
  						soundDrum->setSynthMode(current_value, currentSong);
-@@ -51,25 +202,26 @@ public:
+@@ -51,25 +204,26 @@ public:
  			}
  		}
  		// Or, the normal case of just one sound
@@ -27931,7 +29757,7 @@ index f4e341a9b..0063cf875 100644
  
  extern LoadInstrumentPresetUI loadInstrumentPresetUI;
 diff --git a/src/deluge/gui/ui/menus.cpp b/src/deluge/gui/ui/menus.cpp
-index 7bbd559f6..9ca5ea824 100644
+index 7bbd559f6..f4c79273c 100644
 --- a/src/deluge/gui/ui/menus.cpp
 +++ b/src/deluge/gui/ui/menus.cpp
 @@ -33,8 +33,10 @@
@@ -28259,7 +30085,7 @@ index 7bbd559f6..9ca5ea824 100644
                                              }};
  
  PLACE_SDRAM_BSS ToggleBool defaultUseSharps{STRING_FOR_DEFAULT_UI_SHARPS, STRING_FOR_DEFAULT_UI_SHARPS,
-@@ -1469,14 +1556,924 @@ PLACE_SDRAM_DATA std::array<MenuItem*, 3> dxMenuItems = {
+@@ -1469,14 +1556,1006 @@ PLACE_SDRAM_DATA std::array<MenuItem*, 3> dxMenuItems = {
  };
  PLACE_SDRAM_BSS menu_item::Submenu dxMenu{STRING_FOR_DX_1, dxMenuItems};
  
@@ -28395,6 +30221,27 @@ index 7bbd559f6..9ca5ea824 100644
 +PLACE_SDRAM_BSS drum_synth::Bruno106Control bruno106NoiseMenu{STRING_FOR_BRUNO_NOISE, XiaSlot::BRUNO_NOISE};
 +PLACE_SDRAM_BSS drum_synth::Bruno106Control bruno106SlopMenu{STRING_FOR_BRUNO_SLOP, XiaSlot::BRUNO_SLOP};
 +PLACE_SDRAM_BSS drum_synth::Bruno106Hpf bruno106HpfMenu{STRING_FOR_BRUNO_HPF};
++PLACE_SDRAM_BSS drum_synth::BroogWave broogWave1Menu{STRING_FOR_BROOG_WAVE1, DrumParam::BROOG_WAVE1, false};
++PLACE_SDRAM_BSS drum_synth::BroogWave broogWave2Menu{STRING_FOR_BROOG_WAVE2, DrumParam::BROOG_WAVE2, false};
++PLACE_SDRAM_BSS drum_synth::BroogWave broogWave3Menu{STRING_FOR_BROOG_WAVE3, DrumParam::BROOG_WAVE3, true};
++PLACE_SDRAM_BSS drum_synth::BroogRange broogRange1Menu{STRING_FOR_BROOG_RANGE1, DrumParam::BROOG_RANGE1};
++PLACE_SDRAM_BSS drum_synth::BroogRange broogRange2Menu{STRING_FOR_BROOG_RANGE2, DrumParam::BROOG_RANGE2};
++PLACE_SDRAM_BSS drum_synth::BroogRange broogRange3Menu{STRING_FOR_BROOG_RANGE3, DrumParam::BROOG_RANGE3};
++PLACE_SDRAM_BSS drum_synth::BroogControl broogFreq2Menu{STRING_FOR_BROOG_FREQ2, XiaSlot::BROOG_OSC2_FREQ};
++PLACE_SDRAM_BSS drum_synth::BroogControl broogFreq3Menu{STRING_FOR_BROOG_FREQ3, XiaSlot::BROOG_OSC3_FREQ};
++PLACE_SDRAM_BSS drum_synth::BroogControl broogMix1Menu{STRING_FOR_BROOG_MIX1, XiaSlot::BROOG_MIX1};
++PLACE_SDRAM_BSS drum_synth::BroogControl broogMix2Menu{STRING_FOR_BROOG_MIX2, XiaSlot::BROOG_MIX2};
++PLACE_SDRAM_BSS drum_synth::BroogControl broogMix3Menu{STRING_FOR_BROOG_MIX3, XiaSlot::BROOG_MIX3};
++PLACE_SDRAM_BSS drum_synth::BroogControl broogNoiseMenu{STRING_FOR_BROOG_NOISE, XiaSlot::BROOG_NOISE};
++PLACE_SDRAM_BSS drum_synth::BroogNoiseColour broogPinkMenu{STRING_FOR_BROOG_NOISE_COLOUR};
++PLACE_SDRAM_BSS drum_synth::OffOn broogOsc3KeysMenu{STRING_FOR_BROOG_OSC3_KEYS, DrumParam::BROOG_OSC3_KEYS};
++PLACE_SDRAM_BSS drum_synth::BroogControl broogModMixMenu{STRING_FOR_BROOG_MOD_MIX, XiaSlot::BROOG_MOD_MIX};
++PLACE_SDRAM_BSS drum_synth::BroogControl broogModAmountMenu{STRING_FOR_BROOG_MOD_AMOUNT, XiaSlot::BROOG_MOD_AMOUNT};
++PLACE_SDRAM_BSS drum_synth::OffOn broogOscModMenu{STRING_FOR_BROOG_OSC_MOD, DrumParam::BROOG_OSC_MOD};
++PLACE_SDRAM_BSS drum_synth::OffOn broogFilterModMenu{STRING_FOR_BROOG_FILTER_MOD, DrumParam::BROOG_FILTER_MOD};
++PLACE_SDRAM_BSS drum_synth::BroogControl broogSlopMenu{STRING_FOR_BROOG_SLOP, XiaSlot::BROOG_SLOP};
++PLACE_SDRAM_BSS drum_synth::BroogControl broogFmMenu{STRING_FOR_BROOG_FM, XiaSlot::BROOG_FM};
++PLACE_SDRAM_BSS drum_synth::OffOn broogSyncMenu{STRING_FOR_BROOG_SYNC, DrumParam::BROOG_SYNC};
 +PLACE_SDRAM_BSS KitGateOut kitGateOutMenu{STRING_FOR_KIT_GATE_OUT};
 +PLACE_SDRAM_BSS KitRowGate kitRowGateMenu{STRING_FOR_ROW_GATE};
 +// Items the current engine doesn't use hide themselves
@@ -28525,6 +30372,27 @@ index 7bbd559f6..9ca5ea824 100644
 +        &bruno106NoiseMenu,
 +        &bruno106SlopMenu,
 +        &bruno106HpfMenu,
++        &broogRange1Menu,
++        &broogWave1Menu,
++        &broogRange2Menu,
++        &broogFreq2Menu,
++        &broogWave2Menu,
++        &broogRange3Menu,
++        &broogFreq3Menu,
++        &broogWave3Menu,
++        &broogOsc3KeysMenu,
++        &broogMix1Menu,
++        &broogMix2Menu,
++        &broogMix3Menu,
++        &broogNoiseMenu,
++        &broogPinkMenu,
++        &broogModMixMenu,
++        &broogModAmountMenu,
++        &broogOscModMenu,
++        &broogFilterModMenu,
++        &broogSyncMenu,
++        &broogFmMenu,
++        &broogSlopMenu,
 +        &drumSnappyDecayMenu,
 +    },
 +};
@@ -28735,6 +30603,26 @@ index 7bbd559f6..9ca5ea824 100644
 +    {&lpfFreqMenu, DrumKind::NUMBER, DrumGroup::SOUND},
 +    {&lpfResMenu, DrumKind::NUMBER, DrumGroup::SOUND},
 +}};
++// BROOG: the panel left to right: each oscillator's range, waveform, (frequency) and mixer volume, the noise, the
++// modulation wheel and mix, then the Deluge's filter (the BROOG ladder when picked)
++PLACE_SDRAM_DATA std::array<DrumColumn, 16> drumEditorBroogLayout{{
++    {&broogRange1Menu, DrumKind::CHOICE, DrumGroup::OSC},
++    {&broogWave1Menu, DrumKind::CHOICE, DrumGroup::OSC},
++    {&broogMix1Menu, DrumKind::NUMBER, DrumGroup::OSC},
++    {&broogRange2Menu, DrumKind::CHOICE, DrumGroup::PITCH},
++    {&broogFreq2Menu, DrumKind::NUMBER, DrumGroup::PITCH},
++    {&broogWave2Menu, DrumKind::CHOICE, DrumGroup::PITCH},
++    {&broogMix2Menu, DrumKind::NUMBER, DrumGroup::PITCH},
++    {&broogRange3Menu, DrumKind::CHOICE, DrumGroup::MOD},
++    {&broogFreq3Menu, DrumKind::NUMBER, DrumGroup::MOD},
++    {&broogWave3Menu, DrumKind::CHOICE, DrumGroup::MOD},
++    {&broogMix3Menu, DrumKind::NUMBER, DrumGroup::MOD},
++    {&broogNoiseMenu, DrumKind::NUMBER, DrumGroup::NOISE},
++    {&broogModAmountMenu, DrumKind::NUMBER, DrumGroup::MOD2},
++    {&broogModMixMenu, DrumKind::NUMBER, DrumGroup::MOD2},
++    {&lpfFreqMenu, DrumKind::NUMBER, DrumGroup::SOUND},
++    {&lpfResMenu, DrumKind::NUMBER, DrumGroup::SOUND},
++}};
 +
 +// Drum synth shortcut pads. On a drum synth sound, the MOD1 and MOD2 columns hold the standard layout, the same on
 +// every engine: from the bottom of MOD1 up, decay, drive, pitch, pitch envelope amount and speed, character A and B and
@@ -28887,6 +30775,26 @@ index 7bbd559f6..9ca5ea824 100644
 +         {&bruno106HpfMenu, &brunoChorusOnMenu, &brunoChorusModeMenu, nullptr, nullptr, nullptr, nullptr, nullptr},
 +         // FM MOD 2: -, transpose
 +         {nullptr, &bruno106SlopMenu, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr},
++     }}},
++    // BROOG: oscillators 1 and 2 on OSC1 and OSC2 (mixer volume on level, the Deluge's tuning and oscillator 2's
++    // FREQUENCY on transpose, waveform on type, range on pulse width), the noise and sync on their pads. FM MOD 1 is
++    // oscillator 3, the modulator: as the others, OSC 3 CONTROL on its phase, 3 > 1 FM on its feedback. FM MOD 2 is the
++    // modulation: the wheel on its level, slop on its transpose, MODULATION MIX, the noise's colour, FILTER MOD on its
++    // feedback and OSC MOD on mod dest.
++    {DrumEngine::BROOG,
++     {{
++         // OSC1: level, transpose, type, pulse width, -, -, -, noise
++         {&broogMix1Menu, &source0TransposeMenu, &broogWave1Menu, &broogRange1Menu, nullptr, nullptr, nullptr,
++          &broogNoiseMenu},
++         // OSC2: level, transpose, type, pulse width, -, -, -, sync
++         {&broogMix2Menu, &broogFreq2Menu, &broogWave2Menu, &broogRange2Menu, nullptr, nullptr, nullptr,
++          &broogSyncMenu},
++         // FM MOD 1: level, transpose, -, -, phase, feedback
++         {&broogMix3Menu, &broogFreq3Menu, &broogWave3Menu, &broogRange3Menu, &broogOsc3KeysMenu, &broogFmMenu, nullptr,
++          nullptr},
++         // FM MOD 2: level, transpose, -, -, -, feedback, mod dest
++         {&broogModAmountMenu, &broogSlopMenu, &broogModMixMenu, &broogPinkMenu, nullptr, &broogFilterModMenu,
++          &broogOscModMenu, nullptr},
 +     }}},
 +};
 +
@@ -29042,7 +30950,7 @@ index 7bbd559f6..9ca5ea824 100644
 +                                       drumEditorMetalLayout, drumEditorTiaLayout,     drumEditorIiaLayout,
 +                                       drumEditorCycLayout,   drumEditorGinLayout,     drumEditorUltrakikLayout,
 +                                       drumEditorRingsLayout, drumEditorBrophetLayout, drumEditorBruno106Layout,
-+                                       drumEditorTribeLayout, &drumSynthMenu};
++                                       drumEditorTribeLayout, drumEditorBroogLayout,   &drumSynthMenu};
 +} // namespace deluge::gui::menu_item::drum_synth
 +
  // Not FM
@@ -29184,7 +31092,7 @@ index 7bbd559f6..9ca5ea824 100644
  PLACE_SDRAM_BSS bend_range::PerFinger drumBendRangeMenu{STRING_FOR_BEND_RANGE}; // The single option available for Drums
  PLACE_SDRAM_BSS patched_param::Integer volumeMenu{STRING_FOR_VOLUME_LEVEL, STRING_FOR_MASTER_LEVEL,
                                                    params::GLOBAL_VOLUME_POST_FX, BAR};
-@@ -1518,8 +2515,11 @@ PLACE_SDRAM_BSS Submenu soundEditorRootDrumActionsMenu{
+@@ -1518,8 +2597,11 @@ PLACE_SDRAM_BSS Submenu soundEditorRootDrumActionsMenu{
  PLACE_SDRAM_BSS Submenu soundEditorRootMenu{
      STRING_FOR_SOUND,
      {
@@ -29196,7 +31104,7 @@ index 7bbd559f6..9ca5ea824 100644
          &arpMenu,
          &randomizerMenu,
          &audioCompMenu,
-@@ -1544,6 +2544,8 @@ PLACE_SDRAM_BSS Submenu soundEditorRootMenu{
+@@ -1544,6 +2626,8 @@ PLACE_SDRAM_BSS Submenu soundEditorRootMenu{
          &drumBendRangeMenu,
          &patchCablesMenu,
          &sequenceDirectionMenu,
@@ -29205,7 +31113,7 @@ index 7bbd559f6..9ca5ea824 100644
          &outputMidiSubmenu,
      },
  };
-@@ -1551,6 +2553,10 @@ PLACE_SDRAM_BSS Submenu soundEditorRootMenu{
+@@ -1551,6 +2635,10 @@ PLACE_SDRAM_BSS Submenu soundEditorRootMenu{
  PLACE_SDRAM_BSS Submenu soundEditorRootMenuDrum{
      STRING_FOR_SOUND,
      {
@@ -29216,7 +31124,7 @@ index 7bbd559f6..9ca5ea824 100644
          &soundEditorRootDrumActionsMenu,
          &soundMasterMenu,
          &arpMenu,
-@@ -1577,7 +2583,6 @@ PLACE_SDRAM_BSS Submenu soundEditorRootMenuDrum{
+@@ -1577,7 +2665,6 @@ PLACE_SDRAM_BSS Submenu soundEditorRootMenuDrum{
          &drumBendRangeMenu,
          &patchCablesMenu,
          &sequenceDirectionMenu,
@@ -29224,7 +31132,7 @@ index 7bbd559f6..9ca5ea824 100644
      },
  };
  
-@@ -1668,8 +2673,13 @@ PLACE_SDRAM_BSS note_row::IterancePreset noteRowIteranceMenu{STRING_FOR_NOTE_ROW
+@@ -1668,8 +2755,13 @@ PLACE_SDRAM_BSS note_row::IterancePreset noteRowIteranceMenu{STRING_FOR_NOTE_ROW
  PLACE_SDRAM_BSS note_row::Fill noteRowFillMenu{STRING_FOR_NOTE_ROW_EDITOR_FILL};
  
  // Root menu for Note Row Editor
@@ -29238,7 +31146,7 @@ index 7bbd559f6..9ca5ea824 100644
                                                           &sequenceDirectionMenu,
                                                           &noteRowProbabilityMenu,
                                                           &noteRowIteranceMenu,
-@@ -1697,12 +2707,16 @@ PLACE_SDRAM_BSS menu_item::Submenu soundEditorRootMenuMIDIOrCV{
+@@ -1697,12 +2789,16 @@ PLACE_SDRAM_BSS menu_item::Submenu soundEditorRootMenuMIDIOrCV{
      STRING_FOR_MIDI_INST_MENU_TITLE,
      {
          &soundEditorRootActionsMenuMIDIOrCV,
@@ -29255,7 +31163,7 @@ index 7bbd559f6..9ca5ea824 100644
          &mpeyToModWheelMenu,
          &midiMPEMenu,
          &sequenceDirectionMenu,
-@@ -1713,6 +2727,8 @@ PLACE_SDRAM_BSS menu_item::Submenu soundEditorRootMenuMIDIOrCV{
+@@ -1713,6 +2809,8 @@ PLACE_SDRAM_BSS menu_item::Submenu soundEditorRootMenuMIDIOrCV{
  PLACE_SDRAM_BSS menu_item::Submenu soundEditorRootMenuMidiDrum{
      STRING_FOR_MIDI,
      {
@@ -29264,7 +31172,7 @@ index 7bbd559f6..9ca5ea824 100644
          &soundEditorRootDrumActionsMenu,
          &arpMenuMIDIOrCV,
          &randomizerMenu,
-@@ -1833,6 +2849,8 @@ PLACE_SDRAM_BSS menu_item::Submenu soundEditorRootMenuSongView{
+@@ -1833,6 +2931,8 @@ PLACE_SDRAM_BSS menu_item::Submenu soundEditorRootMenuSongView{
          &globalFiltersMenu,
          &globalFXMenu,
          &swingIntervalMenu,
@@ -29273,7 +31181,7 @@ index 7bbd559f6..9ca5ea824 100644
          &activeScaleMenu,
          &songThresholdRecordingSubmenu,
          &configureSongMacrosMenu,
-@@ -1882,12 +2900,13 @@ PLACE_SDRAM_BSS Submenu settingsActionsSubmenu{
+@@ -1882,12 +2982,13 @@ PLACE_SDRAM_BSS Submenu settingsActionsSubmenu{
  PLACE_SDRAM_BSS menu_item::Submenu soundEditorRootMenuKitGlobalFX{
      STRING_FOR_KIT_GLOBAL_FX,
      {
@@ -29288,7 +31196,7 @@ index 7bbd559f6..9ca5ea824 100644
          &globalSidechainMenu,
      },
  };
-@@ -1909,6 +2928,7 @@ PLACE_SDRAM_BSS Submenu settingsRootMenu{
+@@ -1909,6 +3010,7 @@ PLACE_SDRAM_BSS Submenu settingsRootMenu{
          &runtimeFeatureSettingsMenu,
          &batteryLevelMenu,
          &voiceUsageMenu,
@@ -29296,7 +31204,7 @@ index 7bbd559f6..9ca5ea824 100644
          &firmwareVersionMenu,
      },
  };
-@@ -1925,7 +2945,7 @@ PLACE_SDRAM_DATA MenuItem* paramShortcutsForSounds[][kDisplayHeight] = {
+@@ -1925,7 +3027,7 @@ PLACE_SDRAM_DATA MenuItem* paramShortcutsForSounds[][kDisplayHeight] = {
      {&modulator0Volume,		&modulator0TransposeMenu,	comingSoonMenu,                 comingSoonMenu,                 &modulator0PhaseMenu,	&modulator0FeedbackMenu,	comingSoonMenu,					&sequenceDirectionMenu             },
      {&modulator1Volume,		&modulator1TransposeMenu,	comingSoonMenu,                 comingSoonMenu,                 &modulator1PhaseMenu,	&modulator1FeedbackMenu,	&modulatorDestMenu,				&stutterRateMenu                   },
      {&volumeMenu,			&masterTransposeMenu,		&vibratoMenu,                   &panMenu,                       &synthModeMenu,			&srrMenu,					&bitcrushMenu,					&clippingMenu                      },
@@ -29305,7 +31213,7 @@ index 7bbd559f6..9ca5ea824 100644
      {&env1ReleaseMenu,		&env1SustainMenu,			&env1DecayMenu,                 &env1AttackMenu,                &lpfMorphMenu,			&lpfModeMenu,				&lpfResMenu,					&lpfFreqMenu                       },
      {&env2ReleaseMenu,		&env2SustainMenu,			&env2DecayMenu,                 &env2AttackMenu,                &hpfMorphMenu,			&hpfModeMenu,				&hpfResMenu,					&hpfFreqMenu                       },
      {&sidechainReleaseMenu,	&sidechainSyncMenu,			&sidechainVolumeShortcutMenu,   &sidechainAttackMenu,           &sidechainShapeMenu,	&sidechainSendMenu,			&bassMenu,						&bassFreqMenu                      },
-@@ -1943,7 +2963,7 @@ PLACE_SDRAM_DATA MenuItem* paramShortcutsForSoundsSecondLayer[][kDisplayHeight]
+@@ -1943,7 +3045,7 @@ PLACE_SDRAM_DATA MenuItem* paramShortcutsForSoundsSecondLayer[][kDisplayHeight]
      {nullptr,	        nullptr,	            nullptr,	        nullptr,	        nullptr,	                nullptr,	nullptr,	nullptr              },
      {nullptr,	        nullptr,	            nullptr,	        nullptr,	        nullptr,	                nullptr,	nullptr,	nullptr              },
      {nullptr,	        nullptr,	            nullptr,	        nullptr,	        nullptr,	                nullptr,	nullptr,	&stutterDirectionMenu},
@@ -29314,7 +31222,7 @@ index 7bbd559f6..9ca5ea824 100644
      {nullptr,	        &voice::polyphonicVoiceCountMenu, nullptr,  nullptr,	        &unison::stereoSpreadMenu,  &compRatio,	nullptr,	nullptr              },
      {&env3ReleaseMenu,	&env3SustainMenu,	    &env3DecayMenu,	    &env3AttackMenu,	nullptr,	                nullptr,	nullptr,	nullptr              },
      {&env4ReleaseMenu,	&env4SustainMenu,	    &env4DecayMenu,	    &env4AttackMenu,	nullptr,	                nullptr,	nullptr,	nullptr              },
-@@ -1951,10 +2971,32 @@ PLACE_SDRAM_DATA MenuItem* paramShortcutsForSoundsSecondLayer[][kDisplayHeight]
+@@ -1951,10 +3053,32 @@ PLACE_SDRAM_DATA MenuItem* paramShortcutsForSoundsSecondLayer[][kDisplayHeight]
      {nullptr,	        nullptr,	            nullptr,	        nullptr,	        nullptr,					nullptr,	nullptr,	nullptr              },
      {&lfo3RateMenu,	    &lfo3SyncMenu,	        &lfo3TypeMenu,	    nullptr,	        nullptr,	                nullptr,	nullptr,	nullptr              },
      {&lfo4RateMenu,	    &lfo4SyncMenu,	        &lfo4TypeMenu,	    nullptr,	        nullptr,	                nullptr,	nullptr,	nullptr              },
@@ -29348,7 +31256,7 @@ index 7bbd559f6..9ca5ea824 100644
  PLACE_SDRAM_DATA MenuItem* paramShortcutsForAudioClips[kDisplayWidth][kDisplayHeight] = {
      {nullptr,                 &audioClipReverseMenu,   nullptr,                    &sample0PitchSpeedMenu,       nullptr,             &file0SelectorMenu,  &audioClipInterpolationMenu,&audioClipSampleMarkerEditorMenuEnd},
      {nullptr,                 &audioClipReverseMenu,   nullptr,                    &sample0PitchSpeedMenu,       nullptr,             &file0SelectorMenu,  &audioClipInterpolationMenu,&audioClipSampleMarkerEditorMenuEnd},
-@@ -2000,7 +3042,7 @@ PLACE_SDRAM_DATA MenuItem* paramShortcutsForKitGlobalFX[][kDisplayHeight] = {
+@@ -2000,7 +3124,7 @@ PLACE_SDRAM_DATA MenuItem* paramShortcutsForKitGlobalFX[][kDisplayHeight] = {
      {nullptr,                 nullptr,                 nullptr,                        nullptr,                        nullptr,                     nullptr,                nullptr,                  nullptr                            },
      {nullptr,                 nullptr,                 nullptr,                        nullptr,                        nullptr,                     nullptr,                nullptr,                  nullptr                            },
      {nullptr,                 nullptr,                 nullptr,                        nullptr,                        nullptr,                     nullptr,                nullptr,                  nullptr             				 },
@@ -29357,7 +31265,7 @@ index 7bbd559f6..9ca5ea824 100644
      {nullptr,              	 nullptr,                 nullptr,                        nullptr,                        nullptr,                     &threshold,             nullptr,                  nullptr                            },
      {nullptr,                 nullptr,                 nullptr,                        nullptr,                        &globalLPFMorphMenu,         &lpfModeMenu,           &globalLPFResMenu,        &globalLPFFreqMenu                 },
      {nullptr,                 nullptr,                 nullptr,                        nullptr,                        &globalHPFMorphMenu,         &hpfModeMenu,           &globalHPFResMenu,        &globalHPFFreqMenu                 },
-@@ -2024,7 +3066,7 @@ PLACE_SDRAM_BSS deluge::vector<HorizontalMenu*> horizontalMenusChainForSound = {
+@@ -2024,7 +3148,7 @@ PLACE_SDRAM_BSS deluge::vector<HorizontalMenu*> horizontalMenusChainForSound = {
  PLACE_SDRAM_BSS deluge::vector<HorizontalMenu*> horizontalMenusChainForKit = {
  	&kitClipMasterMenu,
  	&globalFiltersMenuGroup, &globalEQMenu, &globalModFXMenu,
@@ -34604,7 +36512,7 @@ index 8ba4446a9..b40f41e82 100644
  	NumericLayer* topLayer = nullptr;
  	int8_t nextTransitionDirection = 0;
 diff --git a/src/deluge/hid/hid_sysex.cpp b/src/deluge/hid/hid_sysex.cpp
-index 51a40bfd2..02630b7d6 100644
+index 51a40bfd2..dcc74f545 100644
 --- a/src/deluge/hid/hid_sysex.cpp
 +++ b/src/deluge/hid/hid_sysex.cpp
 @@ -1,15 +1,75 @@
@@ -34683,7 +36591,7 @@ index 51a40bfd2..02630b7d6 100644
  #include <cstring>
  
  MIDICable* midiDisplayCable = nullptr;
-@@ -17,6 +77,5752 @@ int32_t midiDisplayUntil = 0;
+@@ -17,6 +77,5865 @@ int32_t midiDisplayUntil = 0;
  uint8_t* oledDeltaImage = nullptr;
  bool oledDeltaForce = true;
  
@@ -36978,7 +38886,7 @@ index 51a40bfd2..02630b7d6 100644
 +	MOD_TRANSPOSE, ///< An FM modulator's transpose (param: which), -48 to +48
 +	OSC_TYPE,      ///< An oscillator's type (param: which): sine to analog saw can be picked; wavetable, sample shown
 +	SYNC,          ///< Oscillator sync, 0 / 1
-+	LPF_MODE,      ///< As the LPF mode menu: 12 dB, 24 dB, drive, BROPHET, BRUNO106, SVF band, SVF notch, off
++	LPF_MODE,      ///< As the LPF mode menu: 12 dB, 24 dB, drive, BROPHET, BRUNO106, BROOG, SVF band, SVF notch, off
 +	HPF_MODE,      ///< As the HPF mode menu: SVF band, SVF notch, ladder, off
 +	LFO_TYPE,      ///< An LFO's wave (param: LFO1_ID or LFO2_ID)
 +	MODFX_TYPE,    ///< ModFXType
@@ -37012,11 +38920,18 @@ index 51a40bfd2..02630b7d6 100644
 +	REVERB,           ///< The song's reverb (param: 0 room size, 1 damping, 2 width), 0 to 50
 +	UNISON_SPREAD,    ///< Unison stereo spread, 0 to 50
 +	PAN_SPREAD,       ///< Voice pan spread, 0 to 50
++	// BROOG
++	CABLE,     ///< A patch cable's amount (to param, from source), 0 to amount, its sign kept
++	KBD,       ///< KEYBOARD CONTROL: the note to the cutoff, off / 1 / 2 / both, as the instrument's two switches
++	DECAY_SW,  ///< The DECAY switch (patch byte BROOG_DECAY_SW): on, both envelopes release at their decay's time
++	ENV_DECAY, ///< An envelope's decay (param: 0 or 1), and with the DECAY switch on its release too
 +};
 +struct DrumPanelControl {
 +	DKind kind;
-+	int32_t param = 0; ///< Slot, Patch param, patched param, oscillator or voice byte
-+	uint8_t max = 0;   ///< The last option, or the top of a DX7 range
++	int32_t param = 0;                      ///< Slot, Patch param, patched param, oscillator or voice byte
++	uint8_t max = 0;                        ///< The last option, or the top of a DX7 range
++	PatchSource source = PatchSource::NONE; ///< CABLE: from
++	int32_t amount = 0;                     ///< CABLE: the amount at the top
 +};
 +constexpr int32_t kNumTribePanel = 21;
 +constexpr int32_t kNumCycPanel = 14;
@@ -37030,6 +38945,7 @@ index 51a40bfd2..02630b7d6 100644
 +constexpr int32_t kNumSubtractivePanel = 40;
 +constexpr int32_t kNumFmPanel = 32;
 +constexpr int32_t kNumRingmodPanel = 33;
++constexpr int32_t kNumBroogPanel = 40;
 +constexpr int32_t kMaxDrumPanel = 40;
 +constexpr int32_t kDrumTranspose = 48;
 +using PC = DrumPanelControl;
@@ -37274,7 +39190,7 @@ index 51a40bfd2..02630b7d6 100644
 +    {DKind::STANDARD, P::LOCAL_LPF_FREQ},
 +    {DKind::STANDARD, P::LOCAL_LPF_RESONANCE},
 +    {DKind::STANDARD, P::LOCAL_LPF_MORPH},
-+    {DKind::LPF_MODE, 0, 7},
++    {DKind::LPF_MODE, 0, 8},
 +    {DKind::STANDARD, P::LOCAL_HPF_FREQ},
 +    {DKind::STANDARD, P::LOCAL_HPF_RESONANCE},
 +    {DKind::HPF_MODE, 0, 3},
@@ -37336,7 +39252,7 @@ index 51a40bfd2..02630b7d6 100644
 +    {DKind::STANDARD, P::LOCAL_LPF_FREQ},
 +    {DKind::STANDARD, P::LOCAL_LPF_RESONANCE},
 +    {DKind::STANDARD, P::LOCAL_LPF_MORPH},
-+    {DKind::LPF_MODE, 0, 7},
++    {DKind::LPF_MODE, 0, 8},
 +    {DKind::STANDARD, P::LOCAL_HPF_FREQ},
 +    {DKind::STANDARD, P::LOCAL_HPF_RESONANCE},
 +    DELUGE_ENVELOPES(0),
@@ -37353,6 +39269,54 @@ index 51a40bfd2..02630b7d6 100644
 +    {DKind::STANDARD, P::GLOBAL_VOLUME_POST_FX},
 +    {DKind::UNPATCHED, P::UNPATCHED_PORTAMENTO},
 +};
++// BROOG, the panel left to right: the controllers, the oscillator bank, the mixer (FEEDBACK where EXTERNAL INPUT
++// was), the modifiers, then the Bribe mods and the output
++constexpr int32_t kBroogEnvMax = 1 << 30;                                     ///< 8 octaves
++constexpr int32_t kBroogKybd = static_cast<int32_t>((int64_t{1} << 33) / 12); ///< 1 octave an octave
++constexpr DrumPanelControl kBroogPanel[kNumBroogPanel] = {
++    {DKind::UNPATCHED, P::UNPATCHED_PORTAMENTO},                                 // 0 glide
++    {DKind::SLOT, DC::BROOG_MOD_MIX},                                            // 1 modulation mix
++    {DKind::SLOT, DC::BROOG_MOD_AMOUNT},                                         // 2 modulation wheel
++    {DKind::CHOICE, DP::BROOG_RANGE1, 5},                                        // 3 osc 1 range
++    {DKind::CHOICE, DP::BROOG_WAVE1, 5},                                         // 4 osc 1 waveform
++    {DKind::CHOICE, DP::BROOG_RANGE2, 5},                                        // 5 osc 2 range
++    {DKind::SLOT, DC::BROOG_OSC2_FREQ},                                          // 6 osc 2 frequency
++    {DKind::CHOICE, DP::BROOG_WAVE2, 5},                                         // 7 osc 2 waveform
++    {DKind::CHOICE, DP::BROOG_RANGE3, 5},                                        // 8 osc 3 range
++    {DKind::SLOT, DC::BROOG_OSC3_FREQ},                                          // 9 osc 3 frequency
++    {DKind::CHOICE, DP::BROOG_WAVE3, 5},                                         // 10 osc 3 waveform
++    {DKind::CHOICE, DP::BROOG_OSC_MOD, 1},                                       // 11 oscillator modulation
++    {DKind::CHOICE, DP::BROOG_OSC3_KEYS, 1},                                     // 12 osc 3 control
++    {DKind::SLOT, DC::BROOG_MIX1},                                               // 13 mixer osc 1
++    {DKind::SLOT, DC::BROOG_MIX2},                                               // 14 mixer osc 2
++    {DKind::SLOT, DC::BROOG_MIX3},                                               // 15 mixer osc 3
++    {DKind::SLOT, DC::BROOG_NOISE},                                              // 16 mixer noise
++    {DKind::CHOICE, DP::BROOG_PINK, 1},                                          // 17 white / pink
++    {DKind::STANDARD, P::LOCAL_VOICE_FEEDBACK},                                  // 18 feedback (the ext input)
++    {DKind::STANDARD, P::LOCAL_LPF_FREQ},                                        // 19 cutoff
++    {DKind::STANDARD, P::LOCAL_LPF_RESONANCE},                                   // 20 emphasis
++    {DKind::CABLE, P::LOCAL_LPF_FREQ, 0, PatchSource::ENVELOPE_1, kBroogEnvMax}, // 21 amount of contour
++    {DKind::CHOICE, DP::BROOG_FILTER_MOD, 1},                                    // 22 filter modulation
++    {DKind::KBD, 0, 3},                                                          // 23 keyboard control
++    {DKind::STANDARD, P::LOCAL_ENV_1_ATTACK},                                    // 24 filter contour
++    {DKind::ENV_DECAY, 1},                                                       // 25
++    {DKind::STANDARD, P::LOCAL_ENV_1_SUSTAIN},                                   // 26
++    {DKind::STANDARD, P::LOCAL_ENV_0_ATTACK},                                    // 27 loudness contour
++    {DKind::ENV_DECAY, 0},                                                       // 28
++    {DKind::STANDARD, P::LOCAL_ENV_0_SUSTAIN},                                   // 29
++    {DKind::DECAY_SW, 0, 1},                                                     // 30 decay switch
++    {DKind::STANDARD, P::LOCAL_LPF_MORPH},                                       // 31 Bribe mods: drive
++    {DKind::SLOT, DC::BROOG_SLOP},                                               // 32 slop
++    {DKind::CHOICE, DP::BROOG_SYNC, 1},                                          // 33 sync 2 > 1
++    {DKind::SLOT, DC::BROOG_FM},                                                 // 34 FM 3 > 1
++    {DKind::POLY, 0, 3},                                                         // 35 voice: auto, poly, mono, legato
++    {DKind::STANDARD, P::GLOBAL_VOLUME_POST_FX},                                 // 36 output level
++    {DKind::STANDARD, P::GLOBAL_DELAY_FEEDBACK},                                 // 37 delay
++    {DKind::STANDARD, P::GLOBAL_REVERB_AMOUNT},                                  // 38 reverb
++    {DKind::CHOICE, DP::BROOG_MIX_OFF, 15},                                      // 39 mixer rockers (bits: off)
++};
++/// KEYBOARD CONTROL's switches as tracking (CA-72's KEYBOARD_CONTROL: 1, 2, both), and back
++constexpr float kBroogKbdShares[4] = {0.f, 0.3276f, 0.6486f, 0.9555f};
 +#undef DELUGE_ENVELOPES
 +#undef DRUM_PANEL_ROW
 +static_assert(kMaxDrumPanel <= kMaxPanelControls && kMaxDrumPanel <= 64);
@@ -37396,6 +39360,7 @@ index 51a40bfd2..02630b7d6 100644
 +		       : ds::isUltrakik(engine) ? 8
 +		       : ds::isXia(engine)      ? 9
 +		       : ds::isRings(engine)    ? 10
++		       : ds::isBroog(engine)    ? 16
 +		                                : 0;
 +	}
 +	const SynthMode mode = sound->getSynthMode();
@@ -37444,6 +39409,8 @@ index 51a40bfd2..02630b7d6 100644
 +		return kNumFmPanel;
 +	case 15:
 +		return kNumRingmodPanel;
++	case 16:
++		return kNumBroogPanel;
 +	default:
 +		return 0;
 +	}
@@ -37505,6 +39472,8 @@ index 51a40bfd2..02630b7d6 100644
 +		return kSubtractivePanel[id];
 +	case 14:
 +		return kFmPanel[id];
++	case 16:
++		return kBroogPanel[id];
 +	default:
 +		return kRingmodPanel[id];
 +	}
@@ -37579,6 +39548,28 @@ index 51a40bfd2..02630b7d6 100644
 +			break;
 +		case DKind::LPF_MODE:
 +			pos = std::min<int32_t>(util::to_underlying(sound->lpfMode), kNumLPFModes);
++			break;
++		case DKind::CABLE:
++			pos = panelFromAmount(std::abs(cableAmount(cablesOf(params), c.source, c.param)), c.amount);
++			break;
++		case DKind::KBD: {
++			// The nearest of the switches' settings
++			const float share = static_cast<float>(cableAmount(cablesOf(params), PatchSource::NOTE, P::LOCAL_LPF_FREQ))
++			                    / static_cast<float>(kBroogKybd);
++			int32_t best = 0;
++			for (int32_t k = 1; k < 4; k++) {
++				if (std::abs(share - kBroogKbdShares[k]) < std::abs(share - kBroogKbdShares[best])) {
++					best = k;
++				}
++			}
++			pos = best;
++			break;
++		}
++		case DKind::DECAY_SW:
++			pos = patch.get(DP::BROOG_DECAY_SW) != 0;
++			break;
++		case DKind::ENV_DECAY:
++			pos = panelFromStandard(patched->getValue(P::LOCAL_ENV_0_DECAY + c.param));
 +			break;
 +		case DKind::HPF_MODE:
 +			pos = std::clamp<int32_t>(util::to_underlying(sound->hpfMode) - kFirstHPFMode, 0, 3);
@@ -37881,6 +39872,36 @@ index 51a40bfd2..02630b7d6 100644
 +	case DKind::LPF_MODE:
 +		sound->lpfMode = (pos >= kNumLPFModes) ? FilterMode::OFF : static_cast<FilterMode>(pos);
 +		break;
++	case DKind::CABLE: {
++		const int32_t now = cableAmount(cablesOf(params), c.source, c.param);
++		const int32_t amount = amountFromPanel(pos, c.amount);
++		setCable(modelStack, c.source, c.param, now < 0 ? -amount : amount);
++		break;
++	}
++	case DKind::KBD:
++		setCable(modelStack, PatchSource::NOTE, P::LOCAL_LPF_FREQ,
++		         static_cast<int32_t>(kBroogKbdShares[std::min<int32_t>(pos, 3)] * static_cast<float>(kBroogKybd)));
++		break;
++	case DKind::DECAY_SW: {
++		// On: each envelope releases at its decay's time, as the instrument's contours fall at DECAY's rate. Off: a
++		// quick fall, as its switch's resistor makes it
++		const bool on = pos != 0;
++		patch().set(DP::BROOG_DECAY_SW, on);
++		PatchedParamSet* patched = params->getPatchedParamSet();
++		for (int32_t e = 0; e < 2; e++) {
++			setPatched(modelStack, P::LOCAL_ENV_0_RELEASE + e,
++			           on ? patched->getValue(P::LOCAL_ENV_0_DECAY + e) : standardFromPanel(kPanelMax / 50));
++		}
++		break;
++	}
++	case DKind::ENV_DECAY: {
++		const int32_t value = standardFromPanel(pos);
++		setPatched(modelStack, P::LOCAL_ENV_0_DECAY + c.param, value);
++		if (sound->sources[0].drumPatch().get(DP::BROOG_DECAY_SW) != 0) {
++			setPatched(modelStack, P::LOCAL_ENV_0_RELEASE + c.param, value);
++		}
++		break;
++	}
 +	case DKind::HPF_MODE:
 +		sound->hpfMode = static_cast<FilterMode>(std::min<int32_t>(pos, 3) + kFirstHPFMode);
 +		break;
@@ -38526,7 +40547,7 @@ index 51a40bfd2..02630b7d6 100644
 +    {{DKind::STANDARD, P::LOCAL_MODULATOR_1_FEEDBACK}, S_FMMOD},
 +    {{DKind::MOD2_DEST, 0, 1}, S_FMMOD},
 +    // 21 LPF, 25 HPF, 29 route
-+    {{DKind::LPF_MODE, 0, 7}, S_LPF},
++    {{DKind::LPF_MODE, 0, 8}, S_LPF},
 +    {{DKind::STANDARD, P::LOCAL_LPF_FREQ}, S_LPF},
 +    {{DKind::STANDARD, P::LOCAL_LPF_RESONANCE}, S_LPF},
 +    {{DKind::STANDARD, P::LOCAL_LPF_MORPH}, S_LPF},
@@ -40049,9 +42070,9 @@ index 51a40bfd2..02630b7d6 100644
 +		return;
 +	}
 +	if (data[2] == 20) {
-+		// 20 <panel> <control> <hi> <lo> = move a table built panel's control there (panels 4 to 15). Moves for
++		// 20 <panel> <control> <hi> <lo> = move a table built panel's control there (panels 4 to 16). Moves for
 +		// another panel than the waiting ones replace them.
-+		if (len >= 7 && data[3] >= 4 && data[3] <= 15 && data[4] < kMaxDrumPanel) {
++		if (len >= 7 && data[3] >= 4 && data[3] <= 16 && data[4] < kMaxDrumPanel) {
 +			if (data[3] != pendingDrumKind) {
 +				pendingDrumMask = 0;
 +				pendingDrumKind = data[3];
@@ -40081,7 +42102,7 @@ index 51a40bfd2..02630b7d6 100644
 +	if (data[2] == 23 || data[2] == 24) {
 +		// 23 <panel> <control> = a panel control was touched: light the mod button whose gold knobs turn it.
 +		// 24 <panel> <control> = the same, and open its setting (SHIFT + its shortcut pad).
-+		if (len >= 5 && data[3] >= 1 && data[3] <= 15) {
++		if (len >= 5 && data[3] >= 1 && data[3] <= 16) {
 +			pendingTouchKind = data[3];
 +			pendingTouchId = data[4];
 +			pendingTouchShortcut = data[2] == 24;
@@ -40436,7 +42457,7 @@ index 51a40bfd2..02630b7d6 100644
  void HIDSysex::sysexReceived(MIDICable& cable, uint8_t* data, int32_t len) {
  	if (len < 3) {
  		return;
-@@ -35,6 +5841,10 @@ void HIDSysex::sysexReceived(MIDICable& cable, uint8_t* data, int32_t len) {
+@@ -35,6 +5954,10 @@ void HIDSysex::sysexReceived(MIDICable& cable, uint8_t* data, int32_t len) {
  		readBlock(cable);
  		break;
  
@@ -40447,7 +42468,7 @@ index 51a40bfd2..02630b7d6 100644
  	default:
  		break;
  	}
-@@ -79,6 +5889,8 @@ void HIDSysex::sendDisplayIfChanged() {
+@@ -79,6 +6002,8 @@ void HIDSysex::sendDisplayIfChanged() {
  	// NB: timer is only used for throttling, under good conditions sending
  	// is driven by the display subsystem only
  	uiTimerManager.unsetTimer(TimerName::SYSEX_DISPLAY);
@@ -40456,7 +42477,7 @@ index 51a40bfd2..02630b7d6 100644
  	if (midiDisplayCable == nullptr || AudioEngine::audioSampleTimer > midiDisplayUntil) {
  		return;
  	}
-@@ -236,3 +6048,467 @@ void HIDSysex::readBlock(MIDICable& cable) {
+@@ -236,3 +6161,467 @@ void HIDSysex::readBlock(MIDICable& cable) {
  	                                     // 		device->sendSysex(reply, packed + 7); //
  	cable.sendSysex(reply, packed + 10); //
  }
@@ -43878,10 +45899,10 @@ index 000000000..196facd70
 +} // namespace deluge::preset_kit
 diff --git a/src/deluge/model/instrument/synth_instruments.h b/src/deluge/model/instrument/synth_instruments.h
 new file mode 100644
-index 000000000..52f3e7f40
+index 000000000..121836737
 --- /dev/null
 +++ b/src/deluge/model/instrument/synth_instruments.h
-@@ -0,0 +1,128 @@
+@@ -0,0 +1,133 @@
 +/*
 + * Copyright © 2026 the Deluge community.
 + *
@@ -43928,12 +45949,14 @@ index 000000000..52f3e7f40
 +	bool init;
 +	/// BRUNO106 (the KR-106 DCO voice in SYNTH MODE). As BROPHET: its presets are the way in.
 +	bool bruno106 = false;
++	/// BROOG (CA-72's light voice in SYNTH MODE). As BROPHET: its presets are the way in.
++	bool broog = false;
 +};
 +
 +// BROPHET goes after DX7, and BRUNO106 after BROPHET, so the types saved before them (Defaults > Synth instrument) keep
 +// their numbers. DX7 only shows
 +// with its setting on, so it usually comes straight after BRINGS.
-+inline constexpr std::array<SynthInstrument, 10> kSynthInstruments{{
++inline constexpr std::array<SynthInstrument, 11> kSynthInstruments{{
 +    {l10n::String::STRING_FOR_SYNTH_TYPE_SUBT, "SYNTHS/SUBT", SynthMode::SUBTRACTIVE, false, false, false, false,
 +     false},
 +    {l10n::String::STRING_FOR_SYNTH_TYPE_FM, "SYNTHS/FM", SynthMode::FM, false, false, false, false, false},
@@ -43949,6 +45972,9 @@ index 000000000..52f3e7f40
 +     false, false, true},
 +    // The 303 (SYNTH MODE 303): after BRUNO106, so the types saved before it keep their numbers
 +    {l10n::String::STRING_FOR_SYNTH_TYPE_303, "SYNTHS/303", SynthMode::TB303, false, false, false, false, false},
++    // BROOG: after the 303, so the types saved before it keep their numbers
++    {l10n::String::STRING_FOR_SYNTH_TYPE_BROOG, "SYNTHS/BROOG", SynthMode::SUBTRACTIVE, false, false, false, false,
++     false, false, true},
 +    {l10n::String::STRING_FOR_SYNTH_TYPE_INIT, "SYNTHS", SynthMode::SUBTRACTIVE, false, false, false, false, true},
 +}};
 +
@@ -44163,23 +46189,24 @@ index 47d9c940c..5567acebd 100644
  		// Do Mod FX
  		modFXLFO.tick(numSamples, phaseIncrement);
 diff --git a/src/deluge/model/mod_controllable/filters/filter_config.cpp b/src/deluge/model/mod_controllable/filters/filter_config.cpp
-index 486170691..f2ac253c6 100644
+index 486170691..a626ab4f6 100644
 --- a/src/deluge/model/mod_controllable/filters/filter_config.cpp
 +++ b/src/deluge/model/mod_controllable/filters/filter_config.cpp
-@@ -8,6 +8,8 @@ namespace deluge::dsp::filter {
+@@ -8,6 +8,9 @@ namespace deluge::dsp::filter {
  EnumStringMap<FilterMode, kNumFilterModes> filterMap({{{FilterMode::TRANSISTOR_12DB, "12dB"},
                                                         {FilterMode::TRANSISTOR_24DB, "24dB"},
                                                         {FilterMode::TRANSISTOR_24DB_DRIVE, "24dBDrive"},
 +                                                       {FilterMode::BROPHET, "Brophet"},
 +                                                       {FilterMode::BRUNO106, "Bruno106"},
++                                                       {FilterMode::BROOG, "Broog"},
                                                         {FilterMode::SVF_BAND, "SVF_Band"},
                                                         {FilterMode::SVF_NOTCH, "SVF_Notch"},
                                                         {FilterMode::HPLADDER, "HPLadder"},
 diff --git a/src/deluge/model/mod_controllable/filters/filter_config.h b/src/deluge/model/mod_controllable/filters/filter_config.h
-index 701919156..d793ba43b 100644
+index 701919156..3e77d5371 100644
 --- a/src/deluge/model/mod_controllable/filters/filter_config.h
 +++ b/src/deluge/model/mod_controllable/filters/filter_config.h
-@@ -26,13 +26,15 @@ enum class FilterMode {
+@@ -26,13 +26,16 @@ enum class FilterMode {
  	TRANSISTOR_12DB,
  	TRANSISTOR_24DB,
  	TRANSISTOR_24DB_DRIVE, // filter logic relies on ladders being first and contiguous
@@ -44187,6 +46214,7 @@ index 701919156..d793ba43b 100644
 -	SVF_NOTCH,             // last LPF mode
 +	BROPHET,   // Pro-54's old filter (see dsp/filter/brophet.h). Counted with the ladders: its morph is drive
 +	BRUNO106,  // KR-106's IR3109 filter (see dsp/filter/bruno106.h). Counted with the ladders: its morph is drive
++	BROOG,     // CA-72's transistor ladder (see dsp/filter/broog.h). Counted with the ladders: its morph is drive
 +	SVF_BAND,  // first HPF mode
 +	SVF_NOTCH, // last LPF mode
  	HPLADDER,
@@ -44194,22 +46222,22 @@ index 701919156..d793ba43b 100644
  };
  constexpr int32_t kNumFilterModes = util::to_underlying(FilterMode::OFF) + 1;
 -constexpr FilterMode kLastLadder = FilterMode::TRANSISTOR_24DB_DRIVE;
-+constexpr FilterMode kLastLadder = FilterMode::BRUNO106;
++constexpr FilterMode kLastLadder = FilterMode::BROOG;
  constexpr int32_t kNumLPFModes = util::to_underlying(FilterMode::SVF_NOTCH) + 1;
  constexpr FilterMode lastLpfMode = FilterMode::SVF_NOTCH;
  constexpr FilterMode firstHPFMode = FilterMode::SVF_BAND;
-@@ -56,8 +58,8 @@ namespace deluge::dsp::filter {
+@@ -56,8 +59,8 @@ namespace deluge::dsp::filter {
  
  enum class FilterFamily { LP_LADDER, SVF, HP_LADDER, NONE };
  constexpr uint8_t kNumFamilies = 3;
 -enum LpLadderType { LP12, LP24, DRIVE };
 -constexpr uint8_t kNumLadders = 3;
-+enum LpLadderType { LP12, LP24, DRIVE, BROPHET, BRUNO106 };
-+constexpr uint8_t kNumLadders = 5;
++enum LpLadderType { LP12, LP24, DRIVE, BROPHET, BRUNO106, BROOG };
++constexpr uint8_t kNumLadders = 6;
  enum SVFType { BAND, NOTCH };
  constexpr uint8_t kNumSVF = 2;
  enum HPFType { HP12 };
-@@ -102,6 +104,14 @@ public:
+@@ -102,6 +105,18 @@ public:
  			family = FilterFamily::LP_LADDER;
  			type = LpLadderType::DRIVE;
  			break;
@@ -44221,11 +46249,15 @@ index 701919156..d793ba43b 100644
 +			family = FilterFamily::LP_LADDER;
 +			type = LpLadderType::BRUNO106;
 +			break;
++		case FilterMode::BROOG:
++			family = FilterFamily::LP_LADDER;
++			type = LpLadderType::BROOG;
++			break;
  		}
  	}
  
 diff --git a/src/deluge/model/mod_controllable/mod_controllable_audio.cpp b/src/deluge/model/mod_controllable/mod_controllable_audio.cpp
-index fd80ba04f..eb546fe09 100644
+index fd80ba04f..fb76be1bd 100644
 --- a/src/deluge/model/mod_controllable/mod_controllable_audio.cpp
 +++ b/src/deluge/model/mod_controllable/mod_controllable_audio.cpp
 @@ -65,9 +65,6 @@ ModControllableAudio::ModControllableAudio() {
@@ -44455,7 +46487,7 @@ index fd80ba04f..eb546fe09 100644
  				}
  				reader.exitTag();
  			}
-@@ -1439,6 +1569,10 @@ char const* ModControllableAudio::getLPFModeDisplayName() {
+@@ -1439,6 +1569,12 @@ char const* ModControllableAudio::getLPFModeDisplayName() {
  		return l10n::get(STRING_FOR_24DB_LADDER);
  	case FilterMode::TRANSISTOR_24DB_DRIVE:
  		return l10n::get(STRING_FOR_DRIVE);
@@ -44463,6 +46495,8 @@ index fd80ba04f..eb546fe09 100644
 +		return l10n::get(STRING_FOR_BROPHET_FILTER);
 +	case FilterMode::BRUNO106:
 +		return l10n::get(STRING_FOR_BRUNO106_FILTER);
++	case FilterMode::BROOG:
++		return l10n::get(STRING_FOR_BROOG_FILTER);
  	case FilterMode::SVF_BAND:
  		return l10n::get(STRING_FOR_SVF_BAND);
  	case FilterMode::SVF_NOTCH:
@@ -45648,7 +47682,7 @@ index 000000000..6c4f55856
 +
 +} // namespace deluge::swing_style
 diff --git a/src/deluge/model/voice/voice.cpp b/src/deluge/model/voice/voice.cpp
-index a22b64aa9..b1ee8f652 100644
+index a22b64aa9..d4ca4f7d6 100644
 --- a/src/deluge/model/voice/voice.cpp
 +++ b/src/deluge/model/voice/voice.cpp
 @@ -50,12 +50,17 @@
@@ -45938,12 +47972,13 @@ index a22b64aa9..b1ee8f652 100644
  	if (didStereoTempBuffer) {
  		int32_t* const oscBufferEnd = oscBuffer + (numSamples << 1);
  		// fold
-@@ -1519,10 +1705,10 @@ skipUnisonPart: {}
+@@ -1519,10 +1705,11 @@ skipUnisonPart: {}
  			dsp::foldBufferPolyApproximation(oscBuffer, oscBufferEnd, paramFinalValues[params::LOCAL_FOLD]);
  		}
  		// Filters
 -		filterSet.renderLongStereo(oscBuffer, oscBufferEnd);
 +		filterSet.renderLongStereo(oscBuffer, oscBufferEnd, voiceFeedback);
++		deluge::dsp::drum_synth::broog::filterFm.numSamples = 0; // BROOG's FILTER MOD is this voice's alone
  
  		// No clipping
 -		if (!sound.clippingAmount) {
@@ -45951,7 +47986,7 @@ index a22b64aa9..b1ee8f652 100644
  
  			int32_t const* __restrict__ oscBufferPos = oscBuffer; // For traversal
  			StereoSample* __restrict__ outputSample = (StereoSample*)soundBuffer;
-@@ -1550,7 +1736,38 @@ skipUnisonPart: {}
+@@ -1550,7 +1737,38 @@ skipUnisonPart: {}
  			} while (oscBufferPos != oscBufferEnd);
  		}
  
@@ -45991,12 +48026,13 @@ index a22b64aa9..b1ee8f652 100644
  		else {
  
  			int32_t const* __restrict__ oscBufferPos = oscBuffer; // For traversal
-@@ -1603,10 +1820,10 @@ skipUnisonPart: {}
+@@ -1603,10 +1821,11 @@ skipUnisonPart: {}
  			dsp::foldBufferPolyApproximation(oscBuffer, oscBufferEnd, foldAmount);
  		}
  
 -		filterSet.renderLong(oscBuffer, oscBufferEnd, numSamples);
 +		filterSet.renderLong(oscBuffer, oscBufferEnd, numSamples, 1, voiceFeedback);
++		deluge::dsp::drum_synth::broog::filterFm.numSamples = 0; // BROOG's FILTER MOD is this voice's alone
  
  		// No clipping
 -		if (!sound.clippingAmount) {
@@ -46004,7 +48040,7 @@ index a22b64aa9..b1ee8f652 100644
  			int32_t const* __restrict__ oscBufferPos = oscBuffer; // For traversal
  			int32_t* __restrict__ outputSample = soundBuffer;
  			int32_t overallOscAmplitudeNow = overallOscAmplitudeLastTime;
-@@ -1635,7 +1852,39 @@ skipUnisonPart: {}
+@@ -1635,7 +1854,39 @@ skipUnisonPart: {}
  			} while (++oscBufferPos != oscBufferEnd);
  		}
  
@@ -46045,7 +48081,7 @@ index a22b64aa9..b1ee8f652 100644
  		else {
  			int32_t const* __restrict__ oscBufferPos = oscBuffer; // For traversal
  			int32_t* __restrict__ outputSample = soundBuffer;
-@@ -1956,6 +2205,42 @@ void Voice::renderFMWithFeedbackAdd(int32_t* bufferStart, int32_t numSamples, in
+@@ -1956,6 +2207,42 @@ void Voice::renderFMWithFeedbackAdd(int32_t* bufferStart, int32_t numSamples, in
  // require an additional copying(summing) step, 		and we might as well just apply amplitude while that's
  // happening, which is exactly how it is currently.
  
@@ -46088,7 +48124,7 @@ index a22b64aa9..b1ee8f652 100644
  void Voice::renderBasicSource(Sound& sound, ParamManagerForTimeline* paramManager, int32_t s,
                                int32_t* __restrict__ oscBuffer, int32_t numSamples, bool stereoBuffer,
                                int32_t sourceAmplitude, bool* __restrict__ unisonPartBecameInactive,
-@@ -1966,6 +2251,112 @@ void Voice::renderBasicSource(Sound& sound, ParamManagerForTimeline* paramManage
+@@ -1966,6 +2253,112 @@ void Voice::renderBasicSource(Sound& sound, ParamManagerForTimeline* paramManage
  
  	GeneralMemoryAllocator::get().checkStack("Voice::renderBasicSource");
  
@@ -46201,7 +48237,7 @@ index a22b64aa9..b1ee8f652 100644
  	// For each unison part
  	for (int32_t u = 0; u < sound.numUnison; u++) {
  
-@@ -2116,6 +2507,11 @@ pitchTooHigh:
+@@ -2116,6 +2509,11 @@ pitchTooHigh:
  
  			LoopType loopingType = guides[s].getLoopingType(sound.sources[s]);
  
@@ -46213,7 +48249,7 @@ index a22b64aa9..b1ee8f652 100644
  			int32_t interpolationBufferSize;
  
  			// If pitch adjustment...
-@@ -2133,6 +2529,12 @@ pitchTooHigh:
+@@ -2133,6 +2531,12 @@ pitchTooHigh:
  				if (!voiceSample->doneFirstRenderYet && !tryToStartMidNote
  				    && portaEnvelopePos == 0xFFFFFFFF) { // No porta
  
@@ -46226,7 +48262,7 @@ index a22b64aa9..b1ee8f652 100644
  					// If looping, make sure the loop isn't too short. If so, caching just wouldn't sound good /
  					// accurate
  					if (loopingType != LoopType::NONE) {
-@@ -2447,6 +2849,41 @@ dontUseCache: {}
+@@ -2447,6 +2851,41 @@ dontUseCache: {}
  					oscBuffer[i] += multiply_32x32_rshift32(uniBuf[i], sourceAmplitudeNow) << 6;
  				}
  			}
@@ -46268,7 +48304,7 @@ index a22b64aa9..b1ee8f652 100644
  
  			// Or regular wave
  		}
-@@ -2562,6 +2999,32 @@ static_assert(kNumEnvelopeStages < 8, "Too many envelope stages");
+@@ -2562,6 +3001,32 @@ static_assert(kNumEnvelopeStages < 8, "Too many envelope stages");
  static_assert(kNumVoicePriorities < 4, "Too many priority options");
  
  // Higher numbers are lower priority. 1 is top priority. Will never return 0, because nextVoiceState starts at 1
@@ -46301,7 +48337,7 @@ index a22b64aa9..b1ee8f652 100644
  uint32_t Voice::getPriorityRating() const {
  	return
  	    // Bits 30-31 - manual priority setting
-@@ -2574,7 +3037,7 @@ uint32_t Voice::getPriorityRating() const {
+@@ -2574,7 +3039,7 @@ uint32_t Voice::getPriorityRating() const {
  	    + ((uint32_t)std::min<size_t>(sound.numActiveVoices(), 7) << 27)
  
  	    // Bits 24-26 - envelope state
@@ -48815,10 +50851,10 @@ index 9eca346b7..31f46a097 100644
  	void switchGateOn(int32_t channel, int32_t doInstantlyIfPossible = false);
 diff --git a/src/deluge/processing/sound/drum_synth_params.h b/src/deluge/processing/sound/drum_synth_params.h
 new file mode 100644
-index 000000000..977170333
+index 000000000..830e7bb92
 --- /dev/null
 +++ b/src/deluge/processing/sound/drum_synth_params.h
-@@ -0,0 +1,316 @@
+@@ -0,0 +1,345 @@
 +/*
 + * Copyright © 2026 the Deluge community.
 + *
@@ -49086,6 +51122,35 @@ index 000000000..977170333
 +	}
 +}
 +
++/// What BROOG calls the setting on a control slot, or EMPTY_STRING for a slot it doesn't use
++inline deluge::l10n::String broogKnobName(int32_t slot) {
++	using enum deluge::l10n::String;
++	switch (slot) {
++	case DrumControls::BROOG_OSC2_FREQ:
++		return STRING_FOR_BROOG_FREQ2;
++	case DrumControls::BROOG_OSC3_FREQ:
++		return STRING_FOR_BROOG_FREQ3;
++	case DrumControls::BROOG_MIX1:
++		return STRING_FOR_BROOG_MIX1;
++	case DrumControls::BROOG_MIX2:
++		return STRING_FOR_BROOG_MIX2;
++	case DrumControls::BROOG_MIX3:
++		return STRING_FOR_BROOG_MIX3;
++	case DrumControls::BROOG_NOISE:
++		return STRING_FOR_BROOG_NOISE;
++	case DrumControls::BROOG_MOD_MIX:
++		return STRING_FOR_BROOG_MOD_MIX;
++	case DrumControls::BROOG_MOD_AMOUNT:
++		return STRING_FOR_BROOG_MOD_AMOUNT;
++	case DrumControls::BROOG_SLOP:
++		return STRING_FOR_BROOG_SLOP;
++	case DrumControls::BROOG_FM:
++		return STRING_FOR_BROOG_FM;
++	default:
++		return EMPTY_STRING;
++	}
++}
++
 +/// What BRUNO106 calls the setting on a control slot, or EMPTY_STRING for a slot it doesn't use
 +inline deluge::l10n::String bruno106KnobName(int32_t slot) {
 +	using enum deluge::l10n::String;
@@ -49136,7 +51201,7 @@ index 000000000..977170333
 +
 +} // namespace deluge::dsp::drum_synth
 diff --git a/src/deluge/processing/sound/sound.cpp b/src/deluge/processing/sound/sound.cpp
-index 5f4a82450..4fc60c047 100644
+index 5f4a82450..1bc2309a6 100644
 --- a/src/deluge/processing/sound/sound.cpp
 +++ b/src/deluge/processing/sound/sound.cpp
 @@ -32,6 +32,7 @@
@@ -49329,7 +51394,7 @@ index 5f4a82450..4fc60c047 100644
  
  	if (song_firmware_version < FirmwareVersion::official({4, 0, 0, "beta"})) {
  
-@@ -325,6 +468,311 @@ void Sound::setupAsBlankSynth(ParamManager* paramManager, bool is_dx) {
+@@ -325,6 +468,320 @@ void Sound::setupAsBlankSynth(ParamManager* paramManager, bool is_dx) {
  	doneReadingFromFile();
  }
  
@@ -49429,6 +51494,11 @@ index 5f4a82450..4fc60c047 100644
 +		// A synth: vibrato on mod rate / depth, as BROPHET. Sub and pulse width on Custom 2 / 3.
 +		layout = {-1, -1, DrumControls::BRUNO_SUB, DrumControls::BRUNO_PW};
 +		break;
++	case Engine::BROOG:
++		// A synth: vibrato on mod rate / depth, as BROPHET. Oscillator 2's FREQUENCY and the MODULATION wheel on
++		// Custom 2 / 3.
++		layout = {-1, -1, DrumControls::BROOG_OSC2_FREQ, DrumControls::BROOG_MOD_AMOUNT};
++		break;
 +	default:
 +		// The Cyc engines: Sweep / Contour, Color / Shape
 +		layout = {DrumControls::CYC_MACRO3, DrumControls::CYC_MACRO4, DrumControls::CYC_MACRO1,
@@ -49455,7 +51525,7 @@ index 5f4a82450..4fc60c047 100644
 +		layout.custom3 = sharedControlSlot(engine, StandardSlot::CHARACTER_B);
 +	}
 +
-+	if (deluge::dsp::drum_synth::isBrophet(engine) || deluge::dsp::drum_synth::isBruno106(engine)) {
++	if (deluge::dsp::drum_synth::isSynthEngine(engine)) {
 +		// A synth: the Deluge's own attack and release
 +		modKnobs[2][1].paramDescriptor.setToHaveParamOnly(params::LOCAL_ENV_0_ATTACK);
 +		modKnobs[2][0].paramDescriptor.setToHaveParamOnly(params::LOCAL_ENV_0_RELEASE);
@@ -49542,6 +51612,10 @@ index 5f4a82450..4fc60c047 100644
 +	}
 +	if (deluge::dsp::drum_synth::isBruno106(engine)) {
 +		const auto name = deluge::dsp::drum_synth::bruno106KnobName(slot);
++		return (name == EMPTY_STRING) ? nullptr : deluge::l10n::get(name);
++	}
++	if (deluge::dsp::drum_synth::isBroog(engine)) {
++		const auto name = deluge::dsp::drum_synth::broogKnobName(slot);
 +		return (name == EMPTY_STRING) ? nullptr : deluge::l10n::get(name);
 +	}
 +	if (deluge::dsp::drum_synth::isRings(engine)) {
@@ -49641,7 +51715,7 @@ index 5f4a82450..4fc60c047 100644
  ModFXType Sound::getModFXType() {
  	return modFXType_;
  }
-@@ -332,8 +780,18 @@ ModFXType Sound::getModFXType() {
+@@ -332,8 +789,18 @@ ModFXType Sound::getModFXType() {
  // Returns false if not enough ram
  bool Sound::setModFXType(ModFXType newType) {
  
@@ -49661,7 +51735,7 @@ index 5f4a82450..4fc60c047 100644
  		modfx.setupBuffer();
  		disableGrain();
  	}
-@@ -435,6 +893,9 @@ Error Sound::readTagFromFileOrError(Deserializer& reader, char const* tagName, P
+@@ -435,6 +902,9 @@ Error Sound::readTagFromFileOrError(Deserializer& reader, char const* tagName, P
  		if (synthMode != SynthMode::RINGMOD) { // Compatibility with old XML files
  			synthMode = stringToSynthMode(contents);
  		}
@@ -49671,7 +51745,7 @@ index 5f4a82450..4fc60c047 100644
  		// Uart::print("synth mode set to: ");
  		// Uart::println(synthMode);
  		reader.exitTag("mode");
-@@ -638,6 +1099,27 @@ Error Sound::readTagFromFileOrError(Deserializer& reader, char const* tagName, P
+@@ -638,6 +1108,27 @@ Error Sound::readTagFromFileOrError(Deserializer& reader, char const* tagName, P
  		reader.exitTag("unison", true);
  	}
  
@@ -49699,7 +51773,7 @@ index 5f4a82450..4fc60c047 100644
  	else if (!strcmp(tagName, "oscAPitchAdjust")) {
  		ENSURE_PARAM_MANAGER_EXISTS
  		patchedParams->readParam(reader, patchedParamsSummary, params::LOCAL_OSC_A_PITCH_ADJUST, readAutomationUpToPos);
-@@ -1249,6 +1731,34 @@ Error Sound::readTagFromFileOrError(Deserializer& reader, char const* tagName, P
+@@ -1249,6 +1740,34 @@ Error Sound::readTagFromFileOrError(Deserializer& reader, char const* tagName, P
  		reader.exitTag("envelope3", true);
  	}
  
@@ -49734,7 +51808,7 @@ index 5f4a82450..4fc60c047 100644
  	else if (!strcmp(tagName, "polyphonic")) {
  		polyphonic = stringToPolyphonyMode(reader.readTagOrAttributeValue());
  		reader.exitTag("polyphonic");
-@@ -1280,6 +1790,11 @@ Error Sound::readTagFromFileOrError(Deserializer& reader, char const* tagName, P
+@@ -1280,6 +1799,11 @@ Error Sound::readTagFromFileOrError(Deserializer& reader, char const* tagName, P
  		patchedParams->readParam(reader, patchedParamsSummary, params::LOCAL_FOLD, readAutomationUpToPos);
  		reader.exitTag("waveFold");
  	}
@@ -49746,7 +51820,7 @@ index 5f4a82450..4fc60c047 100644
  	else if (!strcmp(tagName, "midiOutput")) {
  		reader.match('{');
  		while (*(tagName = reader.readNextTagOrAttributeName())) {
-@@ -1347,6 +1862,13 @@ PatchCableAcceptance Sound::maySourcePatchToParam(PatchSource s, uint8_t p, Para
+@@ -1347,6 +1871,13 @@ PatchCableAcceptance Sound::maySourcePatchToParam(PatchSource s, uint8_t p, Para
  		return PatchCableAcceptance::DISALLOWED; // Can't patch local source to global param
  	}
  
@@ -49760,7 +51834,7 @@ index 5f4a82450..4fc60c047 100644
  	PatchedParamSet* patchedParams = paramManager->getPatchedParamSet();
  
  	switch (p) {
-@@ -1514,7 +2036,8 @@ void Sound::noteOn(ModelStackWithThreeMainThings* modelStack, ArpeggiatorBase* a
+@@ -1514,7 +2045,8 @@ void Sound::noteOn(ModelStackWithThreeMainThings* modelStack, ArpeggiatorBase* a
  
  	ModelStackWithSoundFlags* modelStackWithSoundFlags = modelStack->addSoundFlags();
  
@@ -49770,7 +51844,7 @@ index 5f4a82450..4fc60c047 100644
  	      || (modelStackWithSoundFlags->checkSourceEverActive(1))
  	      || (paramManager->getPatchedParamSet()->params[params::LOCAL_NOISE_VOLUME].containsSomething(-2147483648))))
  	    [[unlikely]] {
-@@ -1609,21 +2132,25 @@ void Sound::noteOnPostArpeggiator(ModelStackWithSoundFlags* modelStack, int32_t
+@@ -1609,21 +2141,25 @@ void Sound::noteOnPostArpeggiator(ModelStackWithSoundFlags* modelStack, int32_t
  
  	auto* paramManager = static_cast<ParamManagerForTimeline*>(modelStack->paramManager);
  
@@ -49800,7 +51874,7 @@ index 5f4a82450..4fc60c047 100644
  			    || std::ranges::any_of(std::views::iota(0, kNumSources),
  			                           [&](int32_t s) {
  				                           return isSourceActiveCurrently(s, paramManager)
-@@ -1646,7 +2173,17 @@ void Sound::noteOnPostArpeggiator(ModelStackWithSoundFlags* modelStack, int32_t
+@@ -1646,7 +2182,17 @@ void Sound::noteOnPostArpeggiator(ModelStackWithSoundFlags* modelStack, int32_t
  		}
  	}
  
@@ -49819,7 +51893,7 @@ index 5f4a82450..4fc60c047 100644
  		(*voiceForLegato)->changeNoteCode(modelStack, noteCodePreArp, noteCodePostArp, fromMIDIChannel, mpeValues);
  	}
  	else {
-@@ -1654,6 +2191,11 @@ void Sound::noteOnPostArpeggiator(ModelStackWithSoundFlags* modelStack, int32_t
+@@ -1654,6 +2200,11 @@ void Sound::noteOnPostArpeggiator(ModelStackWithSoundFlags* modelStack, int32_t
  			const ActiveVoice& voice = voiceToReuse != nullptr ? *voiceToReuse : this->acquireVoice();
  			int32_t envelopePositions[kNumEnvelopes];
  
@@ -49831,7 +51905,7 @@ index 5f4a82450..4fc60c047 100644
  			if (voiceToReuse != nullptr) [[unlikely]] {
  				// The osc phases and stuff will remain
  				for (int32_t e = 0; e < kNumEnvelopes; e++) {
-@@ -1692,6 +2234,8 @@ void Sound::noteOnPostArpeggiator(ModelStackWithSoundFlags* modelStack, int32_t
+@@ -1692,6 +2243,8 @@ void Sound::noteOnPostArpeggiator(ModelStackWithSoundFlags* modelStack, int32_t
  
  	lastNoteCode = noteCodePostArp; // Store for porta. We store that at both note-on and note-off.
  
@@ -49840,7 +51914,7 @@ index 5f4a82450..4fc60c047 100644
  	// Send midi out for sound drums
  	if (outputMidiChannel != MIDI_CHANNEL_NONE) {
  		int32_t outputNoteCode = noteCodePostArp;
-@@ -1708,9 +2252,9 @@ void Sound::noteOnPostArpeggiator(ModelStackWithSoundFlags* modelStack, int32_t
+@@ -1708,9 +2261,9 @@ void Sound::noteOnPostArpeggiator(ModelStackWithSoundFlags* modelStack, int32_t
  		midiEngine.sendNote(this, true, outputNoteCode, velocity, outputMidiChannel, 0);
  
  		// If the note doesn't have a tail (for ONCE samples for example and if ARP is OFF), we will never get a noteOff
@@ -49852,7 +51926,7 @@ index 5f4a82450..4fc60c047 100644
  		}
  	}
  }
-@@ -1778,6 +2322,8 @@ void Sound::allNotesOff(ModelStackWithThreeMainThings* modelStack, ArpeggiatorBa
+@@ -1778,6 +2331,8 @@ void Sound::allNotesOff(ModelStackWithThreeMainThings* modelStack, ArpeggiatorBa
  
  // noteCode = ALL_NOTES_OFF (default) means stop *any* voice, regardless of noteCode
  void Sound::noteOffPostArpeggiator(ModelStackWithSoundFlags* modelStack, int32_t noteCode) {
@@ -49861,7 +51935,7 @@ index 5f4a82450..4fc60c047 100644
  	// Send midi note offs out for specific notes,
  	// but only if the type of sound allows note tails (if not, note off was already sent right after its note on)
  	if (outputMidiChannel != MIDI_CHANNEL_NONE && allowNoteTails(modelStack, true)) {
-@@ -1865,6 +2411,16 @@ void Sound::noteOffPostArpeggiator(ModelStackWithSoundFlags* modelStack, int32_t
+@@ -1865,6 +2420,16 @@ void Sound::noteOffPostArpeggiator(ModelStackWithSoundFlags* modelStack, int32_t
  		midiEngine.sendAllNotesOff(this, outputMidiChannel, kMIDIOutputFilterNoMPE);
  	}
  
@@ -49878,7 +51952,7 @@ index 5f4a82450..4fc60c047 100644
  	if (voices_.empty()) {
  		return;
  	}
-@@ -1927,6 +2483,11 @@ justSwitchOff:
+@@ -1927,6 +2492,11 @@ justSwitchOff:
  bool Sound::allowNoteTails(ModelStackWithSoundFlags* modelStack, bool disregardSampleLoop) {
  	// Return yes unless all active sources are play-once samples, or envelope 0 has no sustain
  
@@ -49890,7 +51964,7 @@ index 5f4a82450..4fc60c047 100644
  	// If arp on, then definitely yes
  	ArpeggiatorSettings* arpSettings = getArpSettings((InstrumentClip*)modelStack->getTimelineCounterAllowNull());
  	if ((arpSettings != nullptr) && arpSettings->mode != ArpMode::OFF) {
-@@ -2176,7 +2737,7 @@ void Sound::reassessRenderSkippingStatus(ModelStackWithSoundFlags* modelStack, b
+@@ -2176,7 +2746,7 @@ void Sound::reassessRenderSkippingStatus(ModelStackWithSoundFlags* modelStack, b
  	// A note that couldn't get a voice yet is only ever started from render(), so we must keep rendering while one is
  	// pending - otherwise it'd stay pending forever (issue #2262)
  	bool skippingStatusNow =
@@ -49899,7 +51973,7 @@ index 5f4a82450..4fc60c047 100644
  	     && ((arpSettings == nullptr) || !getArp()->hasAnyInputNotesActive() || arpSettings->mode == ArpMode::OFF)
  	     && !getArp()->hasPendingNotes(arpSettings));
  
-@@ -2381,9 +2942,38 @@ void Sound::process_postarp_notes(ModelStackWithSoundFlags* modelStackWithSoundF
+@@ -2381,9 +2951,38 @@ void Sound::process_postarp_notes(ModelStackWithSoundFlags* modelStackWithSoundF
  	}
  }
  
@@ -49938,7 +52012,7 @@ index 5f4a82450..4fc60c047 100644
  
  	if (skippingRendering) {
  		compressor.gainReduction = 0;
-@@ -2392,6 +2982,9 @@ void Sound::render(ModelStackWithThreeMainThings* modelStack, std::span<StereoSa
+@@ -2392,6 +2991,9 @@ void Sound::render(ModelStackWithThreeMainThings* modelStack, std::span<StereoSa
  
  	ParamManagerForTimeline* paramManager = (ParamManagerForTimeline*)modelStack->paramManager;
  
@@ -49948,7 +52022,7 @@ index 5f4a82450..4fc60c047 100644
  	// Do global LFO
  	if (paramManager->getPatchCableSet()->isSourcePatchedToSomething(PatchSource::LFO_GLOBAL_1)) {
  		const auto patchSourceLFOGlobalUnderlying = util::to_underlying(PatchSource::LFO_GLOBAL_1);
-@@ -2496,18 +3089,31 @@ void Sound::render(ModelStackWithThreeMainThings* modelStack, std::span<StereoSa
+@@ -2496,18 +3098,31 @@ void Sound::render(ModelStackWithThreeMainThings* modelStack, std::span<StereoSa
  
  	// Setup delay
  	Delay::State delayWorkingState{};
@@ -49983,7 +52057,7 @@ index 5f4a82450..4fc60c047 100644
  
  	// FIXME(@stellar-aria): if we have simulataneous sounds rendering, they'll overwrite
  	// each other in this buffer. It probably should be object or thread-local
-@@ -2517,12 +3123,24 @@ void Sound::render(ModelStackWithThreeMainThings* modelStack, std::span<StereoSa
+@@ -2517,12 +3132,24 @@ void Sound::render(ModelStackWithThreeMainThings* modelStack, std::span<StereoSa
  	std::span sound_mono{sound_memory, output.size()};
  	std::span sound_stereo{(StereoSample*)sound_memory, output.size()};
  
@@ -50011,7 +52085,7 @@ index 5f4a82450..4fc60c047 100644
  
  		// Setup filters
  		bool thisHasFilters = hasFilters();
-@@ -2538,12 +3156,20 @@ void Sound::render(ModelStackWithThreeMainThings* modelStack, std::span<StereoSa
+@@ -2538,12 +3165,20 @@ void Sound::render(ModelStackWithThreeMainThings* modelStack, std::span<StereoSa
  		    thisHasFilters
  		    && (paramManager->getPatchCableSet()->doesParamHaveSomethingPatchedToIt(params::LOCAL_HPF_FREQ)
  		        || (hpfFreq != std::numeric_limits<q31_t>::min()) || (hpfMorph > std::numeric_limits<q31_t>::min()));
@@ -50032,7 +52106,7 @@ index 5f4a82450..4fc60c047 100644
  			if (!stillGoing) {
  				this->checkVoiceExists(voice, "E201");
  				this->freeActiveVoice(voice, modelStackWithSoundFlags, false);
-@@ -2605,9 +3231,27 @@ void Sound::render(ModelStackWithThreeMainThings* modelStack, std::span<StereoSa
+@@ -2605,9 +3240,27 @@ void Sound::render(ModelStackWithThreeMainThings* modelStack, std::span<StereoSa
  	int32_t modFXDepth = paramFinalValues[params::GLOBAL_MOD_FX_DEPTH - params::FIRST_GLOBAL];
  	int32_t modFXRate = paramFinalValues[params::GLOBAL_MOD_FX_RATE - params::FIRST_GLOBAL];
  
@@ -50061,7 +52135,7 @@ index 5f4a82450..4fc60c047 100644
  	processStutter(sound_stereo, paramManager);
  
  	processReverbSendAndVolume(sound_stereo, reverbBuffer, postFXVolume, postReverbVolume, reverbSendAmount, 0, true);
-@@ -2893,21 +3537,35 @@ const uint8_t patchedParamsWhichShouldBeZeroIfNoKnobAssigned[] = {
+@@ -2893,21 +3546,35 @@ const uint8_t patchedParamsWhichShouldBeZeroIfNoKnobAssigned[] = {
      params::LOCAL_PITCH_ADJUST, params::LOCAL_OSC_A_PITCH_ADJUST, params::LOCAL_OSC_B_PITCH_ADJUST,
      params::LOCAL_MODULATOR_0_PITCH_ADJUST, params::LOCAL_MODULATOR_1_PITCH_ADJUST};
  
@@ -50097,7 +52171,7 @@ index 5f4a82450..4fc60c047 100644
  		ModelStackWithParamId* modelStackWithParamId =
  		    modelStackWithParamCollection->addParamId(patchedParamsWhichShouldBeZeroIfNoKnobAssigned[i]);
  		ModelStackWithAutoParam* modelStackWithAutoParam = modelStackWithParamId->paramCollection->getAutoParamFromId(
-@@ -2985,6 +3643,15 @@ void Sound::doneReadingFromFile() {
+@@ -2985,6 +3652,15 @@ void Sound::doneReadingFromFile() {
  	for (int32_t m = 0; m < kNumModulators; m++) {
  		recalculateModulatorTransposer(m, nullptr);
  	}
@@ -50113,7 +52187,7 @@ index 5f4a82450..4fc60c047 100644
  }
  
  // Set cents for master transpose
-@@ -3042,6 +3709,32 @@ void Sound::setupUnisonStereoSpread() {
+@@ -3042,6 +3718,32 @@ void Sound::setupUnisonStereoSpread() {
  	}
  }
  
@@ -50146,7 +52220,7 @@ index 5f4a82450..4fc60c047 100644
  void Sound::calculateEffectiveVolume() {
  	// volumeNeutralValueForUnison = (float)getParamNeutralValue(params::LOCAL_VOLUME) / sqrt(numUnison);
  	volumeNeutralValueForUnison = (float)134217728 / sqrtf(numUnison);
-@@ -3053,8 +3746,20 @@ void Sound::setSynthMode(SynthMode value, Song* song) {
+@@ -3053,8 +3755,20 @@ void Sound::setSynthMode(SynthMode value, Song* song) {
  	killAllVoices(); // This saves a lot of potential problems, to do with samples playing. E002 was being caused
  
  	SynthMode oldSynthMode = synthMode;
@@ -50167,7 +52241,7 @@ index 5f4a82450..4fc60c047 100644
  	// Change mod knob functions over. Switching *to* FM...
  	if (synthMode == SynthMode::FM && oldSynthMode != SynthMode::FM) {
  		for (int32_t f = 0; f < kNumModButtons; f++) {
-@@ -3099,6 +3804,137 @@ void Sound::setSynthMode(SynthMode value, Song* song) {
+@@ -3099,6 +3813,137 @@ void Sound::setSynthMode(SynthMode value, Song* song) {
  	setupPatchingForAllParamManagers(song);
  }
  
@@ -50305,7 +52379,7 @@ index 5f4a82450..4fc60c047 100644
  void Sound::setModulatorTranspose(int32_t m, int32_t value, ModelStackWithSoundFlags* modelStack) {
  	modulatorTranspose[m] = value;
  	recalculateAllVoicePhaseIncrements(modelStack);
-@@ -3212,7 +4048,7 @@ bool Sound::anyNoteIsOn() {
+@@ -3212,7 +4057,7 @@ bool Sound::anyNoteIsOn() {
  		return (getArp()->hasAnyInputNotesActive());
  	}
  
@@ -50314,7 +52388,7 @@ index 5f4a82450..4fc60c047 100644
  }
  
  bool Sound::hasFilters() {
-@@ -3401,6 +4237,7 @@ Error Sound::readSourceFromFile(Deserializer& reader, int32_t s, ParamManagerFor
+@@ -3401,6 +4246,7 @@ Error Sound::readSourceFromFile(Deserializer& reader, int32_t s, ParamManagerFor
  				return Error::INSUFFICIENT_RAM;
  			}
  			int len = reader.readTagOrAttributeValueHexBytes(patch->params, 156);
@@ -50322,7 +52396,7 @@ index 5f4a82450..4fc60c047 100644
  			reader.exitTag("dx7patch");
  		}
  		else if (!strcmp(tagName, "dx7randomdetune")) {
-@@ -3411,6 +4248,21 @@ Error Sound::readSourceFromFile(Deserializer& reader, int32_t s, ParamManagerFor
+@@ -3411,6 +4257,21 @@ Error Sound::readSourceFromFile(Deserializer& reader, int32_t s, ParamManagerFor
  			patch->random_detune = reader.readTagOrAttributeValueInt();
  			reader.exitTag("dx7randomdetune");
  		}
@@ -50344,7 +52418,7 @@ index 5f4a82450..4fc60c047 100644
  		else if (!strcmp(tagName, "dx7enginemode")) {
  			DxPatch* patch = source->ensureDxPatch();
  			if (patch == nullptr) {
-@@ -3433,6 +4285,10 @@ Error Sound::readSourceFromFile(Deserializer& reader, int32_t s, ParamManagerFor
+@@ -3433,6 +4294,10 @@ Error Sound::readSourceFromFile(Deserializer& reader, int32_t s, ParamManagerFor
  			source->timeStretchAmount = reader.readTagOrAttributeValueInt();
  			reader.exitTag("timeStretchAmount");
  		}
@@ -50355,7 +52429,7 @@ index 5f4a82450..4fc60c047 100644
  		else if (!strcmp(tagName, "linearInterpolation")) {
  			if (reader.readTagOrAttributeValueInt()) {
  				source->sampleControls.interpolationMode = InterpolationMode::LINEAR;
-@@ -3643,6 +4499,9 @@ void Sound::writeSourceToFile(Serializer& writer, int32_t s, char const* tagName
+@@ -3643,6 +4508,9 @@ void Sound::writeSourceToFile(Serializer& writer, int32_t s, char const* tagName
  		writer.writeAttribute("reversed", source->sampleControls.reversed);
  		writer.writeAttribute("timeStretchEnable", source->sampleControls.pitchAndSpeedAreIndependent);
  		writer.writeAttribute("timeStretchAmount", source->timeStretchAmount);
@@ -50365,7 +52439,7 @@ index 5f4a82450..4fc60c047 100644
  		if (source->sampleControls.interpolationMode == InterpolationMode::LINEAR) {
  			writer.writeAttribute("linearInterpolation", 1);
  		}
-@@ -3767,6 +4626,11 @@ void Sound::writeSourceToFile(Serializer& writer, int32_t s, char const* tagName
+@@ -3767,6 +4635,11 @@ void Sound::writeSourceToFile(Serializer& writer, int32_t s, char const* tagName
  			}
  			goto justCloseTag;
  		}
@@ -50377,7 +52451,7 @@ index 5f4a82450..4fc60c047 100644
  		else {
  justCloseTag:
  			writer.closeTag();
-@@ -3856,6 +4720,18 @@ bool Sound::readParamTagFromFile(Deserializer& reader, char const* tagName, Para
+@@ -3856,6 +4729,18 @@ bool Sound::readParamTagFromFile(Deserializer& reader, char const* tagName, Para
  		patchedParams->readParam(reader, patchedParamsSummary, params::LOCAL_FOLD, readAutomationUpToPos);
  		reader.exitTag("waveFold");
  	}
@@ -50396,7 +52470,7 @@ index 5f4a82450..4fc60c047 100644
  
  	else if (!strcmp(tagName, "envelope1")) {
  		reader.match('{');
-@@ -4038,9 +4914,20 @@ bool Sound::readParamTagFromFile(Deserializer& reader, char const* tagName, Para
+@@ -4038,9 +4923,20 @@ bool Sound::readParamTagFromFile(Deserializer& reader, char const* tagName, Para
  		reader.exitTag("delayRate");
  	}
  	else if (!strcmp(tagName, "delayFeedback")) {
@@ -50417,7 +52491,7 @@ index 5f4a82450..4fc60c047 100644
  	else if (!strcmp(tagName, "reverbAmount")) {
  		patchedParams->readParam(reader, patchedParamsSummary, params::GLOBAL_REVERB_AMOUNT, readAutomationUpToPos);
  		reader.exitTag("reverbAmount");
-@@ -4120,6 +5007,11 @@ void Sound::writeParamsToFile(Serializer& writer, ParamManager* paramManager, bo
+@@ -4120,6 +5016,11 @@ void Sound::writeParamsToFile(Serializer& writer, ParamManager* paramManager, bo
  
  	patchedParams->writeParamAsAttribute(writer, "delayRate", params::GLOBAL_DELAY_RATE, writeAutomation);
  	patchedParams->writeParamAsAttribute(writer, "delayFeedback", params::GLOBAL_DELAY_FEEDBACK, writeAutomation);
@@ -50429,7 +52503,7 @@ index 5f4a82450..4fc60c047 100644
  
  	patchedParams->writeParamAsAttribute(writer, "reverbAmount", params::GLOBAL_REVERB_AMOUNT, writeAutomation);
  
-@@ -4133,6 +5025,10 @@ void Sound::writeParamsToFile(Serializer& writer, ParamManager* paramManager, bo
+@@ -4133,6 +5034,10 @@ void Sound::writeParamsToFile(Serializer& writer, ParamManager* paramManager, bo
  	patchedParams->writeParamAsAttribute(writer, "hpfMorph", params::LOCAL_HPF_MORPH, writeAutomation);
  
  	patchedParams->writeParamAsAttribute(writer, "waveFold", params::LOCAL_FOLD, writeAutomation);
@@ -50440,7 +52514,7 @@ index 5f4a82450..4fc60c047 100644
  
  	writer.writeOpeningTagEnd();
  
-@@ -4182,6 +5078,15 @@ void Sound::writeToFile(Serializer& writer, bool savingSong, ParamManager* param
+@@ -4182,6 +5087,15 @@ void Sound::writeToFile(Serializer& writer, bool savingSong, ParamManager* param
  	}
  
  	writer.writeAttribute("mode", (char*)synthModeToString(synthMode));
@@ -50456,7 +52530,7 @@ index 5f4a82450..4fc60c047 100644
  
  	if (transpose != 0) {
  		writer.writeAttribute("transpose", transpose);
-@@ -4255,6 +5160,14 @@ void Sound::writeToFile(Serializer& writer, bool savingSong, ParamManager* param
+@@ -4255,6 +5169,14 @@ void Sound::writeToFile(Serializer& writer, bool savingSong, ParamManager* param
  	writer.writeAttribute("spread", unisonStereoSpread, false);
  	writer.closeTag();
  
@@ -50471,7 +52545,7 @@ index 5f4a82450..4fc60c047 100644
  	if (paramManager) {
  		writer.writeOpeningTagBeginning("defaultParams", true);
  		Sound::writeParamsToFile(writer, paramManager, false);
-@@ -4441,6 +5354,22 @@ ModelStackWithAutoParam* Sound::getParamFromModEncoder(int32_t whichModEncoder,
+@@ -4441,6 +5363,22 @@ ModelStackWithAutoParam* Sound::getParamFromModEncoder(int32_t whichModEncoder,
  	if (isUIModeActive(UI_MODE_MACRO_SETTING_UP)) {
  		return modelStack->addParam(nullptr, nullptr, 0, nullptr); // "none"
  	}
@@ -50494,7 +52568,7 @@ index 5f4a82450..4fc60c047 100644
  	return getParamFromModEncoderDeeper(whichModEncoder, modelStack, allowCreation);
  }
  
-@@ -4818,6 +5747,11 @@ bool Sound::renderingVoicesInStereo(ModelStackWithSoundFlags* modelStack) {
+@@ -4818,6 +5756,11 @@ bool Sound::renderingVoicesInStereo(ModelStackWithSoundFlags* modelStack) {
  		return true;
  	}
  
@@ -50506,7 +52580,7 @@ index 5f4a82450..4fc60c047 100644
  	if (unisonStereoSpread && numUnison > 1) {
  		return true;
  	}
-@@ -4948,6 +5882,9 @@ void Sound::killAllVoices() {
+@@ -4948,6 +5891,9 @@ void Sound::killAllVoices() {
  		voice->setAsUnassigned(nullptr);
  	}
  	voices_.clear();
@@ -52711,10 +54785,10 @@ index 000000000..d801dfeea
 +}
 diff --git a/website/src/content/docs/features/drum_synth.mdx b/website/src/content/docs/features/drum_synth.mdx
 new file mode 100644
-index 000000000..5a0fa3407
+index 000000000..cd1f713bb
 --- /dev/null
 +++ b/website/src/content/docs/features/drum_synth.mdx
-@@ -0,0 +1,536 @@
+@@ -0,0 +1,559 @@
 +---
 +title: Drum Synth
 +---
@@ -52855,6 +54929,7 @@ index 000000000..5a0fa3407
 +| GIN | GIN (starts on the 808 kit's kick; **GIN sound** in the Drum synth menu loads any of the 128 kit sounds) |
 +| ULTRAKIK | ULTRAKIK, the kick engine (new in v1.21, see [ULTRAKIK](#ultrakik)) |
 +| TRIBE | TRIBE KICK, SNARE, HAT, RIM, TOM, CLAP, CYMBAL, COWBELL: the 808 / 909 machine (see [TRIBE](#tribe)) |
++| BROOG | BROOG, the three oscillator monosynth (synths, new in v1.52, see [BROOG](#broog)) |
 +
 +Choose **Sample** to put a kit row back on its sample.
 +
@@ -53213,6 +55288,26 @@ index 000000000..5a0fa3407
 +
 +**Kicks send to the sidechain (from v1.22.2).** Cyc Kik, ULTRAKIK, the LXR kick and the GIN kick sounds send full to the sidechain. That happens when a preset kit loads, when one is picked on a row or a synth (SYNTH MODE, an ULTRAKIK preset, a GIN kick sound, the LXR kick preset), and when a kit or synth preset loads from the card (LXR drum and GIN sounds there only if named kick, kik or bd, as kick samples are). Picking something else lets go of the full send. Songs keep what they were saved with.
 +
++## BROOG
++
++**BROOG** (new in v1.52) is a three oscillator monosynth after the 1970s Model D, built from the laws of **CA-72** by Idle Foundry: their open source model of the instrument, derived from its circuit (every board simulated in SPICE) and calibrated against a real one. BROOG takes CA-72's measured behaviour and runs it at the Deluge's own rate: the oscillators' waveforms, levels, ranges and FREQUENCY dials, the mixer's loaded volume pots, white and pink noise, the modulation's depths, and the transistor ladder filter's emphasis, corner, passband, ring and input stage.
++
++Pick it with **SYNTH MODE > BROOG**, or **SHIFT + SYNTH > BROOG** for its presets (BASS, LEAD, PAD, MISC). It starts **mono** (polyphony is a menu or Companion switch away), with the **Broog** filter, envelope 2 as the filter contour, envelope 1 as the loudness contour, and the mod wheel cabled to its MODULATION wheel.
++
++| | |
++|---|---|
++| Oscillators | Three, each with a range (LO, 32', 16', 8', 4', 2') and a waveform: triangle, shark tooth (oscillator 3: reverse sawtooth), sawtooth, square, wide and narrow rectangle. Oscillators 2 and 3 have the FREQUENCY dial, about 8.5 semitones each way. **Osc 3 keys** off makes oscillator 3 a free running LFO (LO range) or drone |
++| Mixer | A volume for each oscillator and the noise (white or pink), with the hardware's on / off switches on the Companion. **FEEDBACK** (the Deluge's voice feedback) does the old output-into-external-input trick |
++| Modulation | **Mod mix** blends oscillator 3 and noise, **Mod amount** is the wheel, **Osc mod** sends it to the oscillators' pitch and **Filter mod** to the cutoff, at audio rate |
++| Filter | The **Broog** ladder in the LPF list (on any synth): cutoff, emphasis (rings from about 37 of 50), drive on the morph knob, keyboard tracking as note to cutoff |
++| Bribe mods | **Sync 2>1**, **FM 3>1** (linear), **Slop** (each oscillator a little off and wandering, as real ones are), drive, feedback |
++
++**Pads.** OSC1 and OSC2 hold oscillators 1 and 2 (volume on level, the Deluge's tuning and oscillator 2's frequency on transpose, waveform on type, range on pulse width, noise and sync on their pads). FM MOD 1 is oscillator 3 (with osc 3 keys on its phase pad and FM 3>1 on feedback), FM MOD 2 the modulation (mod amount, slop, mod mix, noise colour, filter mod, osc mod). Gold knobs: Custom 2 is oscillator 2's frequency, Custom 3 the mod amount; mod rate and depth are the Deluge's vibrato.
++
++**Companion.** The BROOG panel lays it out as the instrument, with rocker switches, in two looks: D (walnut case) and V (black, blue backlit scales). D | V in its header picks.
++
++**CPU.** Three oscillators and the ladder cost about a fifth more per voice than BRUNO106 (measured on a computer, not yet on the Deluge). As a monosynth it usually plays one voice.
++
 +## CPU load
 +
 +**SHIFT + SELECT > CPU load** shows the audio engine's load while you play:
@@ -53245,6 +55340,8 @@ index 000000000..5a0fa3407
 +The Cyc engines (cyc.cpp) are original code, GPL-3.0-or-later.
 +
 +ULTRAKIK (ultrakik.cpp) is original code, GPL-3.0-or-later. Not affiliated with or endorsed by Noise Engineering, Ohm Force, Roland or Mutable Instruments.
++
++BROOG (broog.cpp, filter/broog.cpp) is derived from the laws of CA-72 by Idle Foundry Ltd. (GPL-3.0-or-later), its light voice's fitted model of the Minimoog Model D. Not affiliated with or endorsed by Idle Foundry or Moog Music; Minimoog is a trademark of Moog Music.
 +
 +TRIBE (tribe.cpp, tribe_kits.cpp) is original code, GPL-3.0-or-later, written from published descriptions of the TR-808 and TR-909 circuits. No samples are used. TR-808 and TR-909 are trademarks of Roland; TRIBE is not affiliated with or endorsed by Roland.
 +
