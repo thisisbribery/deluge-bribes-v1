@@ -49,10 +49,10 @@ index 0c5a8e055..63e3141ba 100644
  constexpr int32_t SAMPLE_MAX_TRANSPOSE = 24;
  constexpr int32_t SAMPLE_MIN_TRANSPOSE = (-96);
 diff --git a/src/deluge/dsp/CMakeLists.txt b/src/deluge/dsp/CMakeLists.txt
-index 1cbefef8a..050b5db98 100644
+index 1cbefef8a..d7d8211c5 100644
 --- a/src/deluge/dsp/CMakeLists.txt
 +++ b/src/deluge/dsp/CMakeLists.txt
-@@ -8,6 +8,25 @@ file (GLOB_RECURSE deluge_dsp_SOURCES
+@@ -8,6 +8,32 @@ file (GLOB_RECURSE deluge_dsp_SOURCES
  
  add_library(deluge_dsp STATIC ${deluge_dsp_SOURCES})
  
@@ -73,6 +73,13 @@ index 1cbefef8a..050b5db98 100644
 +  ${CMAKE_CURRENT_LIST_DIR}/drum_synth/broog.cpp
 +  ${CMAKE_CURRENT_LIST_DIR}/filter/broog.cpp
 +  PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON
++)
++
++# The massive reverb's block loops are written for NEON: let the vectoriser version them (cheap model, not very-cheap)
++set_source_files_properties(
++  ${CMAKE_CURRENT_LIST_DIR}/reverb/massive_core.cpp
++  PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON
++  COMPILE_OPTIONS "-fvect-cost-model=cheap;-ftree-vectorize"
 +)
 +
  target_include_directories(deluge_dsp PRIVATE
@@ -19264,6 +19271,2280 @@ index 000000000..cb166593c
 +};
 +
 +} // namespace deluge::dsp
+diff --git a/src/deluge/dsp/microloops/micro_support.h b/src/deluge/dsp/microloops/micro_support.h
+new file mode 100644
+index 000000000..cf0a42ea5
+--- /dev/null
++++ b/src/deluge/dsp/microloops/micro_support.h
+@@ -0,0 +1,138 @@
++/*
++ * Copyright © 2026 thisisbribery
++ *
++ * This file is part of The Synthstrom Audible Deluge Firmware.
++ *
++ * The Synthstrom Audible Deluge Firmware is free software: you can redistribute it and/or modify it under the
++ * terms of the GNU General Public License as published by the Free Software Foundation,
++ * either version 3 of the License, or (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY;
++ * without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
++ * See the GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License along with this program.
++ * If not, see <https://www.gnu.org/licenses/>.
++ */
++
++// The few small DSP helpers the micro-loop engine uses, after Emilie Gillet's stmlib (MIT): the state-variable
++// filter, a soft clip, a one-pole smoother, a constrain and an LCG random source.
++
++#pragma once
++
++#include <cmath>
++#include <cstdint>
++
++namespace deluge::dsp::microloops {
++
++#define MICRO_CONSTRAIN(var, lo, hi)                                                                                   \
++	if ((var) < (lo)) {                                                                                                \
++		(var) = (lo);                                                                                                  \
++	}                                                                                                                  \
++	else if ((var) > (hi)) {                                                                                           \
++		(var) = (hi);                                                                                                  \
++	}
++#define MICRO_ONE_POLE(out, in, coefficient) (out) += (coefficient) * ((in) - (out))
++
++inline float SoftClip(float x) {
++	if (x < -3.0f) {
++		return -1.0f;
++	}
++	if (x > 3.0f) {
++		return 1.0f;
++	}
++	return x * (27.0f + x * x) / (27.0f + 9.0f * x * x);
++}
++
++inline float SemitonesToRatio(float semitones) {
++	return std::exp2(semitones * (1.0f / 12.0f));
++}
++
++struct Random {
++	static inline uint32_t state = 0x21;
++	static uint32_t GetWord() {
++		state = state * 1664525u + 1013904223u;
++		return state;
++	}
++	static float GetFloat() { return static_cast<float>(GetWord()) / 4294967296.0f; }
++};
++
++enum FilterMode {
++	FILTER_MODE_LOW_PASS,
++	FILTER_MODE_BAND_PASS,
++	FILTER_MODE_BAND_PASS_NORMALIZED,
++	FILTER_MODE_HIGH_PASS,
++};
++
++enum FrequencyApproximation {
++	FREQUENCY_EXACT,
++	FREQUENCY_FAST,
++};
++
++/// Trapezoidal state-variable filter. f is the cutoff over the sample rate.
++class Svf {
++public:
++	void Init() {
++		set_f_q<FREQUENCY_FAST>(0.01f, 100.0f);
++		state_1_ = state_2_ = 0.0f;
++	}
++
++	/// Take another filter's coefficients (not its state)
++	void set(const Svf& other) {
++		g_ = other.g_;
++		r_ = other.r_;
++		h_ = other.h_;
++	}
++
++	template <FrequencyApproximation approximation>
++	void set_f_q(float f, float resonance) {
++		g_ = tan<approximation>(f);
++		r_ = 1.0f / resonance;
++		h_ = 1.0f / (1.0f + r_ * g_ + g_ * g_);
++	}
++
++	template <FilterMode mode>
++	float Process(float in) {
++		const float hp = (in - r_ * state_1_ - g_ * state_1_ - state_2_) * h_;
++		const float bp = g_ * hp + state_1_;
++		state_1_ = g_ * hp + bp;
++		const float lp = g_ * bp + state_2_;
++		state_2_ = g_ * bp + lp;
++		if constexpr (mode == FILTER_MODE_LOW_PASS) {
++			return lp;
++		}
++		else if constexpr (mode == FILTER_MODE_BAND_PASS) {
++			return bp;
++		}
++		else if constexpr (mode == FILTER_MODE_BAND_PASS_NORMALIZED) {
++			return bp * r_;
++		}
++		else {
++			return hp;
++		}
++	}
++
++private:
++	template <FrequencyApproximation approximation>
++	static float tan(float f) {
++		constexpr float kPi = 3.14159265358979f;
++		if constexpr (approximation == FREQUENCY_EXACT) {
++			return std::tan(kPi * (f < 0.497f ? f : 0.497f));
++		}
++		else {
++			// Fitted for 16 Hz .. 16 kHz
++			constexpr float a = 3.260e-01f * kPi * kPi * kPi;
++			constexpr float b = 1.823e-01f * kPi * kPi * kPi * kPi * kPi;
++			const float f2 = f * f;
++			return f * (kPi + f2 * (a + b * f2));
++		}
++	}
++
++	float g_ = 0.f;
++	float r_ = 0.f;
++	float h_ = 0.f;
++	float state_1_ = 0.f;
++	float state_2_ = 0.f;
++};
++
++} // namespace deluge::dsp::microloops
+diff --git a/src/deluge/dsp/microloops/microloops.cpp b/src/deluge/dsp/microloops/microloops.cpp
+new file mode 100644
+index 000000000..1452a12de
+--- /dev/null
++++ b/src/deluge/dsp/microloops/microloops.cpp
+@@ -0,0 +1,1139 @@
++/*
++ * Copyright © 2026 thisisbribery
++ *
++ * This file is part of The Synthstrom Audible Deluge Firmware.
++ *
++ * The Synthstrom Audible Deluge Firmware is free software: you can redistribute it and/or modify it under the
++ * terms of the GNU General Public License as published by the Free Software Foundation,
++ * either version 3 of the License, or (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY;
++ * without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
++ * See the GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License along with this program.
++ * If not, see <https://www.gnu.org/licenses/>.
++ */
++
++// Microloops engine (see microloops.h). Ported from Bribery's Seal Eggs firmware, where it runs at 46.875 kHz;
++// here at the Deluge's 44.1 kHz, as the stutter's micro-loop modes.
++//
++// Building blocks:
++//   ring   16-bit stereo memory of the recent input (+ feedback), 16.8 s.
++//   head   one pass over a ring region at some speed, under a window. A
++//          region is a loop of C samples plus a pre-roll of overlap * C
++//          before it, so consecutive passes crossfade the loop's end into
++//          the audio just before its start (the classic crossfading loop).
++//   voice  a loop: spawns a head per cycle, repeats a capture REPEATS times,
++//          then captures the newest audio again (optionally from further
++//          back: scatter).
++//
++// Everything reads only the past, so speeds up to 4x never overtake the
++// write head; a capture is renewed before the ring can overwrite it.
++
++#include "dsp/microloops/microloops.h"
++
++#include <algorithm>
++#include <cmath>
++
++#include "dsp/microloops/micro_support.h"
++
++namespace deluge::dsp::microloops {
++
++int active_heads = 0;
++uint32_t captures = 0;
++uint32_t passes = 0;
++
++namespace {
++
++const int kVoices = 4;
++const int kHeads = 3; // per voice: current pass, the tail of the last, a stolen one
++const float kMinFadeSeconds = 0.0025f;
++const float kStealSamples = 96.0f;
++const float kMaxCycleSeconds = 2.0f;
++const float kMaxScatterSeconds = 1.5f;
++const float kPhaseWrap = 1536.0f; // pulses; a multiple of every grid period used
++
++struct Head {
++	bool active;
++	bool reverse;
++	bool spawned_next; // the next pass of this voice has started
++	bool dying;
++	int32_t a;   // region start, ring index
++	float span;  // region length (content samples)
++	float cycle; // content samples until the next pass starts
++	float q;     // progress through the region
++	float speed;
++	float inv_span;
++	float fade; // fade-in/out fraction of the window, each side
++	float inv_fade;
++	float round; // 0 = smoothstep fades, 1 = squared (rounder)
++	float gain;
++	float release; // 1, falling to 0 when stolen
++	float pan_l, pan_r;
++	// Per-step colour (SHUFFLE, DRONE C).
++	bool filter;
++	bool band;      // band-pass (normalised) instead of low-pass,
++	float band_dry; // blended over the unfiltered sample
++	float band_wet;
++	float power_in, power_band; // band level matched to the sample's
++	float band_gain;            // the match, refreshed every 16 samples
++	float f_start, f_end;       // low-pass cutoff (normalised) over the pass
++	float resonance;
++	Svf svf[2];
++	int crush_hold; // sample-and-hold length; 1 = off
++	int crush_count;
++	float crush_step; // quantiser step; 0 = off
++	FloatFrame held;
++};
++
++struct Voice {
++	Head head[kHeads];
++	int32_t start; // loop start (the pre-roll sits before it)
++	float cycle;   // C of the current capture
++	int cycles_left;
++	bool captured;
++	bool partial;    // captured before enough audio was recorded
++	float countdown; // free running: samples until the first pass
++	int32_t grid_last;
++	float gain; // smoothed
++	float target;
++	float pan;
++	float speed;
++	// SHUFFLE layer.
++	uint8_t pattern[8];
++	int step;
++	float step_countdown;
++	float step_length; // free running: the step the countdown is measured in
++	float ratchet_countdown;
++	float ratchet_content;
++	int ratchet_slice;
++	bool ratchet_reverse;
++	float tone; // DRONE C: band-pass centre (normalised)
++};
++
++ShortFrame* ring;
++int32_t ring_size;
++int32_t write_index;
++uint32_t recorded; // samples recorded since the memory was cleared or paused
++int32_t written;   // samples written since Init/Reset, up to the ring size: older memory reads as silence
++bool paused;       // nothing written last sample (hold, or DRONE silence)
++float rate;
++
++Voice voices[kVoices];
++Voice pad;    // SHUFFLE B: soft sustainer under the steps
++int32_t pool; // SHUFFLE: slices are taken back from here
++int pool_slices;
++int pool_passes;
++bool pool_partial;
++float pool_base;   // the step length the pool was sliced at
++float phase;       // pulses (synced)
++float drone_lfo;   // DRONE A/B, 0..1
++float input_env;   // DRONE: input level, fast (gates the memory)
++float input_level; // DRONE D: input level, slow
++bool quiet;        // DRONE: no input, so the memory pauses and the drone fades
++float sustain;     // DRONE: drone level
++Svf sweep[2];      // DRONE B
++Algorithm last_algorithm;
++int last_variation;
++FloatFrame previous; // the engine's last output: feedback
++float feedback_dc[2];
++Svf hp[2], lp[2];
++
++// --- Ring ---
++
++inline int32_t Wrap(int32_t i) {
++	while (i < 0)
++		i += ring_size;
++	while (i >= ring_size)
++		i -= ring_size;
++	return i;
++}
++
++inline int32_t Age(int32_t index) { // samples since `index` was written
++	return Wrap(write_index - index);
++}
++
++inline FloatFrame ReadFrame(int32_t i) {
++	FloatFrame f;
++	// The memory isn't cleared before use (it's big, and taken fresh on each stutter): what hasn't been written yet
++	// reads as silence.
++	if (written < ring_size) {
++		int32_t age = write_index - i;
++		if (age <= 0) {
++			age += ring_size;
++		}
++		if (age > written) {
++			f.l = f.r = 0.0f;
++			return f;
++		}
++	}
++	const ShortFrame& s = ring[i];
++	f.l = float(s.l) * (1.0f / 32768.0f);
++	f.r = float(s.r) * (1.0f / 32768.0f);
++	return f;
++}
++
++// Hermite interpolation at region start a + offset (offset >= 0).
++inline FloatFrame Read(int32_t a, float offset) {
++	const int32_t integral = int32_t(offset);
++	const float t = offset - float(integral);
++	int32_t i1 = a + integral;
++	if (i1 >= ring_size)
++		i1 -= ring_size;
++	// Whole-sample positions (speeds 1, 2 and 4 from a whole start) need no interpolation
++	if (t == 0.0f) {
++		return ReadFrame(i1);
++	}
++	int32_t i0 = i1 - 1;
++	if (i0 < 0)
++		i0 += ring_size;
++	int32_t i2 = i1 + 1;
++	if (i2 >= ring_size)
++		i2 -= ring_size;
++	int32_t i3 = i2 + 1;
++	if (i3 >= ring_size)
++		i3 -= ring_size;
++	const FloatFrame x0 = ReadFrame(i0), x1 = ReadFrame(i1);
++	const FloatFrame x2 = ReadFrame(i2), x3 = ReadFrame(i3);
++	FloatFrame y;
++	{
++		const float c = (x2.l - x0.l) * 0.5f;
++		const float v = x1.l - x2.l;
++		const float w = c + v;
++		const float a3 = w + v + (x3.l - x1.l) * 0.5f;
++		const float b = w + a3;
++		y.l = (((a3 * t) - b) * t + c) * t + x1.l;
++	}
++	{
++		const float c = (x2.r - x0.r) * 0.5f;
++		const float v = x1.r - x2.r;
++		const float w = c + v;
++		const float a3 = w + v + (x3.r - x1.r) * 0.5f;
++		const float b = w + a3;
++		y.r = (((a3 * t) - b) * t + c) * t + x1.r;
++	}
++	return y;
++}
++
++// --- Windows ---
++
++inline float Smooth(float x) {
++	return x * x * (3.0f - 2.0f * x);
++}
++
++inline float Window(const Head& h, float x) {
++	float e = 1.0f;
++	if (x < h.fade) {
++		e = Smooth(x * h.inv_fade);
++	}
++	else if (x > 1.0f - h.fade) {
++		e = Smooth((1.0f - x) * h.inv_fade);
++	}
++	return e * (1.0f - h.round + h.round * e);
++}
++
++// COLOR: top half = hard (fades shrink to the crossfade the overlap needs, at
++// least 2.5 ms); noon = bell over the whole pass; bottom half = rounder still.
++void Shape(Head* h, float color, float overlap_fraction, float output_samples) {
++	const float minimum =
++	    std::max(overlap_fraction, std::min(kMinFadeSeconds * rate / std::max(output_samples, 1.0f), 0.5f));
++	if (color >= 0.5f) {
++		const float hard = (color - 0.5f) * 2.0f;
++		h->fade = 0.5f + (minimum - 0.5f) * hard;
++		h->round = 0.0f;
++	}
++	else {
++		h->fade = 0.5f;
++		h->round = (0.5f - color) * 2.0f;
++	}
++	h->fade = std::max(std::min(h->fade, 0.5f), minimum);
++	h->inv_fade = 1.0f / h->fade;
++	// Level: keep the power of overlapping passes near a steady loop's.
++	float sum = 0.0f;
++	for (int i = 0; i < 32; ++i) {
++		const float w = Window(*h, (float(i) + 0.5f) * (1.0f / 32.0f));
++		sum += w * w;
++	}
++	const float passes = h->span / std::max(h->cycle, 1.0f); // passes sounding at once
++	const float power = std::max(sum * (1.0f / 32.0f) * passes, 0.3f);
++	h->gain *= std::min(1.0f / sqrtf(power), 1.8f);
++}
++
++// --- Voices and heads ---
++
++inline void Pan(Head* h, float pan) {
++	h->pan_l = pan > 0.0f ? 1.0f - pan : 1.0f;
++	h->pan_r = pan < 0.0f ? 1.0f + pan : 1.0f;
++}
++
++// A free slot for a new pass. If that leaves all three sounding, the oldest
++// of the others is faded out quickly (2 ms) so a slot is ready next time.
++// With every slot busy, the slot that is already fading (or else the
++// oldest) is taken over.
++Head* FreeHead(Voice* v) {
++	Head* slot = NULL;
++	Head* oldest = NULL;
++	int busy = 0;
++	for (int i = 0; i < kHeads; ++i) {
++		Head* h = &v->head[i];
++		if (!h->active) {
++			if (!slot)
++				slot = h;
++			continue;
++		}
++		++busy;
++		if (!oldest || (h->dying && !oldest->dying)
++		    || (h->dying == oldest->dying && h->q * h->inv_span > oldest->q * oldest->inv_span)) {
++			oldest = h;
++		}
++	}
++	if (!slot) {
++		return oldest;
++	}
++	if (busy == kHeads - 1 && oldest) {
++		oldest->dying = true;
++	}
++	return slot;
++}
++
++struct StepColour {
++	bool filter;
++	float f_start, f_end, resonance;
++	int crush_hold;
++	float crush_step;
++	bool band;
++	float band_dry, band_wet;
++};
++
++const StepColour kPlain = {false, 0.0f, 0.0f, 0.7f, 1, 0.0f, false, 0.0f, 0.0f};
++
++// Starts a pass over [loop_start - overlap * content, loop_start + content].
++void Spawn(Voice* v, const Controls& c, int32_t loop_start, float content, float speed, bool reverse, float gain,
++           const StepColour& colour) {
++	Head* h = FreeHead(v);
++	++passes;
++	const float overlap = c.overlap;
++	const float pre = overlap * content;
++	h->active = true;
++	h->dying = false;
++	h->release = 1.0f;
++	h->spawned_next = false;
++	h->reverse = reverse;
++	h->a = Wrap(loop_start - int32_t(pre));
++	h->cycle = std::max(content, 2.0f);
++	h->span = std::max(content + float(int32_t(pre)), 4.0f);
++	h->inv_span = 1.0f / h->span;
++	h->q = 0.0f;
++	h->speed = speed;
++	h->gain = gain;
++	Shape(h, c.color, pre / h->span, h->span / std::max(speed, 0.25f));
++	Pan(h, v->pan * c.spread);
++	h->filter = colour.filter;
++	h->band = colour.band;
++	h->band_dry = colour.band_dry;
++	h->band_wet = colour.band_wet;
++	h->power_in = h->power_band = 0.0f;
++	h->band_gain = 0.0f;
++	h->f_start = colour.f_start;
++	h->f_end = colour.f_end;
++	h->resonance = colour.resonance;
++	if (h->filter) {
++		h->svf[0].Init();
++		h->svf[1].Init();
++		h->svf[0].set_f_q<FREQUENCY_FAST>(h->f_start, h->resonance);
++		h->svf[1].set(h->svf[0]);
++	}
++	h->crush_hold = colour.crush_hold;
++	h->crush_count = 0;
++	h->crush_step = colour.crush_step;
++	h->held.l = h->held.r = 0.0f;
++}
++
++inline float CycleLength(const Controls& c, float multiplier) {
++	float cycle;
++	if (c.synced) {
++		static const float kDivisions[10] = {0.0625f, 0.125f, 0.1875f, 0.25f, 0.375f, 0.5f, 0.75f, 1.0f, 1.5f, 2.0f};
++		int i = int(c.time * 10.0f);
++		MICRO_CONSTRAIN(i, 0, 9);
++		cycle = kDivisions[i] * c.pulse * (c.triplet ? 0.6666667f : 1.0f);
++	}
++	else {
++		// 25 ms .. 2 s, exponential (12 * log2(80) semitones).
++		cycle = 0.025f * rate * SemitonesToRatio(c.time * 75.86314f);
++	}
++	return std::min(cycle * multiplier, kMaxCycleSeconds * rate);
++}
++
++inline int RepeatCount(const Controls& c) {
++	static const int kRepeats[10] = {1, 2, 3, 4, 6, 8, 12, 16, 32, 64};
++	int i = int(c.repeats * 10.0f);
++	MICRO_CONSTRAIN(i, 0, 9);
++	return kRepeats[i];
++}
++
++inline float ScatterDelay(const Controls& c, float cycle) {
++	if (c.scatter <= 0.0f) {
++		return 0.0f;
++	}
++	const float reach = std::min(4.0f * cycle, kMaxScatterSeconds * rate);
++	return c.scatter * reach * Random::GetFloat();
++}
++
++// A capture can be repeated while it would still be intact at the end of the
++// next pass (and that pass's tail), read at half speed at worst.
++inline bool CaptureFresh(const Voice& v, const Controls& c, float min_speed) {
++	const float span = v.cycle * (1.0f + c.overlap);
++	const float needed = 2.0f * span / min_speed + 0.25f * rate;
++	return float(Age(Wrap(v.start - int32_t(c.overlap * v.cycle)))) + needed < float(ring_size);
++}
++
++// Before the next pass of a looping voice: keep its capture, or capture the
++// newest audio (from further back with scatter). True for a fresh capture.
++bool Capture(Voice* v, const Controls& c, float cycle, float min_speed) {
++	if (!v->captured || v->partial || --v->cycles_left <= 0 || !CaptureFresh(*v, c, min_speed)) {
++		const float delay = ScatterDelay(c, cycle);
++		v->cycle = cycle;
++		v->start = Wrap(write_index - int32_t(delay) - int32_t(cycle));
++		// Just after entering (or a clear), the memory is still mostly empty:
++		// such a capture is renewed on the next pass instead of repeated.
++		v->partial = float(recorded) < delay + cycle * (1.0f + c.overlap);
++		int repeats = RepeatCount(c);
++		if (c.scatter > 0.0f && repeats > 1) {
++			repeats += int(float(repeats) * 0.5f * c.scatter * (Random::GetFloat() - 0.5f));
++		}
++		v->cycles_left = std::max(repeats, 1);
++		v->captured = true;
++		++captures;
++		return true;
++	}
++	return false;
++}
++
++void NextPass(Voice* v, const Controls& c, float cycle, float speed, float min_speed) {
++	Capture(v, c, cycle, min_speed);
++	Spawn(v, c, v->start, v->cycle, speed, c.reverse, 1.0f, kPlain);
++}
++
++// Advances every head of a voice by one sample and returns its output.
++inline FloatFrame RenderVoice(Voice* v, bool* cycle_done) {
++	FloatFrame out = {0.0f, 0.0f};
++	for (int k = 0; k < kHeads; ++k) {
++		Head* h = &v->head[k];
++		if (!h->active) {
++			continue;
++		}
++		const float x = h->q * h->inv_span;
++		float w = Window(*h, x) * h->gain;
++		if (h->dying) {
++			h->release -= 1.0f / kStealSamples;
++			if (h->release <= 0.0f) {
++				h->active = false;
++				continue;
++			}
++			w *= h->release;
++		}
++		FloatFrame s = Read(h->a, h->reverse ? h->span - h->q : h->q);
++		if (h->crush_hold > 1 || h->crush_step > 0.0f) {
++			if (h->crush_count-- <= 0) {
++				h->crush_count = h->crush_hold - 1;
++				if (h->crush_step > 0.0f) {
++					s.l = h->crush_step * floorf(s.l / h->crush_step + 0.5f);
++					s.r = h->crush_step * floorf(s.r / h->crush_step + 0.5f);
++				}
++				h->held = s;
++			}
++			s = h->held;
++		}
++		if (h->filter) {
++			if ((int32_t(h->q) & 15) == 0) {
++				const float f = h->f_start + (h->f_end - h->f_start) * x;
++				h->svf[0].set_f_q<FREQUENCY_FAST>(f, h->resonance);
++				h->svf[1].set(h->svf[0]);
++			}
++			if (h->band) {
++				const float bl = h->svf[0].Process<FILTER_MODE_BAND_PASS_NORMALIZED>(s.l);
++				const float br = h->svf[1].Process<FILTER_MODE_BAND_PASS_NORMALIZED>(s.r);
++				h->power_in += (s.l * s.l + s.r * s.r - h->power_in) * 0.001f;
++				h->power_band += (bl * bl + br * br - h->power_band) * 0.001f;
++				// The level match moves slowly (0.001 per sample): its square root only every 16 samples
++				if ((int32_t(h->q) & 15) == 0 || h->band_gain <= 0.0f) {
++					h->band_gain =
++					    h->band_wet * std::min(sqrtf((h->power_in + 1e-9f) / (h->power_band + 1e-9f)), 12.0f);
++				}
++				const float g = h->band_gain;
++				s.l = s.l * h->band_dry + bl * g;
++				s.r = s.r * h->band_dry + br * g;
++			}
++			else {
++				s.l = h->svf[0].Process<FILTER_MODE_LOW_PASS>(s.l);
++				s.r = h->svf[1].Process<FILTER_MODE_LOW_PASS>(s.r);
++			}
++		}
++		out.l += s.l * w * h->pan_l;
++		out.r += s.r * w * h->pan_r;
++		h->q += h->speed;
++		if (!h->spawned_next && !h->dying && h->q >= h->cycle) {
++			h->spawned_next = true;
++			*cycle_done = true;
++		}
++		if (h->q >= h->span) {
++			h->active = false;
++		}
++	}
++	return out;
++}
++
++// No pass sounding (or only fading ones): a looping voice must start again
++// rather than wait for a cycle end that will never come.
++inline bool Idle(const Voice& v) {
++	for (int k = 0; k < kHeads; ++k) {
++		if (v.head[k].active && !v.head[k].dying) {
++			return false;
++		}
++	}
++	return true;
++}
++
++void SetSpeed(Voice* v, float speed) {
++	v->speed = speed;
++	for (int k = 0; k < kHeads; ++k) {
++		v->head[k].speed = speed;
++	}
++}
++
++void ReleaseAll(Voice* v) {
++	for (int k = 0; k < kHeads; ++k) {
++		if (v->head[k].active) {
++			v->head[k].dying = true;
++		}
++	}
++	v->captured = false;
++	v->countdown = 0.0f;
++}
++
++void ResetVoice(Voice* v, int index) {
++	for (int k = 0; k < kHeads; ++k) {
++		v->head[k].active = false;
++	}
++	v->captured = false;
++	v->partial = false;
++	v->cycles_left = 0;
++	v->countdown = 0.0f;
++	v->grid_last = -1;
++	v->gain = 0.0f;
++	v->target = 0.0f;
++	v->step = 0;
++	v->step_countdown = 0.0f;
++	v->step_length = 0.0f;
++	v->ratchet_countdown = -1.0f;
++	static const float kPans[kVoices] = {-0.25f, 0.6f, -0.6f, 0.25f};
++	v->pan = kPans[index];
++	v->speed = 1.0f;
++	v->tone = 900.0f / rate;
++}
++
++// Grid: true when the clock phase enters a new period (synced only).
++inline bool GridCrossed(Voice* v, float period_pulses, float offset) {
++	float p = phase - offset;
++	if (p < 0.0f)
++		p += kPhaseWrap;
++	const int32_t index = int32_t(p / period_pulses);
++	if (index != v->grid_last) {
++		const bool first = v->grid_last < 0;
++		v->grid_last = index;
++		return !first;
++	}
++	return false;
++}
++
++// --- OCTAVES: up to four loops, octave speed sets, different lengths ---
++
++const float kOctaveSpeeds[4][kVoices] = {
++    {1.0f, 2.0f, 1.0f, 2.0f}, // A  normal + double
++    {1.0f, 0.5f, 1.0f, 0.5f}, // B  normal + half
++    {2.0f, 2.0f, 2.0f, 2.0f}, // C  all double
++    {0.5f, 1.0f, 2.0f, 4.0f}, // D  half .. quad
++};
++const float kOctaveLengths[kVoices] = {1.0f, 2.0f, 0.5f, 1.5f};
++
++void Octaves(const Controls& c, int voice_count) {
++	for (int k = 0; k < kVoices; ++k) {
++		Voice* v = &voices[k];
++		float target = k == 0 ? 1.0f : c.activity * 3.0f - float(k - 1);
++		MICRO_CONSTRAIN(target, 0.0f, 1.0f);
++		if (k >= voice_count) {
++			target = 0.0f;
++		}
++		v->target = target;
++	}
++}
++
++// Several loops add in power: scale by 1 / sqrt(sum of gains squared).
++inline FloatFrame Normalised(FloatFrame x, float power) {
++	const float g = power > 1.0f ? 1.0f / sqrtf(power) : 1.0f;
++	x.l *= g;
++	x.r *= g;
++	return x;
++}
++
++FloatFrame OctavesSample(const Controls& c) {
++	FloatFrame out = {0.0f, 0.0f};
++	float power = 0.0f;
++	for (int k = 0; k < kVoices; ++k) {
++		Voice* v = &voices[k];
++		const float speed = kOctaveSpeeds[c.variation][k];
++		const float cycle = CycleLength(c, kOctaveLengths[k]);
++		bool cycle_done = false;
++		const FloatFrame s = RenderVoice(v, &cycle_done);
++		bool spawn = false;
++		if (v->target > 0.0f || v->gain > 0.001f) {
++			if (c.synced) {
++				spawn = GridCrossed(v, cycle / (speed * c.pulse), 0.0f);
++			}
++			else if (!v->captured) {
++				v->countdown -= 1.0f;
++				spawn = v->countdown <= 0.0f;
++			}
++			else {
++				spawn = cycle_done || Idle(*v);
++			}
++		}
++		if (spawn && v->target > 0.0f) {
++			NextPass(v, c, cycle, speed, 0.5f);
++		}
++		if (v->target <= 0.0f && v->gain < 0.001f && v->captured) {
++			ReleaseAll(v);
++			v->countdown = float(k) * 0.25f * cycle;
++		}
++		MICRO_ONE_POLE(v->gain, v->target, 0.002f);
++		out.l += s.l * v->gain;
++		out.r += s.r * v->gain;
++		power += v->gain * v->gain;
++	}
++	return Normalised(out, power);
++}
++
++// --- SHUFFLE: slices of the recent past in a shuffled step pattern ---
++
++void NewPattern(Voice* v) {
++	uint8_t order[8];
++	for (int i = 0; i < pool_slices; ++i) {
++		order[i] = uint8_t(i);
++	}
++	for (int i = pool_slices - 1; i > 0; --i) {
++		const int j = int(Random::GetFloat() * float(i + 1)) % (i + 1);
++		std::swap(order[i], order[j]);
++	}
++	for (int i = 0; i < 8; ++i) {
++		v->pattern[i] =
++		    i < pool_slices ? order[i] : uint8_t(int(Random::GetFloat() * float(pool_slices)) % pool_slices);
++	}
++}
++
++void NewPool(const Controls& c, float slice) {
++	pool = write_index;
++	pool_base = slice;
++	pool_slices = int(5.5f * rate / std::max(slice, 1.0f));
++	MICRO_CONSTRAIN(pool_slices, 2, 8);
++	// Only slices that have been recorded; until there are enough, the pool is
++	// renewed every step (so the first steps replay what was just played).
++	const int recorded_slices = int(float(recorded) / std::max(slice * (1.0f + c.overlap), 1.0f));
++	pool_partial = recorded_slices < pool_slices;
++	pool_slices = std::max(std::min(pool_slices, recorded_slices), 1);
++	pool_passes = RepeatCount(c);
++	for (int k = 0; k < 3; ++k) {
++		NewPattern(&voices[k]);
++	}
++	++captures;
++}
++
++inline bool PoolFresh(const Controls& c, float slice) {
++	const float oldest = float(pool_slices) * slice + c.overlap * slice;
++	const float needed = 2.0f * slice * (1.0f + c.overlap) / 0.5f + 0.25f * rate;
++	return float(Age(pool)) + oldest + needed < float(ring_size);
++}
++
++// Per variation: layers sounding (by activity), step length and speed per
++// layer, and what each step adds (filter, crush).
++struct LayerPlan {
++	float target;
++	float step;   // in base steps
++	float offset; // grid offset, in base steps
++	float speed;
++};
++
++void ShufflePlan(const Controls& c, LayerPlan plan[3]) {
++	const float a = c.activity;
++	for (int k = 0; k < 3; ++k) {
++		plan[k].target = k == 0 ? 1.0f : 0.0f;
++		plan[k].step = 1.0f;
++		plan[k].offset = 0.0f;
++		plan[k].speed = 1.0f;
++	}
++	if (c.variation == 2) { // C: overlapping layers with sweeps
++		plan[1].target = std::min(a * 2.0f, 1.0f);
++		plan[2].target = std::max(std::min(a * 2.0f - 1.0f, 1.0f), 0.0f);
++		plan[1].offset = 1.0f / 3.0f;
++		plan[2].offset = 2.0f / 3.0f;
++	}
++	else if (c.variation == 3) { // D: interlocking layers, crushed
++		plan[1].target = std::min(a * 2.0f, 1.0f);
++		plan[1].step = 0.5f;
++		plan[2].target = a > 0.75f ? (a - 0.75f) * 4.0f : 0.0f;
++		plan[2].step = 2.0f;
++		plan[2].speed = 0.5f; // sub-octave
++	}
++}
++
++StepColour ShuffleColour(const Controls& c, int layer) {
++	StepColour s = kPlain;
++	const float a = c.activity;
++	if (c.variation == 0 && a > 0.01f) {                  // A: a random filter per step
++		const float down = Random::GetFloat() * a * 6.0f; // octaves below 18 kHz
++		s.filter = true;
++		s.f_start = s.f_end = std::min(18000.0f * SemitonesToRatio(-12.0f * down) / rate, 0.45f);
++		s.resonance = 0.7f + 1.3f * a * Random::GetFloat();
++	}
++	else if (c.variation == 2) { // C: a sweep per step
++		const float depth = (0.4f + 0.6f * a) * 5.0f;
++		const float hi = std::min(16000.0f / rate, 0.45f);
++		const float lo = std::min(16000.0f * SemitonesToRatio(-12.0f * depth) / rate, 0.45f);
++		const bool down = Random::GetFloat() < 0.7f;
++		s.filter = true;
++		s.f_start = down ? hi : lo;
++		s.f_end = down ? lo : hi;
++		s.resonance = 1.2f + 1.5f * a;
++	}
++	else if (c.variation == 3 && a > 0.01f) { // D: bit-crush
++		s.crush_hold = 1 + int(a * (layer == 2 ? 7.0f : 4.0f));
++		s.crush_step = 1.0f / (2.0f * SemitonesToRatio(12.0f * (11.0f - 7.0f * a))); // 11 .. 4 bits
++	}
++	return s;
++}
++
++void ShuffleStep(Voice* v, const Controls& c, const LayerPlan& plan, int layer, float base) {
++	const float step_samples = base * plan.step;
++	const int slot = v->step & 7;
++	if (layer == 0 && slot == 0 && v->step > 0) {
++		// WIDTH turned down takes effect now, not after the old repeats run out.
++		pool_passes = std::min(pool_passes, RepeatCount(c));
++		if (--pool_passes <= 0 || !PoolFresh(c, base)) {
++			NewPool(c, base);
++		}
++	}
++	else if (layer == 0 && (pool_partial || base > 1.25f * pool_base || base < 0.8f * pool_base)) {
++		// TIME moved: slice fresh audio at the new step length (the old slices
++		// could reach back past what was recorded, or far into the past).
++		NewPool(c, base);
++	}
++	++v->step;
++	const int slice = v->pattern[slot] % pool_slices;
++	// Chaos (NOISE): rests, ratchets and reversed steps.
++	const float m = c.scatter;
++	if (m > 0.0f && Random::GetFloat() < 0.3f * m && slot != 0) {
++		return; // rest
++	}
++	float speed = plan.speed;
++	if (c.variation == 1 && Random::GetFloat() < 0.7f * c.activity) {
++		speed *= 0.5f; // B: half-speed steps
++	}
++	bool reverse = c.reverse;
++	if (m > 0.0f && Random::GetFloat() < 0.25f * m) {
++		reverse = !reverse;
++	}
++	float content = step_samples * speed;
++	const bool ratchet = m > 0.0f && Random::GetFloat() < 0.35f * m;
++	if (ratchet) {
++		content *= 0.5f;
++		v->ratchet_countdown = 0.5f * step_samples;
++		v->ratchet_content = content;
++		v->ratchet_slice = slice;
++		v->ratchet_reverse = reverse;
++	}
++	v->speed = speed; // for a ratchet's second half
++	const int32_t start = Wrap(pool - int32_t(float(slice + 1) * base));
++	Spawn(v, c, start, content, speed, reverse, 1.0f, ShuffleColour(c, layer));
++}
++
++FloatFrame ShuffleSample(const Controls& c, const LayerPlan plan[3], int voice_count) {
++	FloatFrame out = {0.0f, 0.0f};
++	float power = 0.0f;
++	const float base = CycleLength(c, 1.0f);
++	if (pool_slices == 0) {
++		NewPool(c, base);
++	}
++	for (int k = 0; k < 3; ++k) {
++		Voice* v = &voices[k];
++		v->target = k < voice_count ? plan[k].target : 0.0f;
++		bool unused = false;
++		const FloatFrame s = RenderVoice(v, &unused);
++		if (v->target <= 0.0f && v->gain < 0.001f) {
++			v->captured = false; // layer off
++		}
++		if (v->target > 0.0f) {
++			bool step = false;
++			const float step_samples = base * plan[k].step;
++			if (!v->captured) {
++				// A layer joining runs offset from the first layer's steps.
++				v->captured = true;
++				v->step_countdown =
++				    k == 0 ? 0.0f : fmodf(voices[0].step_countdown + plan[k].offset * base, step_samples);
++				v->step_length = step_samples;
++			}
++			if (c.synced) {
++				step = GridCrossed(v, step_samples / c.pulse, plan[k].offset * base / c.pulse);
++			}
++			else {
++				// TIME moved. Shorter: the step under way shrinks with it, so a long
++				// step never holds up a short one. Longer: it ends as it was (stretching
++				// it would leave a gap after its short slice). The other layers lock
++				// back onto the first at their offsets.
++				if (step_samples != v->step_length) {
++					if (k > 0) {
++						v->step_countdown = fmodf(voices[0].step_countdown + plan[k].offset * base, step_samples);
++					}
++					else if (v->step_length > 0.0f && step_samples < v->step_length) {
++						v->step_countdown *= step_samples / v->step_length;
++					}
++					v->step_length = step_samples;
++				}
++				v->step_countdown -= 1.0f;
++				if (v->step_countdown <= 0.0f) {
++					step = true;
++					v->step_countdown += step_samples;
++					if (v->step_countdown < 1.0f) {
++						v->step_countdown = step_samples;
++					}
++				}
++			}
++			if (step) {
++				ShuffleStep(v, c, plan[k], k, base);
++			}
++			else if (v->ratchet_countdown >= 0.0f) {
++				v->ratchet_countdown -= 1.0f;
++				if (v->ratchet_countdown < 0.0f) {
++					const int32_t start = Wrap(pool - int32_t(float(v->ratchet_slice + 1) * base));
++					Spawn(v, c, start, v->ratchet_content, v->speed, v->ratchet_reverse, 1.0f, ShuffleColour(c, k));
++				}
++			}
++		}
++		MICRO_ONE_POLE(v->gain, v->target, 0.002f);
++		out.l += s.l * v->gain;
++		out.r += s.r * v->gain;
++		power += v->gain * v->gain;
++	}
++	out = Normalised(out, power);
++	// B, Activity at the top: a soft sustainer under the sequence.
++	pad.target = c.variation == 1 && c.activity > 0.9f ? (c.activity - 0.9f) * 10.0f : 0.0f;
++	if (pad.target > 0.0f || pad.gain > 0.001f) {
++		bool cycle_done = false;
++		const FloatFrame s = RenderVoice(&pad, &cycle_done);
++		if (pad.target > 0.0f && (cycle_done || !pad.captured || Idle(pad))) {
++			Controls soft = c;
++			soft.overlap = 1.0f;
++			soft.color = 0.0f;
++			soft.reverse = false;
++			const float cycle = std::min(base * 2.0f, kMaxCycleSeconds * rate);
++			pad.cycle = cycle;
++			pad.start = Wrap(write_index - int32_t(cycle));
++			pad.captured = true;
++			StepColour colour = kPlain;
++			colour.filter = true;
++			colour.f_start = colour.f_end = 1500.0f / rate;
++			colour.resonance = 0.6f;
++			Spawn(&pad, soft, pad.start, cycle, 0.5f, false, 1.0f, colour);
++		}
++		MICRO_ONE_POLE(pad.gain, pad.target, 0.001f);
++		out.l += 0.4f * s.l * pad.gain;
++		out.r += 0.4f * s.r * pad.gain;
++	}
++	return out;
++}
++
++// --- DRONE: drones from a looping sample ---
++//
++// Two loops (1x and 1.5x TIME) each repeat one short sample until it
++// sustains. While the input is silent the memory pauses (there is nothing new
++// to capture), the loops keep their sample and the drone fades over a time
++// set by WIDTH (never at the top). Playing again takes over within a cycle.
++// New samples are taken near the input's recent peak, never from a gap.
++// Activity sets how far the variation's modifier goes:
++//   A  loop length breathes (shrinks to a quarter and back)
++//   B  sub-octave drone under a resonant low-pass sweep
++//   C  each sample through a resonant band-pass, a new band per capture
++//   D  loop length follows the input: playing harder shrinks it
++
++const float kDroneLengths[2] = {1.0f, 1.5f};
++
++FloatFrame DroneSample(const Controls& c, int voice_count, float squeeze) {
++	FloatFrame out = {0.0f, 0.0f};
++	float power = 0.0f;
++	for (int k = 0; k < 2; ++k) {
++		Voice* v = &voices[k];
++		v->target = k >= voice_count ? 0.0f : (k == 0 ? 1.0f : (c.variation == 1 ? 0.5f : 0.7f));
++		const float speed = c.variation == 1 && k == 0 ? 0.5f : 1.0f;
++		const float cycle = CycleLength(c, kDroneLengths[k]);
++		bool cycle_done = false;
++		const FloatFrame s = RenderVoice(v, &cycle_done);
++		if (v->target > 0.0f && (cycle_done || !v->captured || Idle(*v))) {
++			// Keep the sample through silence, and through a gap between hits:
++			// a fresh one is taken only near the recent peak.
++			if ((quiet || input_env < 0.3f * input_level) && v->captured && !v->partial) {
++				v->cycles_left = std::max(v->cycles_left, 2);
++			}
++			if (Capture(v, c, cycle, 0.5f)) {
++				v->tone = 300.0f * SemitonesToRatio(36.0f * Random::GetFloat()) / rate; // 300 Hz .. 2.4 kHz
++			}
++			StepColour colour = kPlain;
++			if (c.variation == 2 && c.activity > 0.01f) {
++				colour.filter = colour.band = true;
++				colour.f_start = colour.f_end = std::min(v->tone, 0.45f);
++				colour.resonance = 2.0f + 10.0f * c.activity;
++				// Blend with the band at the sample's level, the pair kept at unit power.
++				const float dry = 1.0f - 0.85f * c.activity;
++				const float norm = 1.0f / sqrtf(dry * dry + c.activity * c.activity);
++				colour.band_dry = dry * norm;
++				colour.band_wet = c.activity * norm;
++			}
++			Spawn(v, c, v->start, std::max(v->cycle * squeeze, 64.0f), speed, c.reverse, 1.0f, colour);
++		}
++		if (v->target <= 0.0f && v->gain < 0.001f && v->captured) {
++			ReleaseAll(v);
++		}
++		MICRO_ONE_POLE(v->gain, v->target, 0.002f);
++		out.l += s.l * v->gain;
++		out.r += s.r * v->gain;
++		power += v->gain * v->gain;
++	}
++	return Normalised(out, power);
++}
++
++} // namespace
++
++void Init(ShortFrame* buffer, size_t frames, float sample_rate) {
++	ring = buffer;
++	ring_size = int32_t(frames);
++	rate = sample_rate;
++	Reset();
++}
++
++void Reset() {
++	write_index = 0;
++	recorded = 0;
++	written = 0;
++	paused = false;
++	for (int k = 0; k < kVoices; ++k) {
++		ResetVoice(&voices[k], k);
++		voices[k].countdown = float(k) * 0.05f * rate;
++	}
++	ResetVoice(&pad, 0);
++	pad.pan = 0.0f;
++	pool = 0;
++	pool_slices = 0;
++	pool_passes = 0;
++	pool_partial = false;
++	pool_base = 0.0f;
++	phase = 0.0f;
++	drone_lfo = 0.0f;
++	input_env = input_level = 0.0f;
++	quiet = true;
++	sustain = 0.0f;
++	last_algorithm = ALGORITHM_OCTAVES;
++	last_variation = 0;
++	previous.l = previous.r = 0.0f;
++	feedback_dc[0] = feedback_dc[1] = 0.0f;
++	for (int i = 0; i < 2; ++i) {
++		hp[i].Init();
++		lp[i].Init();
++		sweep[i].Init();
++	}
++	active_heads = 0;
++}
++
++void Process(const Controls& c_in, const FloatFrame* in, FloatFrame* out, size_t n) {
++	Controls c = c_in;
++	MICRO_CONSTRAIN(c.variation, 0, 3);
++	MICRO_CONSTRAIN(c.overlap, 0.0f, 1.0f);
++	MICRO_CONSTRAIN(c.scatter, 0.0f, 1.0f);
++	MICRO_CONSTRAIN(c.activity, 0.0f, 1.0f);
++	MICRO_CONSTRAIN(c.color, 0.0f, 1.0f);
++	const int voice_count = std::max(std::min(c.voice_cap, kVoices), 1);
++	if (c.algorithm != last_algorithm) {
++		// Hand over gently: the old passes fade out, the new algorithm starts
++		// from fresh captures.
++		for (int k = 0; k < kVoices; ++k) {
++			ReleaseAll(&voices[k]);
++			voices[k].grid_last = -1;
++			voices[k].step = 0;
++			voices[k].step_countdown = 0.0f;
++			voices[k].step_length = 0.0f;
++			voices[k].ratchet_countdown = -1.0f;
++			voices[k].gain = 0.0f;
++			voices[k].countdown = float(k) * 0.25f * CycleLength(c, kOctaveLengths[k]);
++		}
++		ReleaseAll(&pad);
++		pool_slices = 0;
++		last_algorithm = c.algorithm;
++	}
++	last_variation = c.variation;
++
++	// Feedback gain: FB squared, just above unity at the top (soft limited).
++	const float feedback = 1.1f * c.feedback * c.feedback;
++	const float hp_f = c.hp_hz / rate;
++	const float lp_f = c.lp_hz / rate;
++	const bool use_hp = hp_f > 0.0004f;
++	const bool use_lp = lp_f < 0.42f;
++	for (int i = 0; i < 2; ++i) {
++		hp[i].set_f_q<FREQUENCY_EXACT>(std::min(hp_f, 0.45f), 0.6f);
++		lp[i].set_f_q<FREQUENCY_EXACT>(std::min(lp_f, 0.45f), 0.6f);
++	}
++	const float phase_increment = c.synced && c.pulse > 0.0f ? 1.0f / c.pulse : 0.0f;
++	if (c.synced && c.edge) {
++		// Pull the grid halfway onto the clock edge (as Seal Eggs does).
++		phase += 0.5f * (floorf(phase + 0.5f) - phase);
++	}
++	LayerPlan plan[3];
++	const bool drone = c.algorithm == ALGORITHM_DRONE;
++	float squeeze = 1.0f;
++	// DRONE WIDTH: the drone fades over 0.4 .. 21 s once the input stops;
++	// at the top it never does.
++	const float fade = c.repeats > 0.95f ? 0.0f : 1.0f / (0.4f * rate * SemitonesToRatio(72.0f * c.repeats));
++	if (drone) {
++		// A/B modifier: a slow breath (A 10 s, B 16 s; synced 16 / 32 pulses).
++		const float period = c.variation == 1 ? 16.0f : 10.0f;
++		if (c.synced) {
++			const float p = phase / (c.variation == 1 ? 32.0f : 16.0f);
++			drone_lfo = p - floorf(p);
++		}
++		else {
++			drone_lfo += float(n) / (period * rate);
++			if (drone_lfo >= 1.0f)
++				drone_lfo -= 1.0f;
++		}
++		const float triangle = drone_lfo < 0.5f ? 2.0f * drone_lfo : 2.0f - 2.0f * drone_lfo;
++		const float breath = Smooth(triangle); // close to a raised cosine
++		if (c.variation == 0) {
++			squeeze = SemitonesToRatio(-24.0f * c.activity * breath);
++		}
++		else if (c.variation == 3) {
++			squeeze = SemitonesToRatio(-24.0f * c.activity * std::min(input_level * 4.0f, 1.0f));
++		}
++		else if (c.variation == 1) {
++			// Low-pass from 8 kHz down to 125 Hz at full Activity.
++			const float f = 8000.0f * SemitonesToRatio(-72.0f * c.activity * breath) / rate;
++			sweep[0].set_f_q<FREQUENCY_FAST>(std::min(f, 0.45f), 1.2f + 1.8f * c.activity);
++			sweep[1].set(sweep[0]);
++		}
++	}
++	if (c.algorithm == ALGORITHM_OCTAVES) {
++		Octaves(c, voice_count);
++	}
++	else if (c.algorithm == ALGORITHM_SHUFFLE) {
++		ShufflePlan(c, plan);
++	}
++
++	for (size_t i = 0; i < n; ++i) {
++		if (phase_increment > 0.0f) {
++			phase += phase_increment;
++			if (phase >= kPhaseWrap) {
++				phase -= kPhaseWrap;
++				for (int k = 0; k < kVoices; ++k) {
++					voices[k].grid_last = -1; // re-arm; the first crossing after is skipped
++				}
++			}
++		}
++		// DRONE: follow the input level; silence pauses the memory.
++		if (drone) {
++			const float e = std::max(fabsf(in[i].l), fabsf(in[i].r));
++			input_env += (e - input_env) * (e > input_env ? 0.01f : 0.0005f);
++			input_level += (e - input_level) * (e > input_level ? 0.002f : 0.00007f);
++			if (quiet && input_env > 0.003f) {
++				quiet = false;
++			}
++			else if (!quiet && input_env < 0.0015f) {
++				quiet = true;
++			}
++			if (!quiet) {
++				MICRO_ONE_POLE(sustain, 1.0f, 0.0005f);
++			}
++			else {
++				sustain -= sustain * fade;
++			}
++		}
++		// Per-algorithm make-up, so all three sit near the dry level (measured
++		// with a plucked phrase: steps leave gaps).
++		FloatFrame s;
++		if (c.algorithm == ALGORITHM_OCTAVES) {
++			s = OctavesSample(c);
++		}
++		else if (c.algorithm == ALGORITHM_SHUFFLE) {
++			s = ShuffleSample(c, plan, voice_count);
++			s.l *= 1.4f;
++			s.r *= 1.4f;
++		}
++		else {
++			s = DroneSample(c, voice_count, squeeze);
++			if (c.variation == 1) {
++				s.l = sweep[0].Process<FILTER_MODE_LOW_PASS>(s.l);
++				s.r = sweep[1].Process<FILTER_MODE_LOW_PASS>(s.r);
++			}
++			// Drones hold their sample through quieter moments; B's sub-octave stacks up.
++			const float makeup = sustain * (c.variation == 1 ? 1.0f : 1.25f);
++			s.l *= makeup;
++			s.r *= makeup;
++		}
++		if (use_hp) {
++			s.l = hp[0].Process<FILTER_MODE_HIGH_PASS>(s.l);
++			s.r = hp[1].Process<FILTER_MODE_HIGH_PASS>(s.r);
++		}
++		if (use_lp) {
++			s.l = lp[0].Process<FILTER_MODE_LOW_PASS>(s.l);
++			s.r = lp[1].Process<FILTER_MODE_LOW_PASS>(s.r);
++		}
++		out[i] = s;
++
++		// Record: input plus feedback (DC-blocked, cross-fed when CROSS FB is on).
++		if (c.hold || (drone && quiet)) {
++			paused = true;
++		}
++		else {
++			if (paused) {
++				paused = false;
++				recorded = 0; // what is behind the write head now is old
++			}
++			FloatFrame fb = previous;
++			if (c.cross_feedback) {
++				std::swap(fb.l, fb.r);
++			}
++			MICRO_ONE_POLE(feedback_dc[0], fb.l, 0.0013f);
++			MICRO_ONE_POLE(feedback_dc[1], fb.r, 0.0013f);
++			float l = SoftClip(in[i].l + feedback * (fb.l - feedback_dc[0]));
++			float r = SoftClip(in[i].r + feedback * (fb.r - feedback_dc[1]));
++			ring[write_index].l = int16_t(l * 32767.0f);
++			ring[write_index].r = int16_t(r * 32767.0f);
++			if (++write_index >= ring_size) {
++				write_index = 0;
++			}
++			if (recorded < 0x7fffffff) {
++				++recorded;
++			}
++			if (written < ring_size) {
++				++written;
++			}
++		}
++		previous = s;
++	}
++	int heads = 0;
++	for (int k = 0; k < kVoices; ++k) {
++		for (int h = 0; h < kHeads; ++h) {
++			heads += voices[k].head[h].active;
++		}
++	}
++	for (int h = 0; h < kHeads; ++h) {
++		heads += pad.head[h].active;
++	}
++	active_heads = heads;
++}
++
++} // namespace deluge::dsp::microloops
+diff --git a/src/deluge/dsp/microloops/microloops.h b/src/deluge/dsp/microloops/microloops.h
+new file mode 100644
+index 000000000..e9c4e641e
+--- /dev/null
++++ b/src/deluge/dsp/microloops/microloops.h
+@@ -0,0 +1,88 @@
++/*
++ * Copyright © 2026 thisisbribery
++ *
++ * This file is part of The Synthstrom Audible Deluge Firmware.
++ *
++ * The Synthstrom Audible Deluge Firmware is free software: you can redistribute it and/or modify it under the
++ * terms of the GNU General Public License as published by the Free Software Foundation,
++ * either version 3 of the License, or (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY;
++ * without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
++ * See the GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License along with this program.
++ * If not, see <https://www.gnu.org/licenses/>.
++ */
++
++// Microloops: a micro-loop engine, from Bribery's Seal Eggs firmware (Seal Microloops), here as the
++// OCTAVES / SHUFFLE / DRONE stutter modes. Original code.
++//
++// A few loop voices read a stereo ring of the recent input. Each voice plays
++// a captured region over and over (REPEATS times), crossfading each cycle
++// into the next (overlap), then captures fresh audio. Three algorithms:
++//   OCTAVES  up to four loops at octave speeds over different lengths
++//   SHUFFLE  slices of the recent past replayed in a shuffled step pattern
++//   DRONE   drones: a short sample looped until it sustains, then moved
++//            by a modifier (breathing length, sub-octave sweep, resonant
++//            bands, or length following the input)
++
++#pragma once
++
++#include <cstddef>
++#include <cstdint>
++
++namespace deluge::dsp::microloops {
++
++struct FloatFrame {
++	float l;
++	float r;
++};
++struct ShortFrame {
++	int16_t l;
++	int16_t r;
++};
++
++enum Algorithm {
++	ALGORITHM_OCTAVES,
++	ALGORITHM_SHUFFLE,
++	ALGORITHM_DRONE,
++};
++
++struct Controls {
++	Algorithm algorithm;
++	int variation;  // 0..3 (A..D)
++	float time;     // TIME, 0..1: loop length
++	float repeats;  // WIDTH, 0..1: cycles per capture (top = forever);
++	                // DRONE also: how long the drone rings on
++	float activity; // MOD DEPTH, 0..1
++	float color;    // COLOR, 0..1: bottom round, noon bell, top hard
++	float overlap;  // MOD knob, 0..1
++	float scatter;  // NOISE, 0..1
++	float feedback; // FB, 0..1
++	float hp_hz;    // 0 = off
++	float lp_hz;    // >= 1e5 = off
++	float spread;   // 0 = L/R (no panning), 1 = voices spread
++	bool cross_feedback;
++	bool reverse;
++	bool hold;     // stop recording: loops keep the held audio
++	bool synced;   // DELAY SYNC with a known tempo
++	bool triplet;  // MOD SYNC
++	float pulse;   // engine samples per clock pulse (synced only)
++	bool edge;     // a clock edge or TAP this block
++	int voice_cap; // load governor, 1..4
++};
++
++// `buffer` holds `frames` 16-bit stereo frames. It needn't be cleared: anything not yet written since Init/Reset
++// reads as silence.
++void Init(ShortFrame* buffer, size_t frames, float sample_rate);
++// Forget voices and the write position (after the buffer was cleared).
++void Reset();
++void Process(const Controls& c, const FloatFrame* in, FloatFrame* out, size_t n);
++
++// Debug/verification.
++extern int active_heads;
++extern uint32_t captures; // fresh captures (incl. SHUFFLE pools)
++extern uint32_t passes;   // passes started
++
++} // namespace deluge::dsp::microloops
+diff --git a/src/deluge/dsp/reverb/massive.hpp b/src/deluge/dsp/reverb/massive.hpp
+new file mode 100644
+index 000000000..2435aaad4
+--- /dev/null
++++ b/src/deluge/dsp/reverb/massive.hpp
+@@ -0,0 +1,160 @@
++/*
++ * Copyright © 2026 thisisbribery
++ *
++ * This file is part of The Synthstrom Audible Deluge Firmware.
++ *
++ * The Synthstrom Audible Deluge Firmware is free software: you can redistribute it and/or modify it under the
++ * terms of the GNU General Public License as published by the Free Software Foundation,
++ * either version 3 of the License, or (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY;
++ * without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
++ * See the GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License along with this program.
++ * If not, see <https://www.gnu.org/licenses/>.
++ */
++#pragma once
++
++#include "dsp/reverb/base.hpp"
++#include "dsp/reverb/massive_core.h"
++#include "dsp/util.hpp"
++#include "memory/memory_allocator_interface.h"
++#include <algorithm>
++#include <cmath>
++#include <limits>
++
++namespace deluge::dsp::reverb {
++
++/// VOID, the massive delay-reverb (see massive_core.h), as a Deluge reverb model. Its lines (2.7 MB) live in SDRAM,
++/// taken when the model is picked and given back when another is. If there isn't room the reverb is silent.
++///
++/// The usual reverb controls: ROOM SIZE = TIME (as the Digital and Mutable models name it), DAMPING = a lowpass inside
++/// the loop, WIDTH, HPF = low cut, LPF = high cut. FEEDBACK, WARP, DENSITY, MOD RATE and MOD DEPTH are its own
++/// (setExtra).
++class Massive : public Base {
++public:
++	/// The model's own controls, each 0..1 as the menus store them
++	struct Extra {
++		float feedback = 0.6f;
++		float warp = 0.3f;
++		float density = 0.3f;
++		float modRate = 0.566f; // 0.01 Hz * 1000^rate: 0.5 Hz
++		float modDepth = 0.2f;
++		bool operator==(const Extra&) const = default;
++	};
++
++	Massive() {
++		memory_ = static_cast<float*>(allocLowSpeed(massive::Core::bytesNeeded()));
++		if (memory_ != nullptr) {
++			core_.init(memory_);
++		}
++	}
++	~Massive() override {
++		if (memory_ != nullptr) {
++			delugeDealloc(memory_);
++		}
++	}
++	Massive(const Massive&) = delete;
++	Massive& operator=(const Massive&) = delete;
++
++	[[nodiscard]] bool ready() const { return memory_ != nullptr; }
++
++	void process(std::span<int32_t> input, std::span<StereoSample> output) override {
++		if (memory_ == nullptr) {
++			return;
++		}
++		constexpr size_t kChunk = 64;
++		float in[kChunk];
++		float outL[kChunk];
++		float outR[kChunk];
++		constexpr float kInScale = 1.f / static_cast<float>(std::numeric_limits<int32_t>::max());
++		for (size_t done = 0; done < input.size(); done += kChunk) {
++			const size_t n = std::min(kChunk, input.size() - done);
++			for (size_t i = 0; i < n; i++) {
++				in[i] = static_cast<float>(input[done + i]) * kInScale;
++			}
++			core_.process(in, outL, outR, n);
++			for (size_t i = 0; i < n; i++) {
++				StereoSample& s = output[done + i];
++				s.l += multiply_32x32_rshift32_rounded(toQ31Saturating(outL[i] * kOutputGain), getPanLeft());
++				s.r += multiply_32x32_rshift32_rounded(toQ31Saturating(outR[i] * kOutputGain), getPanRight());
++			}
++		}
++	}
++
++	/// Same output scale as the Mutable model: the send arrives small, so the wet comes back up by this much
++	static constexpr float kOutputGain = 15.f * 4294967296.f;
++
++	void setRoomSize(float value) override {
++		room_ = value;
++		apply();
++	}
++	[[nodiscard]] float getRoomSize() const override { return room_; }
++
++	void setDamping(float value) override {
++		damping_ = value;
++		apply();
++	}
++	[[nodiscard]] float getDamping() const override { return damping_; }
++
++	void setWidth(float value) override {
++		width_ = value;
++		apply();
++	}
++	[[nodiscard]] float getWidth() const override { return width_; }
++
++	void setHPF(float f) override {
++		hpf_ = f;
++		apply();
++	}
++	[[nodiscard]] float getHPF() const override { return hpf_; }
++
++	void setLPF(float f) override {
++		lpf_ = f;
++		apply();
++	}
++	[[nodiscard]] float getLPF() const override { return lpf_; }
++
++	void setExtra(const Extra& e) {
++		extra_ = e;
++		apply();
++	}
++
++	/// ROOM SIZE as TIME in milliseconds: 1 s * size^2, 250 ms at the middle
++	static float timeMs(float roomSize) {
++		const float t = std::clamp(roomSize, 0.f, 1.f);
++		return massive::Core::kMaxTimeMs * t * t;
++	}
++	static float modRateHz(float rate) { return 0.01f * std::pow(1000.f, std::clamp(rate, 0.f, 1.f)); }
++
++private:
++	void apply() {
++		massive::Settings s;
++		s.timeMs = timeMs(room_);
++		s.feedback = extra_.feedback;
++		s.warp = extra_.warp;
++		s.density = extra_.density;
++		s.width = width_;
++		s.lowCutHz = 10.f * std::pow(200.f, std::clamp(hpf_, 0.f, 1.f));
++		s.highCutHz = 200.f * std::pow(100.f, std::clamp(lpf_, 0.f, 1.f));
++		s.modRateHz = modRateHz(extra_.modRate);
++		s.modDepth = extra_.modDepth;
++		// The Deluge's default DAMPING is 36/50; squared it stays bright, as these modes are meant to be
++		s.damping = damping_ * damping_;
++		if (memory_ != nullptr) {
++			core_.set(s);
++		}
++	}
++
++	massive::Core core_;
++	float* memory_ = nullptr;
++	float room_ = 0.6f;
++	float damping_ = 0.f;
++	float width_ = 1.f;
++	float hpf_ = 0.f;
++	float lpf_ = 1.f;
++	Extra extra_{};
++};
++
++} // namespace deluge::dsp::reverb
+diff --git a/src/deluge/dsp/reverb/massive_core.cpp b/src/deluge/dsp/reverb/massive_core.cpp
+new file mode 100644
+index 000000000..681c2e0fc
+--- /dev/null
++++ b/src/deluge/dsp/reverb/massive_core.cpp
+@@ -0,0 +1,485 @@
++/*
++ * Copyright © 2026 thisisbribery
++ *
++ * This file is part of The Synthstrom Audible Deluge Firmware.
++ *
++ * The Synthstrom Audible Deluge Firmware is free software: you can redistribute it and/or modify it under the
++ * terms of the GNU General Public License as published by the Free Software Foundation,
++ * either version 3 of the License, or (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY;
++ * without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
++ * See the GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License along with this program.
++ * If not, see <https://www.gnu.org/licenses/>.
++ */
++
++// See massive_core.h. Laws from David Braun's model in the Faust libraries (reverbs.lib, MIT):
++//   line i: D * SR * r^k(i) + 33 samples (the first stage +32), r = 1 - warp^3 / sqrt(8)
++//   read through a moving first-order Thiran allpass; the loop's own sample is taken off the length
++//   LFO: one quadrature sine, lowpassed at 0.25 Hz, excursion (500 / 48000) * SR * depth^2 samples
++//   scattering: R(theta) x R(theta) on 4 lanes; theta = pi * density / 4
++//   allpass coefficient 0.91 * feedback; the global loop's gain = feedback
++//
++// Speed: the model works sample by sample. Here every loop is at least kBlock + 1 samples long, so a whole block can
++// be read from each line before anything is written: per line the read delay ramps linearly over the block and the
++// Thiran coefficient is interpolated between its block-edge values (exact per-sample maths only while TIME glides
++// fast), and the scattering runs over the block's samples, which the compiler can vectorise. The LFO and the TIME
++// glide run once per block.
++
++#include "dsp/reverb/massive_core.h"
++
++#include <algorithm>
++#include <cmath>
++#include <cstring>
++
++namespace deluge::dsp::reverb::massive {
++
++namespace {
++
++constexpr float kPi = 3.14159265358979f;
++constexpr float kSqrt8Inv = 0.35355339f;
++constexpr float kMaxModSamples = (500.f / 48000.f) * Core::kSampleRate;
++constexpr int B = Core::kBlock;
++// Each line's modulation quadrant, from the model
++constexpr uint8_t kQuadrant[16] = {0, 2, 1, 3, 1, 3, 0, 2, 2, 0, 3, 1, 3, 1, 2, 0};
++
++constexpr int32_t kLineSize =
++    static_cast<int32_t>(Core::kMaxTimeMs * 0.001f * Core::kSampleRate + 33.f + 32.f + kMaxModSamples) + 2 * B + 8;
++
++inline float thiran(float fd) {
++	return (1.f - fd) / (1.f + fd);
++}
++
++/// R(theta) x R(theta) on four lanes, over n samples
++inline void scatter4(float* __restrict a, float* __restrict b, float* __restrict c, float* __restrict d, float cs,
++                     float sn, int n) {
++	const float cc = cs * cs;
++	const float ss = sn * sn;
++	const float k = cs * sn;
++	for (int t = 0; t < n; t++) {
++		const float va = a[t], vb = b[t], vc = c[t], vd = d[t];
++		a[t] = cc * va - k * vb - k * vc + ss * vd;
++		b[t] = k * va + cc * vb - ss * vc - k * vd;
++		c[t] = k * va - ss * vb + cc * vc - k * vd;
++		d[t] = ss * va + k * vb + k * vc + cc * vd;
++	}
++}
++
++/// One-pole damping over a block, in place (state carried in lp)
++inline void damp(float* v, float& lp, float k, int n) {
++	if (k == 0.f) {
++		lp = v[n - 1];
++		return;
++	}
++	float s = lp;
++	for (int t = 0; t < n; t++) {
++		s = v[t] + k * (s - v[t]);
++		v[t] = s;
++	}
++	lp = s;
++}
++
++} // namespace
++
++size_t Core::bytesNeeded() {
++	return static_cast<size_t>(kLines) * static_cast<size_t>(kLineSize) * sizeof(float);
++}
++
++void Core::init(float* memory) {
++	for (int i = 0; i < kLines; i++) {
++		lines_[i] = {};
++		lines_[i].buf = memory + static_cast<size_t>(i) * kLineSize;
++		lines_[i].size = kLineSize;
++	}
++
++	// Each line's modulation phase, as the model sets it: modulation = msin * cos(phase) + mcos * sin(phase)
++	for (int i = 0; i < kLines; i++) {
++		const float phase = kPi * static_cast<float>(kQuadrant[i]) / 2.f;
++		float c = std::cos(phase);
++		float s = std::sin(phase);
++		lines_[i].modSin = std::fabs(c) < 1e-6f ? 0.f : c;
++		lines_[i].modCos = std::fabs(s) < 1e-6f ? 0.f : s;
++	}
++
++	// LFO smoothing: fi.lowpass(1, 0.25), the bilinear first-order lowpass, run at the block rate
++	const float blockRate = kSampleRate / static_cast<float>(B);
++	const float wc = std::tan(kPi * 0.25f / blockRate);
++	lpB0_ = wc / (1.f + wc);
++	lpA1_ = (wc - 1.f) / (wc + 1.f);
++	// TIME glides over ~60 ms, and never faster than half a sample per sample, so the pitch bend stays musical
++	glideCoef_ = 1.f - std::exp(-1.f / (0.06f * blockRate));
++	maxGlide_ = 0.5f * static_cast<float>(B);
++
++	clear();
++	primed_ = false;
++	set(settings_);
++}
++
++void Core::clear() {
++	for (int i = 0; i < kLines; i++) {
++		std::memset(lines_[i].buf, 0, static_cast<size_t>(lines_[i].size) * sizeof(float));
++		lines_[i].y1 = 0.f;
++		lines_[i].lp = 0.f;
++		lines_[i].pos = 0;
++		lines_[i].d = 0.f; // set from the first block's target
++	}
++	std::memset(fb_, 0, sizeof(fb_));
++	std::memset(apY_, 0, sizeof(apY_));
++	std::memset(apX_, 0, sizeof(apX_));
++	std::memset(hpX1_, 0, sizeof(hpX1_));
++	std::memset(hpY1_, 0, sizeof(hpY1_));
++	std::memset(lpY1_, 0, sizeof(lpY1_));
++	std::memset(inBuf_, 0, sizeof(inBuf_));
++	std::memset(outBufL_, 0, sizeof(outBufL_));
++	std::memset(outBufR_, 0, sizeof(outBufR_));
++	fill_ = 0;
++	xPrev_ = 0.f;
++	sinX1_ = sinY1_ = cosX1_ = cosY1_ = 0.f;
++	primed_ = false;
++}
++
++void Core::set(const Settings& s) {
++	settings_ = s;
++	const float w = std::clamp(s.warp, 0.f, 1.f);
++	ratio_ = 1.f - w * w * w * kSqrt8Inv;
++	const float theta = kPi * std::clamp(s.density, 0.f, 1.f) / 4.f;
++	cosT_ = std::cos(theta);
++	sinT_ = std::sin(theta);
++	dsmpTarget_ = std::clamp(s.timeMs, 0.f, kMaxTimeMs) * 0.001f * kSampleRate;
++
++	const float fb = std::clamp(s.feedback, 0.f, 1.f);
++	apgain_ = 0.91f * fb;
++	gg_ = fb;
++
++	hpPole_ = std::exp(-2.f * kPi * std::clamp(s.lowCutHz, 10.f, 2000.f) / kSampleRate);
++	lpPole_ = std::exp(-2.f * kPi * std::clamp(s.highCutHz, 200.f, 20000.f) / kSampleRate);
++	damp_ = std::clamp(s.damping, 0.f, 1.f) * 0.92f;
++
++	// Wet only: width rotates the pair by (1 - width) * pi / 4
++	const float wt = (1.f - std::clamp(s.width, -1.f, 1.f)) * kPi / 4.f;
++	cw_ = std::cos(wt);
++	sw_ = std::sin(wt);
++
++	const float rate = std::clamp(s.modRateHz, 0.01f, 10.f);
++	phaseStep_ = static_cast<uint32_t>(rate * 1073741824.f / kSampleRate + 0.5f);
++	const float depth = std::clamp(s.modDepth, 0.f, 1.f);
++	amount_ = kMaxModSamples * depth * depth;
++
++	setupLines();
++}
++
++void Core::setupLines() {
++	for (int i = 0; i < kLines; i++) {
++		lineMul_[i] = std::pow(ratio_, static_cast<float>(i));
++		lineOff_[i] = i % 4 == 0 ? 65.f : 33.f; // The first stage's lines are 32 samples longer
++	}
++}
++
++bool Core::fastRead(const Line& l, float dEnd, FastRead& f) {
++	const int32_t id = static_cast<int32_t>(l.d - 0.49999f);
++	const float fd0 = l.d - static_cast<float>(id);
++	const float fd1 = dEnd - static_cast<float>(id);
++	// One integer delay holds for the block while the fraction stays well inside the Thiran's happy range
++	if (!(fd1 > 0.1f && fd1 < 1.9f)) {
++		return false;
++	}
++	f.a = thiran(fd0);
++	f.a1 = thiran(fd1);
++	int32_t r = l.pos - id;
++	if (r < 0) {
++		r += l.size;
++	}
++	f.r = r;
++	return true;
++}
++
++void Core::readBlock(Line& l, float dEnd, float* y, int n) {
++	const float d0 = l.d;
++	const float d1 = dEnd;
++	float y1 = l.y1;
++	const float* buf = l.buf;
++	const int32_t size = l.size;
++	FastRead f;
++	if (fastRead(l, dEnd, f)) {
++		float a = f.a;
++		const float da = (f.a1 - a) / static_cast<float>(n);
++		int32_t r = f.r;
++		int32_t r1 = r == 0 ? size - 1 : r - 1;
++		for (int t = 0; t < n; t++) {
++			a += da;
++			const float v = a * buf[r] + buf[r1] - a * y1;
++			y1 = v;
++			y[t] = v;
++			r1 = r;
++			if (++r == size) {
++				r = 0;
++			}
++		}
++	}
++	else {
++		// TIME is gliding: per-sample delay, exact coefficient
++		const float step = (d1 - d0) / static_cast<float>(n);
++		float d = d0;
++		int32_t p = l.pos;
++		for (int t = 0; t < n; t++) {
++			d += step;
++			const int32_t i = static_cast<int32_t>(d - 0.49999f);
++			const float a = thiran(d - static_cast<float>(i));
++			int32_t r = p - i;
++			if (r < 0) {
++				r += size;
++			}
++			const int32_t r1 = r == 0 ? size - 1 : r - 1;
++			const float v = a * buf[r] + buf[r1] - a * y1;
++			y1 = v;
++			y[t] = v;
++			if (++p == size) {
++				p = 0;
++			}
++		}
++	}
++	l.d = d1;
++	l.y1 = y1;
++}
++
++void Core::readLines(const float* dEnd, float (*y)[kBlock], int n) {
++	// Four lines at a time, interleaved: each line's Thiran is a serial chain, so running four side by side lets
++	// the FPU pipeline them instead of waiting on one
++	int i = 0;
++	for (; i + 4 <= kLines; i += 4) {
++		FastRead f[4];
++		bool fast = true;
++		for (int k = 0; k < 4; k++) {
++			fast = fastRead(lines_[i + k], dEnd[i + k], f[k]) && fast;
++		}
++		if (!fast) {
++			for (int k = 0; k < 4; k++) {
++				readBlock(lines_[i + k], dEnd[i + k], y[i + k], n);
++			}
++			continue;
++		}
++		const float invN = 1.f / static_cast<float>(n);
++		const float* b0 = lines_[i].buf;
++		const float* b1 = lines_[i + 1].buf;
++		const float* b2 = lines_[i + 2].buf;
++		const float* b3 = lines_[i + 3].buf;
++		const int32_t size = lines_[i].size; // every line of a mode is the same size
++		int32_t r0 = f[0].r, r1 = f[1].r, r2 = f[2].r, r3 = f[3].r;
++		float a0 = f[0].a, a1 = f[1].a, a2 = f[2].a, a3 = f[3].a;
++		const float da0 = (f[0].a1 - a0) * invN, da1 = (f[1].a1 - a1) * invN;
++		const float da2 = (f[2].a1 - a2) * invN, da3 = (f[3].a1 - a3) * invN;
++		float z0 = lines_[i].y1, z1 = lines_[i + 1].y1, z2 = lines_[i + 2].y1, z3 = lines_[i + 3].y1;
++		float p0 = b0[r0 == 0 ? size - 1 : r0 - 1];
++		float p1 = b1[r1 == 0 ? size - 1 : r1 - 1];
++		float p2 = b2[r2 == 0 ? size - 1 : r2 - 1];
++		float p3 = b3[r3 == 0 ? size - 1 : r3 - 1];
++		float* y0 = y[i];
++		float* y1 = y[i + 1];
++		float* y2 = y[i + 2];
++		float* y3 = y[i + 3];
++		for (int t = 0; t < n; t++) {
++			a0 += da0;
++			a1 += da1;
++			a2 += da2;
++			a3 += da3;
++			const float c0 = b0[r0], c1 = b1[r1], c2 = b2[r2], c3 = b3[r3];
++			z0 = a0 * (c0 - z0) + p0;
++			z1 = a1 * (c1 - z1) + p1;
++			z2 = a2 * (c2 - z2) + p2;
++			z3 = a3 * (c3 - z3) + p3;
++			y0[t] = z0;
++			y1[t] = z1;
++			y2[t] = z2;
++			y3[t] = z3;
++			p0 = c0;
++			p1 = c1;
++			p2 = c2;
++			p3 = c3;
++			if (++r0 == size) {
++				r0 = 0;
++			}
++			if (++r1 == size) {
++				r1 = 0;
++			}
++			if (++r2 == size) {
++				r2 = 0;
++			}
++			if (++r3 == size) {
++				r3 = 0;
++			}
++		}
++		lines_[i].y1 = z0;
++		lines_[i + 1].y1 = z1;
++		lines_[i + 2].y1 = z2;
++		lines_[i + 3].y1 = z3;
++		for (int k = 0; k < 4; k++) {
++			lines_[i + k].d = dEnd[i + k];
++		}
++	}
++	for (; i < kLines; i++) {
++		readBlock(lines_[i], dEnd[i], y[i], n);
++	}
++}
++
++void Core::writeBlock(Line& l, const float* in, int n) {
++	int32_t p = l.pos;
++	const int32_t first = std::min<int32_t>(n, l.size - p);
++	std::memcpy(l.buf + p, in, static_cast<size_t>(first) * sizeof(float));
++	if (first < n) {
++		std::memcpy(l.buf, in + first, static_cast<size_t>(n - first) * sizeof(float));
++	}
++	p += n;
++	if (p >= l.size) {
++		p -= l.size;
++	}
++	l.pos = p;
++}
++
++void Core::finish(const float* wetL, const float* wetR, float* outL, float* outR) {
++	constexpr int n = B;
++	float hx0 = hpX1_[0], hy0 = hpY1_[0], ly0 = lpY1_[0];
++	float hx1 = hpX1_[1], hy1 = hpY1_[1], ly1 = lpY1_[1];
++	const float hp = hpPole_;
++	const float lp = lpPole_;
++	const float lpIn = 1.f - lp;
++	for (int t = 0; t < n; t++) {
++		// One-pole-one-zero highpass, then a unity-DC one-pole lowpass
++		const float h0 = (wetL[t] - hx0) + hp * hy0;
++		hx0 = wetL[t];
++		hy0 = h0;
++		ly0 = h0 * lpIn + lp * ly0;
++		const float h1 = (wetR[t] - hx1) + hp * hy1;
++		hx1 = wetR[t];
++		hy1 = h1;
++		ly1 = h1 * lpIn + lp * ly1;
++		outL[t] = cw_ * ly0 + sw_ * ly1;
++		outR[t] = cw_ * ly1 + sw_ * ly0;
++	}
++	hpX1_[0] = hx0;
++	hpY1_[0] = hy0;
++	lpY1_[0] = ly0;
++	hpX1_[1] = hx1;
++	hpY1_[1] = hy1;
++	lpY1_[1] = ly1;
++}
++
++void Core::block(const float* x, float* outL, float* outR) {
++	constexpr int n = B;
++	const float cs = cosT_;
++	const float sn = sinT_;
++
++	// LFO and TIME, once per block
++	phase_ = (phase_ + phaseStep_ * static_cast<uint32_t>(n)) & 0x3FFFFFFFu;
++	const float angle = 2.f * kPi * static_cast<float>(phase_) * (1.f / 1073741824.f);
++	const float s0 = std::sin(angle);
++	const float c0 = std::cos(angle);
++	sinY1_ = lpB0_ * (s0 + sinX1_) - lpA1_ * sinY1_;
++	sinX1_ = s0;
++	cosY1_ = lpB0_ * (c0 + cosX1_) - lpA1_ * cosY1_;
++	cosX1_ = c0;
++	const float msin = sinY1_ * amount_;
++	const float mcos = cosY1_ * amount_;
++	if (!primed_) {
++		dsmp_ = dsmpTarget_;
++	}
++	else {
++		const float want = glideCoef_ * (dsmpTarget_ - dsmp_);
++		dsmp_ += std::clamp(want, -maxGlide_, maxGlide_);
++	}
++
++	float y[kLines][B];
++	float dEnd[kLines];
++	const float dMin = static_cast<float>(B + 1);
++	for (int i = 0; i < kLines; i++) {
++		Line& l = lines_[i];
++		const float dMax = static_cast<float>(l.size - B - 4);
++		dEnd[i] = std::clamp(dsmp_ * lineMul_[i] + lineOff_[i] + msin * l.modSin + mcos * l.modCos - 1.f, dMin, dMax);
++		if (!primed_) {
++			l.d = dEnd[i];
++		}
++	}
++	readLines(dEnd, y, n);
++	primed_ = true;
++
++	// The send one sample late (the model's x')
++	float xs[B];
++	xs[0] = xPrev_;
++	for (int t = 1; t < n; t++) {
++		xs[t] = x[t - 1];
++	}
++	xPrev_ = x[n - 1];
++
++	// A plain stage fed by the global loop, then three matrix allpass stages: v = S(L(apgain * y' + x')),
++	// y = v - apgain * x. Lane i of stage k is line 4i + k.
++	float u[4][B];
++	float yk[4][B];
++	for (int i = 0; i < 4; i++) {
++		damp(y[4 * i], lines_[4 * i].lp, damp_, n);
++	}
++	scatter4(y[0], y[4], y[8], y[12], cs, sn, n);
++	for (int i = 0; i < 4; i++) {
++		std::memcpy(u[i], y[4 * i], static_cast<size_t>(n) * sizeof(float));
++	}
++
++	for (int k = 0; k < kStages; k++) {
++		float* rows[4];
++		for (int i = 0; i < 4; i++) {
++			const int li = 4 * i + k + 1;
++			rows[i] = y[li];
++			damp(rows[i], lines_[li].lp, damp_, n);
++		}
++		scatter4(rows[0], rows[1], rows[2], rows[3], cs, sn, n);
++		for (int i = 0; i < 4; i++) {
++			for (int t = 0; t < n; t++) {
++				yk[i][t] = rows[i][t] - apgain_ * u[i][t];
++			}
++			// This stage's line inputs, one sample late: apgain * y' + x'
++			rows[i][0] = apgain_ * apY_[k][i] + apX_[k][i];
++			for (int t = 1; t < n; t++) {
++				rows[i][t] = apgain_ * yk[i][t - 1] + u[i][t - 1];
++			}
++			apY_[k][i] = yk[i][n - 1];
++			apX_[k][i] = u[i][n - 1];
++			std::memcpy(u[i], yk[i], static_cast<size_t>(n) * sizeof(float));
++		}
++	}
++
++	float wetL[B];
++	float wetR[B];
++	for (int t = 0; t < n; t++) {
++		wetL[t] = u[0][t];
++		wetR[t] = u[1][t];
++	}
++	// The first stage's inputs: the network's output one sample late, times feedback, plus the send
++	for (int i = 0; i < 4; i++) {
++		float* row = y[4 * i];
++		row[0] = gg_ * fb_[i] + xs[0];
++		for (int t = 1; t < n; t++) {
++			row[t] = gg_ * u[i][t - 1] + xs[t];
++		}
++		fb_[i] = u[i][n - 1];
++	}
++
++	for (int i = 0; i < kLines; i++) {
++		writeBlock(lines_[i], y[i], n);
++	}
++
++	finish(wetL, wetR, outL, outR);
++}
++
++void Core::process(const float* in, float* outL, float* outR, size_t n) {
++	for (size_t i = 0; i < n; i++) {
++		outL[i] = outBufL_[fill_];
++		outR[i] = outBufR_[fill_];
++		inBuf_[fill_] = in[i];
++		if (++fill_ < B) {
++			continue;
++		}
++		fill_ = 0;
++		block(inBuf_, outBufL_, outBufR_);
++	}
++}
++
++} // namespace deluge::dsp::reverb::massive
+diff --git a/src/deluge/dsp/reverb/massive_core.h b/src/deluge/dsp/reverb/massive_core.h
+new file mode 100644
+index 000000000..9f3ca49cc
+--- /dev/null
++++ b/src/deluge/dsp/reverb/massive_core.h
+@@ -0,0 +1,144 @@
++/*
++ * Copyright © 2026 thisisbribery
++ *
++ * This file is part of The Synthstrom Audible Deluge Firmware.
++ *
++ * The Synthstrom Audible Deluge Firmware is free software: you can redistribute it and/or modify it under the
++ * terms of the GNU General Public License as published by the Free Software Foundation,
++ * either version 3 of the License, or (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY;
++ * without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
++ * See the GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License along with this program.
++ * If not, see <https://www.gnu.org/licenses/>.
++ */
++
++// VOID: a huge delay-reverb. Sixteen lines up to 1 s: a plain 4-lane scattering stage and three 4-lane matrix
++// allpasses, all inside one global feedback loop, moved by one slow quadrature LFO. Ported from one mode of David
++// Braun's six-mode delay/reverb model in the Faust libraries (grame-cncm/faustlibraries, reverbs.lib, MIT licence;
++// notice below), built from published diagrams. The structure, laws and constants are his; this is a float C++
++// rewrite for the Deluge: the send is mono, the output is wet only, and a DAMPING one-pole can sit inside every loop
++// (off = the model as written).
++//
++// The ported model: author David Braun, licence MIT. Permission is hereby granted, free of charge, to any person
++// obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software
++// without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute,
++// sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so,
++// subject to the following conditions: The above copyright notice and this permission notice shall be included in all
++// copies or substantial portions of the Software. THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
++// EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE
++// AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
++// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
++// SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
++//
++// Plain C++ with no Deluge headers, so the host harness can build it as is. Memory comes from the caller.
++
++#pragma once
++
++#include <cstddef>
++#include <cstdint>
++
++namespace deluge::dsp::reverb::massive {
++
++struct Settings {
++	float timeMs = 500.f;      // base delay, 0..Core::kMaxTimeMs
++	float feedback = 0.6f;     // 0..1
++	float warp = 0.3f;         // 0..1: spreads the line lengths below timeMs
++	float density = 0.3f;      // 0..1: scattering angle
++	float width = 1.f;         // 0..1: 0 mono, 1 full
++	float lowCutHz = 10.f;     // 10..2000
++	float highCutHz = 20000.f; // 200..20000
++	float modRateHz = 0.5f;    // 0.01..10
++	float modDepth = 0.2f;     // 0..1
++	float damping = 0.f;       // 0..1: one-pole lowpass inside the loop, 0 = off
++};
++
++class Core {
++public:
++	static constexpr int kLines = 16;
++	static constexpr int kStages = 3; ///< Matrix allpass stages after the plain one
++	/// Longest base delay: 1 s keeps the sixteen lines' memory under 3 MB
++	static constexpr float kMaxTimeMs = 1000.f;
++	static constexpr float kSampleRate = 44100.f;
++	/// Samples per inner block. Every loop is longer than this (lines never read under kBlock + 1 samples), so a
++	/// block's reads only touch audio written in earlier blocks: each line reads its whole block, the network runs
++	/// on the block, then each line writes it.
++	static constexpr int kBlock = 16;
++
++	/// Bytes of delay memory (all the lines, at the longest time)
++	static size_t bytesNeeded();
++
++	/// memory must hold bytesNeeded() bytes, float aligned. It's cleared here.
++	void init(float* memory);
++	void clear();
++
++	void set(const Settings& s);
++
++	/// Mono send in, stereo wet out (both in the float scale the caller chose). Any n: it gathers whole blocks of
++	/// kBlock, so the wet comes out kBlock samples late (nothing next to the model's own 33).
++	void process(const float* in, float* outL, float* outR, size_t n);
++
++private:
++	struct Line {
++		float* buf;
++		int32_t size; // samples
++		int32_t pos;  // write position of the next block
++		float y1;     // Thiran allpass state
++		float d;      // read delay at the end of the last block
++		float modSin; // modulation = msin * modSin + mcos * modCos
++		float modCos;
++		float lp; // damping state
++	};
++
++	void block(const float* x, float* outL, float* outR);
++	struct FastRead {
++		float a, a1; // Thiran coefficient at the block's start and end
++		int32_t r;   // first read index
++	};
++	static bool fastRead(const Line& l, float dEnd, FastRead& f);
++	void readBlock(Line& l, float dEnd, float* y, int n);
++	void readLines(const float* dEnd, float (*y)[kBlock], int n);
++	void writeBlock(Line& l, const float* in, int n);
++	void finish(const float* wetL, const float* wetR, float* outL, float* outR);
++	void setupLines();
++
++	Line lines_[kLines]{};
++	float lineMul_[kLines]{}; // base = dsmp * lineMul + lineOff
++	float lineOff_[kLines]{};
++
++	Settings settings_{};
++	float dsmpTarget_ = 0.f; // base delay in samples
++	float dsmp_ = 0.f;       // glides toward the target
++	float glideCoef_ = 0.f;  // per block
++	float maxGlide_ = 0.f;   // samples per block
++	bool primed_ = false;
++	float ratio_ = 1.f;
++	float apgain_ = 0.f, gg_ = 0.f;
++	float cosT_ = 1.f, sinT_ = 0.f;
++	float hpPole_ = 0.f, lpPole_ = 0.f, damp_ = 0.f;
++	float cw_ = 1.f, sw_ = 0.f;
++	float amount_ = 0.f;
++
++	// LFO: 30-bit phase accumulator, its sine and cosine lowpassed at 0.25 Hz as in the model (run per block)
++	uint32_t phase_ = 0;
++	uint32_t phaseStep_ = 0; // per block
++	float lpB0_ = 0.f, lpA1_ = 0.f;
++	float sinX1_ = 0.f, sinY1_ = 0.f, cosX1_ = 0.f, cosY1_ = 0.f;
++
++	// Loop state carried between blocks
++	float fb_[4]{};                           // the loop's output at the last sample of the previous block
++	float xPrev_ = 0.f;                       // the send at the last sample of the previous block (the model's x')
++	float apY_[kStages][4]{};                 // each matrix allpass stage: its last y
++	float apX_[kStages][4]{};                 // and its last input
++	float hpX1_[2]{}, hpY1_[2]{}, lpY1_[2]{}; // the output cuts
++
++	// Gathering whole blocks
++	float inBuf_[kBlock]{};
++	float outBufL_[kBlock]{};
++	float outBufR_[kBlock]{};
++	int fill_ = 0;
++};
++
++} // namespace deluge::dsp::reverb::massive
+diff --git a/src/deluge/dsp/reverb/reverb.hpp b/src/deluge/dsp/reverb/reverb.hpp
+index e779c2779..1b6820aac 100644
+--- a/src/deluge/dsp/reverb/reverb.hpp
++++ b/src/deluge/dsp/reverb/reverb.hpp
+@@ -3,6 +3,7 @@
+ #include "deluge/dsp/reverb/reverb.hpp"
+ #include "digital.hpp"
+ #include "freeverb/freeverb.hpp"
++#include "massive.hpp"
+ #include "mutable.hpp"
+ #include <algorithm>
+ #include <cstdint>
+@@ -16,7 +17,15 @@ public:
+ 		FREEVERB = 0, // Freeverb is the original
+ 		MUTABLE,
+ 		DIGITAL,
++		VOID, // The massive delay-reverb (dsp/reverb/massive.hpp)
++		NUM_MODELS,
+ 	};
++	static constexpr bool isMassive(Model m) { return m == Model::VOID; }
++	/// Song files hold the model as a number: anything this firmware doesn't know loads as Freeverb
++	static constexpr Model modelFromFile(int32_t value) {
++		return (value >= 0 && value < static_cast<int32_t>(Model::NUM_MODELS)) ? static_cast<Model>(value)
++		                                                                       : Model::FREEVERB;
++	}
+ 
+ 	Reverb() : base_(&std::get<reverb::Freeverb>(reverb_)) {
+ 		room_size_ = base_->getRoomSize();
+@@ -40,6 +49,17 @@ public:
+ 		case Model::MUTABLE:
+ 			base_ = &reverb_.emplace<reverb::Mutable>();
+ 			break;
++		default: {
++			if (!isMassive(m)) {
++				base_ = &reverb_.emplace<reverb::Freeverb>();
++				m = Model::FREEVERB;
++				break;
++			}
++			auto& massive = reverb_.emplace<reverb::Massive>();
++			massive.setExtra(massive_extra_);
++			base_ = &massive;
++			break;
++		}
+ 		}
+ 		base_->setRoomSize(room_size_);
+ 		base_->setDamping(damping_);
+@@ -63,9 +83,22 @@ public:
+ 		case Model::DIGITAL:
+ 			reverb_as<Digital>().process(input, output);
+ 			break;
++		default:
++			reverb_as<Massive>().process(input, output);
++			break;
+ 		}
+ 	}
+ 
++	/// VOID's own controls (FEEDBACK, WARP, DENSITY, MOD RATE, MOD DEPTH). Kept here so they survive
++	/// switching models, like the room size and the rest.
++	void setMassiveExtra(const reverb::Massive::Extra& e) {
++		massive_extra_ = e;
++		if (isMassive(model_)) {
++			reverb_as<reverb::Massive>().setExtra(e);
++		}
++	}
++	[[nodiscard]] const reverb::Massive::Extra& getMassiveExtra() const { return massive_extra_; }
++
+ 	void setPanLevels(const int32_t amplitude_left, const int32_t amplitude_right) {
+ 		base_->setPanLevels(amplitude_left, amplitude_right);
+ 	}
+@@ -112,10 +145,13 @@ private:
+ 	std::variant<         //<
+ 	    reverb::Freeverb, //<
+ 	    reverb::Mutable,  //<
+-	    reverb::Digital   //<
++	    reverb::Digital,  //<
++	    reverb::Massive   //<
+ 	    >
+ 	    reverb_{};
+ 
++	reverb::Massive::Extra massive_extra_{};
++
+ 	Model model_ = Model::FREEVERB;
+ 
+ 	reverb::Base* base_ = nullptr;
 diff --git a/src/deluge/dsp/saturator.h b/src/deluge/dsp/saturator.h
 new file mode 100644
 index 000000000..ce8acd265
@@ -22444,7 +24725,7 @@ index 000000000..2ddbac357
 +extern SynthCategoryMenu synthCategoryMenu;
 +} // namespace deluge::gui::context_menu
 diff --git a/src/deluge/gui/l10n/english.json b/src/deluge/gui/l10n/english.json
-index 683a26648..80aef3bbb 100644
+index 683a26648..de5c81b15 100644
 --- a/src/deluge/gui/l10n/english.json
 +++ b/src/deluge/gui/l10n/english.json
 @@ -47,6 +47,8 @@
@@ -22749,7 +25030,7 @@ index 683a26648..80aef3bbb 100644
      "STRING_FOR_MOD_MATRIX": "Mod matrix",
      "STRING_FOR_CHECKSUM_FAIL": "Checksum fail",
      "STRING_FOR_WRONG_SIZE": "Wrong size?",
-@@ -997,9 +1236,197 @@
+@@ -997,9 +1236,212 @@
      "STRING_FOR_DEFAULT_CLIP_TYPE": "Clip Type",
      "STRING_FOR_DEFAULT_NEW_CLIP_TYPE": "New Clip Type",
      "STRING_FOR_DEFAULT_USE_LAST_CLIP_TYPE": "Use Last Clip Type",
@@ -22945,7 +25226,22 @@ index 683a26648..80aef3bbb 100644
 +    "STRING_FOR_TR_BEND": "Bend",
 +    "STRING_FOR_TR_CLAVE": "Clave",
 +    "STRING_FOR_TR_RING": "Ring mod",
-+    "STRING_FOR_TR_CRUSH": "Crush"
++    "STRING_FOR_TR_CRUSH": "Crush",
++    "STRING_FOR_REVERB_VOID": "Void",
++    "STRING_FOR_WARP": "Warp",
++    "STRING_FOR_DENSITY": "Density",
++    "STRING_FOR_MOD_RATE": "Mod rate",
++    "STRING_FOR_MOD_DEPTH": "Mod depth",
++    "STRING_FOR_REVERB_FEEDBACK": "Reverb feedback",
++    "STRING_FOR_STUTTER_MODE": "Stutter mode",
++    "STRING_FOR_STUTTER_CLASSIC": "Classic",
++    "STRING_FOR_STUTTER_OCTAVES": "Octaves",
++    "STRING_FOR_STUTTER_SHUFFLE": "Shuffle",
++    "STRING_FOR_STUTTER_DRONE": "Drone",
++    "STRING_FOR_VARIATION": "Variation",
++    "STRING_FOR_STUTTER_VARIATION": "Stutter variation",
++    "STRING_FOR_MIX": "Mix",
++    "STRING_FOR_STUTTER_MIX": "Stutter mix"
    }
  }
 diff --git a/src/deluge/gui/l10n/full_text.h b/src/deluge/gui/l10n/full_text.h
@@ -23012,7 +25308,7 @@ index 000000000..87187d520
 +
 +} // namespace deluge::l10n
 diff --git a/src/deluge/gui/l10n/g_english.cpp b/src/deluge/gui/l10n/g_english.cpp
-index 0032e81ac..e192a2341 100644
+index 0032e81ac..5b579f4e0 100644
 --- a/src/deluge/gui/l10n/g_english.cpp
 +++ b/src/deluge/gui/l10n/g_english.cpp
 @@ -60,6 +60,8 @@ PLACE_SDRAM_DATA Language english{
@@ -23317,7 +25613,7 @@ index 0032e81ac..e192a2341 100644
          {STRING_FOR_MOD_MATRIX, "Mod matrix"},
          {STRING_FOR_CHECKSUM_FAIL, "Checksum fail"},
          {STRING_FOR_WRONG_SIZE, "Wrong size?"},
-@@ -1010,10 +1249,198 @@ PLACE_SDRAM_DATA Language english{
+@@ -1010,10 +1249,213 @@ PLACE_SDRAM_DATA Language english{
          {STRING_FOR_DEFAULT_CLIP_TYPE, "Clip Type"},
          {STRING_FOR_DEFAULT_NEW_CLIP_TYPE, "New Clip Type"},
          {STRING_FOR_DEFAULT_USE_LAST_CLIP_TYPE, "Use Last Clip Type"},
@@ -23513,11 +25809,26 @@ index 0032e81ac..e192a2341 100644
 +        {STRING_FOR_TR_CLAVE, "Clave"},
 +        {STRING_FOR_TR_RING, "Ring mod"},
 +        {STRING_FOR_TR_CRUSH, "Crush"},
++        {STRING_FOR_REVERB_VOID, "Void"},
++        {STRING_FOR_WARP, "Warp"},
++        {STRING_FOR_DENSITY, "Density"},
++        {STRING_FOR_MOD_RATE, "Mod rate"},
++        {STRING_FOR_MOD_DEPTH, "Mod depth"},
++        {STRING_FOR_REVERB_FEEDBACK, "Reverb feedback"},
++        {STRING_FOR_STUTTER_MODE, "Stutter mode"},
++        {STRING_FOR_STUTTER_CLASSIC, "Classic"},
++        {STRING_FOR_STUTTER_OCTAVES, "Octaves"},
++        {STRING_FOR_STUTTER_SHUFFLE, "Shuffle"},
++        {STRING_FOR_STUTTER_DRONE, "Drone"},
++        {STRING_FOR_VARIATION, "Variation"},
++        {STRING_FOR_STUTTER_VARIATION, "Stutter variation"},
++        {STRING_FOR_MIX, "Mix"},
++        {STRING_FOR_STUTTER_MIX, "Stutter mix"},
      },
  };
  } // namespace deluge::l10n::built_in
 diff --git a/src/deluge/gui/l10n/g_seven_segment.cpp b/src/deluge/gui/l10n/g_seven_segment.cpp
-index 2024bd2f7..c98352dcd 100644
+index 2024bd2f7..09aec9c62 100644
 --- a/src/deluge/gui/l10n/g_seven_segment.cpp
 +++ b/src/deluge/gui/l10n/g_seven_segment.cpp
 @@ -323,6 +323,61 @@ PLACE_SDRAM_DATA Language seven_segment{
@@ -23780,7 +26091,7 @@ index 2024bd2f7..c98352dcd 100644
          {STRING_FOR_LOOP_TOO_SHORT, "CANT"},
          {STRING_FOR_LOOP_HALVED, "HALF"},
          {STRING_FOR_LOOP_TOO_LONG, "CANT"},
-@@ -563,8 +795,196 @@ PLACE_SDRAM_DATA Language seven_segment{
+@@ -563,8 +795,211 @@ PLACE_SDRAM_DATA Language seven_segment{
          {STRING_FOR_NOTE_ROW_EDITOR_FILL, "FILL"},
          {STRING_FOR_DEFAULT_NEW_CLIP_TYPE, "TYPE"},
          {STRING_FOR_DEFAULT_USE_LAST_CLIP_TYPE, "LAST"},
@@ -23974,6 +26285,21 @@ index 2024bd2f7..c98352dcd 100644
 +        {STRING_FOR_TR_CLAVE, "CLAV"},
 +        {STRING_FOR_TR_RING, "RING"},
 +        {STRING_FOR_TR_CRUSH, "CRSH"},
++        {STRING_FOR_REVERB_VOID, "VOID"},
++        {STRING_FOR_WARP, "WARP"},
++        {STRING_FOR_DENSITY, "DENS"},
++        {STRING_FOR_MOD_RATE, "MODR"},
++        {STRING_FOR_MOD_DEPTH, "MODD"},
++        {STRING_FOR_REVERB_FEEDBACK, "FDBK"},
++        {STRING_FOR_STUTTER_MODE, "MODE"},
++        {STRING_FOR_STUTTER_CLASSIC, "CLAS"},
++        {STRING_FOR_STUTTER_OCTAVES, "OCTV"},
++        {STRING_FOR_STUTTER_SHUFFLE, "SHUF"},
++        {STRING_FOR_STUTTER_DRONE, "DRON"},
++        {STRING_FOR_VARIATION, "VARI"},
++        {STRING_FOR_STUTTER_VARIATION, "VARI"},
++        {STRING_FOR_MIX, "MIX"},
++        {STRING_FOR_STUTTER_MIX, "MIX"},
      },
      &built_in::english,
  };
@@ -24073,7 +26399,7 @@ index 63586cdc2..9963afd88 100644
 +int32_t recentLookupByContent(std::string_view text, size_t depth = 16);
  } // namespace deluge::l10n
 diff --git a/src/deluge/gui/l10n/seven_segment.json b/src/deluge/gui/l10n/seven_segment.json
-index bc5dd6c8c..3ef15fb1f 100644
+index bc5dd6c8c..b08e78f32 100644
 --- a/src/deluge/gui/l10n/seven_segment.json
 +++ b/src/deluge/gui/l10n/seven_segment.json
 @@ -334,6 +334,61 @@
@@ -24349,7 +26675,7 @@ index bc5dd6c8c..3ef15fb1f 100644
  
          "STRING_FOR_LOOP_TOO_SHORT": "CANT",
          "STRING_FOR_LOOP_HALVED": "HALF",
-@@ -605,9 +850,197 @@
+@@ -605,9 +850,212 @@
  
          "STRING_FOR_DEFAULT_NEW_CLIP_TYPE": "TYPE",
          "STRING_FOR_DEFAULT_USE_LAST_CLIP_TYPE": "LAST",
@@ -24545,11 +26871,26 @@ index bc5dd6c8c..3ef15fb1f 100644
 +        "STRING_FOR_TR_BEND": "BEND",
 +        "STRING_FOR_TR_CLAVE": "CLAV",
 +        "STRING_FOR_TR_RING": "RING",
-+        "STRING_FOR_TR_CRUSH": "CRSH"
++        "STRING_FOR_TR_CRUSH": "CRSH",
++        "STRING_FOR_REVERB_VOID": "VOID",
++        "STRING_FOR_WARP": "WARP",
++        "STRING_FOR_DENSITY": "DENS",
++        "STRING_FOR_MOD_RATE": "MODR",
++        "STRING_FOR_MOD_DEPTH": "MODD",
++        "STRING_FOR_REVERB_FEEDBACK": "FDBK",
++        "STRING_FOR_STUTTER_MODE": "MODE",
++        "STRING_FOR_STUTTER_CLASSIC": "CLAS",
++        "STRING_FOR_STUTTER_OCTAVES": "OCTV",
++        "STRING_FOR_STUTTER_SHUFFLE": "SHUF",
++        "STRING_FOR_STUTTER_DRONE": "DRON",
++        "STRING_FOR_VARIATION": "VARI",
++        "STRING_FOR_STUTTER_VARIATION": "VARI",
++        "STRING_FOR_MIX": "MIX",
++        "STRING_FOR_STUTTER_MIX": "MIX"
      }
  }
 diff --git a/src/deluge/gui/l10n/strings.h b/src/deluge/gui/l10n/strings.h
-index 2039f041f..6d469b0ef 100644
+index 2039f041f..02966a46f 100644
 --- a/src/deluge/gui/l10n/strings.h
 +++ b/src/deluge/gui/l10n/strings.h
 @@ -64,6 +64,8 @@ enum class String : size_t {
@@ -24863,7 +27204,7 @@ index 2039f041f..6d469b0ef 100644
  
  	// string for favourites feature
  	STRING_FOR_FAVOURITES_EMPTY,
-@@ -1145,6 +1386,194 @@ enum class String : size_t {
+@@ -1145,6 +1386,210 @@ enum class String : size_t {
  
  	STRING_FOR_CHORD_KEYBOARD_MODE_ROW,
  	STRING_FOR_CHORD_KEYBOARD_MODE_COLUMN,
@@ -25055,6 +27396,22 @@ index 2039f041f..6d469b0ef 100644
 +	STRING_FOR_TR_CLAVE,
 +	STRING_FOR_TR_RING,
 +	STRING_FOR_TR_CRUSH,
++	// VOID reverb, stutter modes
++	STRING_FOR_REVERB_VOID,
++	STRING_FOR_WARP,
++	STRING_FOR_DENSITY,
++	STRING_FOR_MOD_RATE,
++	STRING_FOR_MOD_DEPTH,
++	STRING_FOR_REVERB_FEEDBACK,
++	STRING_FOR_STUTTER_MODE,
++	STRING_FOR_STUTTER_CLASSIC,
++	STRING_FOR_STUTTER_OCTAVES,
++	STRING_FOR_STUTTER_SHUFFLE,
++	STRING_FOR_STUTTER_DRONE,
++	STRING_FOR_VARIATION,
++	STRING_FOR_STUTTER_VARIATION,
++	STRING_FOR_MIX,
++	STRING_FOR_STUTTER_MIX,
  
  	STRING_LAST
  };
@@ -28167,6 +30524,117 @@ index cadefabaf..32f08f524 100644
  	}
  
  	// send midi follow feedback
+diff --git a/src/deluge/gui/menu_item/reverb/hpf.h b/src/deluge/gui/menu_item/reverb/hpf.h
+index 084c524f9..8abd29107 100644
+--- a/src/deluge/gui/menu_item/reverb/hpf.h
++++ b/src/deluge/gui/menu_item/reverb/hpf.h
+@@ -35,7 +35,8 @@ public:
+ 
+ 	bool isRelevant(ModControllableAudio* modControllable, int32_t whichThing) const override {
+ 		auto model = AudioEngine::reverb.getModel();
+-		return (model == dsp::Reverb::Model::MUTABLE) || (model == dsp::Reverb::Model::DIGITAL);
++		return (model == dsp::Reverb::Model::MUTABLE) || (model == dsp::Reverb::Model::DIGITAL)
++		       || dsp::Reverb::isMassive(model);
+ 	}
+ };
+ } // namespace deluge::gui::menu_item::reverb
+diff --git a/src/deluge/gui/menu_item/reverb/lpf.h b/src/deluge/gui/menu_item/reverb/lpf.h
+index 597ed0fa1..2d8ff5007 100644
+--- a/src/deluge/gui/menu_item/reverb/lpf.h
++++ b/src/deluge/gui/menu_item/reverb/lpf.h
+@@ -34,7 +34,8 @@ public:
+ 
+ 	bool isRelevant(ModControllableAudio* modControllable, int32_t whichThing) const override {
+ 		auto model = AudioEngine::reverb.getModel();
+-		return (model == dsp::Reverb::Model::MUTABLE) || (model == dsp::Reverb::Model::DIGITAL);
++		return (model == dsp::Reverb::Model::MUTABLE) || (model == dsp::Reverb::Model::DIGITAL)
++		       || dsp::Reverb::isMassive(model);
+ 	}
+ };
+ } // namespace deluge::gui::menu_item::reverb
+diff --git a/src/deluge/gui/menu_item/reverb/massive.h b/src/deluge/gui/menu_item/reverb/massive.h
+new file mode 100644
+index 000000000..55aa61eba
+--- /dev/null
++++ b/src/deluge/gui/menu_item/reverb/massive.h
+@@ -0,0 +1,52 @@
++/*
++ * Copyright © 2026 thisisbribery
++ *
++ * This file is part of The Synthstrom Audible Deluge Firmware.
++ *
++ * The Synthstrom Audible Deluge Firmware is free software: you can redistribute it and/or modify it under the
++ * terms of the GNU General Public License as published by the Free Software Foundation,
++ * either version 3 of the License, or (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY;
++ * without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
++ * See the GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License along with this program.
++ * If not, see <https://www.gnu.org/licenses/>.
++ */
++#pragma once
++
++#include "dsp/reverb/reverb.hpp"
++#include "gui/menu_item/integer.h"
++#include "processing/engines/audio_engine.h"
++#include <cmath>
++
++namespace deluge::gui::menu_item::reverb {
++
++/// One of the massive reverb models' own controls (TIME, WARP, DENSITY, MOD RATE, MOD DEPTH), 0..50.
++/// Shown only while a massive model is picked.
++class MassiveParam final : public Integer {
++public:
++	using Field = float dsp::reverb::Massive::Extra::*;
++
++	MassiveParam(l10n::String name, l10n::String title, Field field) : Integer(name, title), field_(field) {}
++
++	void readCurrentValue() override {
++		this->setValue(std::round(AudioEngine::reverb.getMassiveExtra().*field_ * kMaxMenuValue));
++	}
++	void writeCurrentValue() override {
++		auto e = AudioEngine::reverb.getMassiveExtra();
++		e.*field_ = static_cast<float>(this->getValue()) / kMaxMenuValue;
++		AudioEngine::reverb.setMassiveExtra(e);
++	}
++	[[nodiscard]] int32_t getMaxValue() const override { return kMaxMenuValue; }
++
++	bool isRelevant(ModControllableAudio* modControllable, int32_t whichThing) const override {
++		return dsp::Reverb::isMassive(AudioEngine::reverb.getModel());
++	}
++
++private:
++	Field field_;
++};
++
++} // namespace deluge::gui::menu_item::reverb
+diff --git a/src/deluge/gui/menu_item/reverb/model.h b/src/deluge/gui/menu_item/reverb/model.h
+index cf24f2b38..dff204fe7 100644
+--- a/src/deluge/gui/menu_item/reverb/model.h
++++ b/src/deluge/gui/menu_item/reverb/model.h
+@@ -18,7 +18,7 @@ public:
+ 	deluge::vector<std::string_view> getOptions(OptType optType) override {
+ 		using enum l10n::String;
+ 		return {l10n::getView(STRING_FOR_FREEVERB), l10n::getView(STRING_FOR_MUTABLE),
+-		        l10n::getView(STRING_FOR_DIGITAL)};
++		        l10n::getView(STRING_FOR_DIGITAL), l10n::getView(STRING_FOR_REVERB_VOID)};
+ 	}
+ 
+ 	void getColumnLabel(StringBuf& label) override {
+diff --git a/src/deluge/gui/menu_item/reverb/room_size.h b/src/deluge/gui/menu_item/reverb/room_size.h
+index 3b8a35e2b..3c3a8efad 100644
+--- a/src/deluge/gui/menu_item/reverb/room_size.h
++++ b/src/deluge/gui/menu_item/reverb/room_size.h
+@@ -34,6 +34,7 @@ public:
+ 		switch (AudioEngine::reverb.getModel()) {
+ 		case dsp::Reverb::Model::DIGITAL:
+ 		case dsp::Reverb::Model::MUTABLE:
++		case dsp::Reverb::Model::VOID:
+ 			return l10n::getView(STRING_FOR_TIME);
+ 		default:
+ 			return l10n::getView(this->name);
 diff --git a/src/deluge/gui/menu_item/runtime_feature/settings.cpp b/src/deluge/gui/menu_item/runtime_feature/settings.cpp
 index 5fe8738f7..b796397cf 100644
 --- a/src/deluge/gui/menu_item/runtime_feature/settings.cpp
@@ -28470,6 +30938,142 @@ index 000000000..9f79503bf
 +};
 +
 +} // namespace deluge::gui::menu_item::song
+diff --git a/src/deluge/gui/menu_item/stutter/direction.h b/src/deluge/gui/menu_item/stutter/direction.h
+index 00e19d224..c59c86d95 100644
+--- a/src/deluge/gui/menu_item/stutter/direction.h
++++ b/src/deluge/gui/menu_item/stutter/direction.h
+@@ -113,6 +113,9 @@ private:
+ 			stutter.quantized = currentSong->globalEffectable.stutterConfig.quantized;
+ 			stutter.reversed = currentSong->globalEffectable.stutterConfig.reversed;
+ 			stutter.pingPong = currentSong->globalEffectable.stutterConfig.pingPong;
++			stutter.mode = currentSong->globalEffectable.stutterConfig.mode;
++			stutter.variation = currentSong->globalEffectable.stutterConfig.variation;
++			stutter.mix = currentSong->globalEffectable.stutterConfig.mix;
+ 		}
+ 	}
+ 
+diff --git a/src/deluge/gui/menu_item/stutter/mode.h b/src/deluge/gui/menu_item/stutter/mode.h
+new file mode 100644
+index 000000000..fbf35a283
+--- /dev/null
++++ b/src/deluge/gui/menu_item/stutter/mode.h
+@@ -0,0 +1,116 @@
++/*
++ * Copyright © 2026 thisisbribery
++ *
++ * This file is part of The Synthstrom Audible Deluge Firmware.
++ *
++ * The Synthstrom Audible Deluge Firmware is free software: you can redistribute it and/or modify it under the
++ * terms of the GNU General Public License as published by the Free Software Foundation,
++ * either version 3 of the License, or (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY;
++ * without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
++ * See the GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License along with this program.
++ * If not, see <https://www.gnu.org/licenses/>.
++ */
++#pragma once
++#include "gui/menu_item/integer.h"
++#include "gui/menu_item/selection.h"
++#include "gui/ui/sound_editor.h"
++#include "model/drum/drum.h"
++#include "model/fx/stutterer.h"
++#include "model/instrument/kit.h"
++#include "model/mod_controllable/mod_controllable_audio.h"
++#include "model/song/song.h"
++#include "processing/sound/sound_drum.h"
++
++namespace deluge::gui::menu_item::stutter {
++
++/// The stutter the sound being edited plays: its own, or the song's while it follows the song (as RATE does)
++inline StutterConfig& editedStutter() {
++	StutterConfig& own = soundEditor.currentModControllable->stutterConfig;
++	return own.useSongStutter ? currentSong->globalEffectable.stutterConfig : own;
++}
++
++/// Writes to the stutter being edited, or with affect-entire held in a kit, to every row's own stutter (and the song's
++/// once, for the rows that follow it)
++template <typename Apply>
++void applyToStutter(Apply apply) {
++	if (currentUIMode == UI_MODE_HOLDING_AFFECT_ENTIRE_IN_SOUND_EDITOR && soundEditor.editingKitRow()) {
++		Kit* kit = getCurrentKit();
++		bool song = false;
++		for (Drum* thisDrum = kit->firstDrum; thisDrum != nullptr; thisDrum = thisDrum->next) {
++			if (thisDrum->type == DrumType::SOUND) {
++				StutterConfig& c = static_cast<SoundDrum*>(thisDrum)->stutterConfig;
++				if (c.useSongStutter) {
++					song = true;
++				}
++				else {
++					apply(c);
++				}
++			}
++		}
++		if (song) {
++			apply(currentSong->globalEffectable.stutterConfig);
++		}
++	}
++	else {
++		apply(editedStutter());
++	}
++}
++
++/// STUTTER > MODE: CLASSIC, OCTAVES, SHUFFLE, DRONE
++class Mode final : public Selection {
++public:
++	using Selection::Selection;
++
++	void readCurrentValue() override { this->setValue(editedStutter().mode); }
++	bool usesAffectEntire() override { return true; }
++	void writeCurrentValue() override {
++		const auto mode = this->getValue<StutterMode>();
++		applyToStutter([mode](StutterConfig& c) { c.mode = mode; });
++	}
++	deluge::vector<std::string_view> getOptions(OptType optType) override {
++		using enum l10n::String;
++		return {l10n::getView(STRING_FOR_STUTTER_CLASSIC), l10n::getView(STRING_FOR_STUTTER_OCTAVES),
++		        l10n::getView(STRING_FOR_STUTTER_SHUFFLE), l10n::getView(STRING_FOR_STUTTER_DRONE)};
++	}
++	// Always shown: a sound following the song's stutter sets the song's mode, as its RATE sets the song's rate
++};
++
++/// STUTTER > VARIATION: A..D, for the micro-loop modes
++class Variation final : public Selection {
++public:
++	using Selection::Selection;
++
++	void readCurrentValue() override { this->setValue(editedStutter().variation); }
++	bool usesAffectEntire() override { return true; }
++	void writeCurrentValue() override {
++		const auto variation = static_cast<uint8_t>(this->getValue());
++		applyToStutter([variation](StutterConfig& c) { c.variation = variation; });
++	}
++	deluge::vector<std::string_view> getOptions(OptType optType) override { return {"A", "B", "C", "D"}; }
++	bool isRelevant(ModControllableAudio* modControllable, int32_t whichThing) const override {
++		return editedStutter().mode >= StutterMode::OCTAVES;
++	}
++};
++
++/// STUTTER > MIX: the micro-loop modes' dry and wet, 0 dry only, 25 both at full, 50 wet only
++class Mix final : public Integer {
++public:
++	using Integer::Integer;
++
++	void readCurrentValue() override { this->setValue(editedStutter().mix); }
++	bool usesAffectEntire() override { return true; }
++	void writeCurrentValue() override {
++		const auto mix = static_cast<uint8_t>(this->getValue());
++		applyToStutter([mix](StutterConfig& c) { c.mix = mix; });
++	}
++	[[nodiscard]] int32_t getMaxValue() const override { return 50; }
++	bool isRelevant(ModControllableAudio* modControllable, int32_t whichThing) const override {
++		return editedStutter().mode >= StutterMode::OCTAVES;
++	}
++};
++
++} // namespace deluge::gui::menu_item::stutter
 diff --git a/src/deluge/gui/menu_item/submenu.cpp b/src/deluge/gui/menu_item/submenu.cpp
 index 95d3f6ea5..0312df07a 100644
 --- a/src/deluge/gui/menu_item/submenu.cpp
@@ -29946,7 +32550,7 @@ index f4e341a9b..383284e56 100644
  
  extern LoadInstrumentPresetUI loadInstrumentPresetUI;
 diff --git a/src/deluge/gui/ui/menus.cpp b/src/deluge/gui/ui/menus.cpp
-index 7bbd559f6..c6ff91bd8 100644
+index 7bbd559f6..828b6f652 100644
 --- a/src/deluge/gui/ui/menus.cpp
 +++ b/src/deluge/gui/ui/menus.cpp
 @@ -33,8 +33,10 @@
@@ -30013,7 +32617,15 @@ index 7bbd559f6..c6ff91bd8 100644
  #include "gui/menu_item/mod_fx/depth_patched.h"
  #include "gui/menu_item/mod_fx/depth_unpatched.h"
  #include "gui/menu_item/mod_fx/feedback.h"
-@@ -189,6 +200,7 @@
+@@ -175,6 +186,7 @@
+ #include "gui/menu_item/reverb/damping.h"
+ #include "gui/menu_item/reverb/hpf.h"
+ #include "gui/menu_item/reverb/lpf.h"
++#include "gui/menu_item/reverb/massive.h"
+ #include "gui/menu_item/reverb/model.h"
+ #include "gui/menu_item/reverb/pan.h"
+ #include "gui/menu_item/reverb/room_size.h"
+@@ -189,6 +201,7 @@
  #include "gui/menu_item/sample/repeat.h"
  #include "gui/menu_item/sample/reverse.h"
  #include "gui/menu_item/sample/start.h"
@@ -30021,7 +32633,7 @@ index 7bbd559f6..c6ff91bd8 100644
  #include "gui/menu_item/sample/time_stretch.h"
  #include "gui/menu_item/sample/transpose.h"
  #include "gui/menu_item/sequence/direction.h"
-@@ -201,6 +213,7 @@
+@@ -201,11 +214,13 @@
  #include "gui/menu_item/sidechain/volume.h"
  #include "gui/menu_item/sidechain/volume_global.h"
  #include "gui/menu_item/song/configure_macros.h"
@@ -30029,7 +32641,13 @@ index 7bbd559f6..c6ff91bd8 100644
  #include "gui/menu_item/song/midi_learn.h"
  #include "gui/menu_item/source/patched_param/modulator_feedback.h"
  #include "gui/menu_item/source/patched_param/modulator_level.h"
-@@ -216,7 +229,10 @@
+ #include "gui/menu_item/stem_export/start.h"
+ #include "gui/menu_item/stutter/direction.h"
++#include "gui/menu_item/stutter/mode.h"
+ #include "gui/menu_item/stutter/quantized.h"
+ #include "gui/menu_item/stutter/rate.h"
+ #include "gui/menu_item/submenu.h"
+@@ -216,7 +231,10 @@
  #include "gui/menu_item/submenu/mod_fx.h"
  #include "gui/menu_item/submenu/modulator.h"
  #include "gui/menu_item/swing/interval.h"
@@ -30040,7 +32658,7 @@ index 7bbd559f6..c6ff91bd8 100644
  #include "gui/menu_item/trigger/in/ppqn.h"
  #include "gui/menu_item/trigger/out/ppqn.h"
  #include "gui/menu_item/unison/count.h"
-@@ -224,6 +240,7 @@
+@@ -224,6 +242,7 @@
  #include "gui/menu_item/unison/stereoSpread.h"
  #include "gui/menu_item/unpatched_param.h"
  #include "gui/menu_item/unpatched_param/pan.h"
@@ -30048,7 +32666,7 @@ index 7bbd559f6..c6ff91bd8 100644
  #include "gui/menu_item/voice/polyphony.h"
  #include "gui/menu_item/voice/portamento.h"
  #include "gui/menu_item/voice/priority.h"
-@@ -243,6 +260,7 @@ namespace params = deluge::modulation::params;
+@@ -243,6 +262,7 @@ namespace params = deluge::modulation::params;
  // Include the autogenerated menu structures
  #include "gui/menu_item/audio_clip/specific_output_source_selector.h"
  #include "gui/menu_item/generate/g_menus.inc"
@@ -30056,7 +32674,7 @@ index 7bbd559f6..c6ff91bd8 100644
  #include "gui/menu_item/midi/y_axis_to_cc1.h"
  
  // Arp --------------------------------------------------------------------------------------
-@@ -453,15 +471,17 @@ PLACE_SDRAM_BSS voice::PolyphonyType polyphonyMenu{STRING_FOR_POLYPHONY};
+@@ -453,15 +473,17 @@ PLACE_SDRAM_BSS voice::PolyphonyType polyphonyMenu{STRING_FOR_POLYPHONY};
  PLACE_SDRAM_BSS voice::VoiceCount voice::polyphonicVoiceCountMenu{STRING_FOR_MAX_VOICES};
  PLACE_SDRAM_BSS voice::Portamento portaMenu{STRING_FOR_PORTAMENTO};
  PLACE_SDRAM_BSS voice::Priority priorityMenu{STRING_FOR_PRIORITY};
@@ -30083,7 +32701,7 @@ index 7bbd559f6..c6ff91bd8 100644
  PLACE_SDRAM_BSS HorizontalMenuGroup voiceMenuGroup{{&unisonMenu, &voiceMenuWithoutUnison}};
  
  // Envelope 1-4 menu -----------------------------------------------------------------------------
-@@ -472,6 +492,8 @@ PLACE_SDRAM_BSS HorizontalMenuGroup lfoMenuGroup{{&lfo1Menu, &lfo2Menu, &lfo3Men
+@@ -472,6 +494,8 @@ PLACE_SDRAM_BSS HorizontalMenuGroup lfoMenuGroup{{&lfo1Menu, &lfo2Menu, &lfo3Men
  
  // Mod FX ----------------------------------------------------------------------------------
  PLACE_SDRAM_BSS mod_fx::Type modFXTypeMenu{STRING_FOR_TYPE, STRING_FOR_MODFX_TYPE};
@@ -30092,7 +32710,7 @@ index 7bbd559f6..c6ff91bd8 100644
  PLACE_SDRAM_BSS mod_fx::Rate modFXRateMenu{STRING_FOR_RATE, STRING_FOR_MODFX_RATE, params::GLOBAL_MOD_FX_RATE};
  PLACE_SDRAM_BSS mod_fx::Feedback modFXFeedbackMenu{STRING_FOR_FEEDBACK, STRING_FOR_MODFX_FEEDBACK,
                                                     params::UNPATCHED_MOD_FX_FEEDBACK};
-@@ -484,6 +506,7 @@ PLACE_SDRAM_BSS submenu::ModFxHorizontalMenu modFXMenu{
+@@ -484,6 +508,7 @@ PLACE_SDRAM_BSS submenu::ModFxHorizontalMenu modFXMenu{
      STRING_FOR_MOD_FX,
      {
          &modFXTypeMenu,
@@ -30100,7 +32718,7 @@ index 7bbd559f6..c6ff91bd8 100644
          &modFXDepthMenu,
          &modFXRateMenu,
          &modFXFeedbackMenu,
-@@ -512,6 +535,10 @@ PLACE_SDRAM_BSS eq::EqMenu eqMenu{
+@@ -512,6 +537,10 @@ PLACE_SDRAM_BSS eq::EqMenu eqMenu{
  // Delay ---------------------------------------------------------------------------------
  PLACE_SDRAM_BSS delay::Amount delayFeedbackMenu{STRING_FOR_AMOUNT, STRING_FOR_DELAY_AMOUNT,
                                                  params::GLOBAL_DELAY_FEEDBACK};
@@ -30111,7 +32729,7 @@ index 7bbd559f6..c6ff91bd8 100644
  PLACE_SDRAM_BSS patched_param::Integer delayRateMenu{STRING_FOR_RATE, STRING_FOR_DELAY_RATE, params::GLOBAL_DELAY_RATE};
  PLACE_SDRAM_BSS delay::PingPong delayPingPongMenu{STRING_FOR_PINGPONG, STRING_FOR_DELAY_PINGPONG};
  PLACE_SDRAM_BSS delay::Analog delayAnalogMenu{STRING_FOR_TYPE, STRING_FOR_DELAY_TYPE};
-@@ -521,6 +548,8 @@ PLACE_SDRAM_BSS HorizontalMenu delayMenu{
+@@ -521,6 +550,8 @@ PLACE_SDRAM_BSS HorizontalMenu delayMenu{
      STRING_FOR_DELAY,
      {
          &delayFeedbackMenu,
@@ -30120,7 +32738,61 @@ index 7bbd559f6..c6ff91bd8 100644
          &delayPingPongMenu,
          &delaySyncMenu,
          &delayRateMenu,
-@@ -630,20 +659,27 @@ PLACE_SDRAM_BSS HorizontalMenu routingHorizontal{STRING_FOR_FILTER_ROUTE, {&filt
+@@ -532,9 +563,13 @@ PLACE_SDRAM_BSS HorizontalMenu delayMenu{
+ PLACE_SDRAM_BSS stutter::StutterDirection stutterDirectionMenu{STRING_FOR_DIRECTION, STRING_FOR_DIRECTION};
+ PLACE_SDRAM_BSS stutter::QuantizedStutter stutterQuantizedMenu{STRING_FOR_QUANTIZE, STRING_FOR_QUANTIZE};
+ PLACE_SDRAM_BSS stutter::Rate stutterRateMenu{STRING_FOR_RATE, STRING_FOR_STUTTER_RATE};
++PLACE_SDRAM_BSS stutter::Mode stutterModeMenu{STRING_FOR_MODE, STRING_FOR_STUTTER_MODE};
++PLACE_SDRAM_BSS stutter::Variation stutterVariationMenu{STRING_FOR_VARIATION, STRING_FOR_STUTTER_VARIATION};
++PLACE_SDRAM_BSS stutter::Mix stutterMixMenu{STRING_FOR_MIX, STRING_FOR_STUTTER_MIX};
+ 
+ PLACE_SDRAM_BSS HorizontalMenu stutterMenu{STRING_FOR_STUTTER,
+-                                           {&stutterRateMenu, &stutterDirectionMenu, &stutterQuantizedMenu},
++                                           {&stutterRateMenu, &stutterDirectionMenu, &stutterQuantizedMenu,
++                                            &stutterModeMenu, &stutterMixMenu, &stutterVariationMenu},
+                                            HorizontalMenu::Layout::FIXED};
+ 
+ // Bend Ranges -------------------------------------------------------------------------------
+@@ -603,6 +638,17 @@ PLACE_SDRAM_BSS reverb::Pan reverbPanMenu{STRING_FOR_PAN, STRING_FOR_REVERB_PAN}
+ PLACE_SDRAM_BSS reverb::Model reverbModelMenu{STRING_FOR_MODEL};
+ PLACE_SDRAM_BSS reverb::HPF reverbHPFMenu{STRING_FOR_HPF};
+ PLACE_SDRAM_BSS reverb::LPF reverbLPFMenu{STRING_FOR_LPF};
++// VOID's own controls (shown only while it's picked; its ROOM SIZE is TIME)
++using MassiveExtra = dsp::reverb::Massive::Extra;
++PLACE_SDRAM_BSS reverb::MassiveParam reverbMassiveFeedbackMenu{STRING_FOR_FEEDBACK, STRING_FOR_REVERB_FEEDBACK,
++                                                               &MassiveExtra::feedback};
++PLACE_SDRAM_BSS reverb::MassiveParam reverbMassiveWarpMenu{STRING_FOR_WARP, STRING_FOR_WARP, &MassiveExtra::warp};
++PLACE_SDRAM_BSS reverb::MassiveParam reverbMassiveDensityMenu{STRING_FOR_DENSITY, STRING_FOR_DENSITY,
++                                                              &MassiveExtra::density};
++PLACE_SDRAM_BSS reverb::MassiveParam reverbMassiveModRateMenu{STRING_FOR_MOD_RATE, STRING_FOR_MOD_RATE,
++                                                              &MassiveExtra::modRate};
++PLACE_SDRAM_BSS reverb::MassiveParam reverbMassiveModDepthMenu{STRING_FOR_MOD_DEPTH, STRING_FOR_MOD_DEPTH,
++                                                               &MassiveExtra::modDepth};
+ 
+ PLACE_SDRAM_BSS HorizontalMenu reverbMenu{
+     STRING_FOR_REVERB,
+@@ -615,13 +661,19 @@ PLACE_SDRAM_BSS HorizontalMenu reverbMenu{
+         &reverbPanMenu,
+         &reverbHPFMenu,
+         &reverbLPFMenu,
++        &reverbMassiveFeedbackMenu,
++        &reverbMassiveWarpMenu,
++        &reverbMassiveDensityMenu,
++        &reverbMassiveModRateMenu,
++        &reverbMassiveModDepthMenu,
+         &reverbSidechainMenu,
+     },
+ };
+ PLACE_SDRAM_BSS HorizontalMenu reverbMenuWithoutSidechain{
+     STRING_FOR_REVERB,
+     {&reverbAmountMenu, &reverbRoomSizeMenu, &reverbDampingMenu, &reverbWidthMenu, &reverbModelMenu, &reverbPanMenu,
+-     &reverbHPFMenu, &reverbLPFMenu},
++     &reverbHPFMenu, &reverbLPFMenu, &reverbMassiveFeedbackMenu, &reverbMassiveWarpMenu, &reverbMassiveDensityMenu,
++     &reverbMassiveModRateMenu, &reverbMassiveModDepthMenu},
+ };
+ PLACE_SDRAM_BSS HorizontalMenuGroup reverbMenuGroup{{&reverbMenuWithoutSidechain, &reverbSidechainMenu}};
+ 
+@@ -630,20 +682,27 @@ PLACE_SDRAM_BSS HorizontalMenu routingHorizontal{STRING_FOR_FILTER_ROUTE, {&filt
  PLACE_SDRAM_BSS HorizontalMenuGroup filtersMenuGroup{{&lpfMenu, &hpfMenu, &routingHorizontal}};
  
  // FX ----------------------------------------------------------------------------------------
@@ -30149,7 +32821,7 @@ index 7bbd559f6..c6ff91bd8 100644
      },
  };
  
-@@ -674,6 +710,7 @@ PLACE_SDRAM_BSS midi::Bank midiBankMenu{STRING_FOR_BANK, STRING_FOR_MIDI_BANK};
+@@ -674,6 +733,7 @@ PLACE_SDRAM_BSS midi::Bank midiBankMenu{STRING_FOR_BANK, STRING_FOR_MIDI_BANK};
  PLACE_SDRAM_BSS midi::Sub midiSubMenu{STRING_FOR_SUB_BANK_SHORT, STRING_FOR_MIDI_SUB_BANK};
  PLACE_SDRAM_BSS midi::PGM midiPGMMenu{STRING_FOR_PGM, STRING_FOR_MIDI_PGM_NUMB_MENU_TITLE};
  PLACE_SDRAM_BSS midi::MPEYToModWheel mpeyToModWheelMenu{STRING_FOR_Y_AXIS_CONVERSION, STRING_FOR_Y_AXIS_CONVERSION};
@@ -30157,7 +32829,7 @@ index 7bbd559f6..c6ff91bd8 100644
  PLACE_SDRAM_BSS cv::DualCVSelection cv2SourceMenu{STRING_FOR_CV2_SOURCE};
  PLACE_SDRAM_BSS midi::AftertouchToMono midiAftertouchCollapseMenu{STRING_FOR_PATCH_SOURCE_AFTERTOUCH,
                                                                    STRING_FOR_PATCH_SOURCE_AFTERTOUCH};
-@@ -695,11 +732,19 @@ PLACE_SDRAM_BSS UnpatchedParam globalPitchMenu{STRING_FOR_PITCH, params::UNPATCH
+@@ -695,11 +755,19 @@ PLACE_SDRAM_BSS UnpatchedParam globalPitchMenu{STRING_FOR_PITCH, params::UNPATCH
  // Pan
  PLACE_SDRAM_BSS unpatched_param::Pan globalPanMenu{STRING_FOR_PAN, params::UNPATCHED_PAN};
  
@@ -30177,7 +32849,7 @@ index 7bbd559f6..c6ff91bd8 100644
      },
  };
  
-@@ -772,6 +817,8 @@ PLACE_SDRAM_BSS HorizontalMenu globalDelayMenu{
+@@ -772,6 +840,8 @@ PLACE_SDRAM_BSS HorizontalMenu globalDelayMenu{
      STRING_FOR_DELAY,
      {
          &globalDelayFeedbackMenu,
@@ -30186,7 +32858,19 @@ index 7bbd559f6..c6ff91bd8 100644
          &delayPingPongMenu,
          &delaySyncMenu,
          &globalDelayRateMenu,
-@@ -840,6 +887,7 @@ PLACE_SDRAM_BSS HorizontalMenu globalDistortionMenu{
+@@ -798,6 +868,11 @@ PLACE_SDRAM_BSS HorizontalMenu globalReverbMenu{
+         &reverbPanMenu,
+         &reverbHPFMenu,
+         &reverbLPFMenu,
++        &reverbMassiveFeedbackMenu,
++        &reverbMassiveWarpMenu,
++        &reverbMassiveDensityMenu,
++        &reverbMassiveModRateMenu,
++        &reverbMassiveModDepthMenu,
+         &reverbSidechainMenu,
+     },
+ };
+@@ -840,6 +915,7 @@ PLACE_SDRAM_BSS HorizontalMenu globalDistortionMenu{
      {
          &srrMenu,
          &bitcrushMenu,
@@ -30194,7 +32878,7 @@ index 7bbd559f6..c6ff91bd8 100644
      },
  };
  
-@@ -855,6 +903,30 @@ PLACE_SDRAM_BSS Submenu globalFXMenu{
+@@ -855,6 +931,30 @@ PLACE_SDRAM_BSS Submenu globalFXMenu{
      },
  };
  
@@ -30225,7 +32909,7 @@ index 7bbd559f6..c6ff91bd8 100644
  // Sidechain menu
  PLACE_SDRAM_BSS sidechain::GlobalVolume globalSidechainVolumeMenu{STRING_FOR_VOLUME_DUCKING,
                                                                    params::UNPATCHED_SIDECHAIN_VOLUME};
-@@ -910,8 +982,10 @@ PLACE_SDRAM_BSS HorizontalMenu audioClipDistortionMenu{
+@@ -910,8 +1010,10 @@ PLACE_SDRAM_BSS HorizontalMenu audioClipDistortionMenu{
      STRING_FOR_DISTORTION,
      {
          &clippingMenu,
@@ -30236,7 +32920,7 @@ index 7bbd559f6..c6ff91bd8 100644
      },
  };
  
-@@ -985,6 +1059,11 @@ PLACE_SDRAM_BSS cv::Selection cvSelectionMenu{STRING_FOR_CV, STRING_FOR_CV_OUTPU
+@@ -985,6 +1087,11 @@ PLACE_SDRAM_BSS cv::Selection cvSelectionMenu{STRING_FOR_CV, STRING_FOR_CV_OUTPU
  PLACE_SDRAM_BSS gate::Selection gateSelectionMenu{STRING_FOR_GATE, STRING_FOR_GATE_OUTPUTS};
  
  PLACE_SDRAM_BSS swing::Interval swingIntervalMenu{STRING_FOR_SWING_INTERVAL};
@@ -30248,7 +32932,7 @@ index 7bbd559f6..c6ff91bd8 100644
  
  // Pads menu
  PLACE_SDRAM_BSS shortcuts::Version shortcutsVersionMenu{STRING_FOR_SHORTCUTS_VERSION,
-@@ -1049,6 +1128,7 @@ PLACE_SDRAM_BSS firmware::Version firmwareVersionMenu{STRING_FOR_FIRMWARE_VERSIO
+@@ -1049,6 +1156,7 @@ PLACE_SDRAM_BSS firmware::Version firmwareVersionMenu{STRING_FOR_FIRMWARE_VERSIO
  
  PLACE_SDRAM_BSS battery::Level batteryLevelMenu{STRING_FOR_BATTERY_LEVEL, STRING_FOR_BATTERY_LEVEL_MENU_TITLE};
  PLACE_SDRAM_BSS cpu::VoiceUsage voiceUsageMenu{STRING_FOR_VOICE_USAGE, STRING_FOR_VOICE_USAGE};
@@ -30256,7 +32940,7 @@ index 7bbd559f6..c6ff91bd8 100644
  
  PLACE_SDRAM_BSS runtime_feature::Settings runtimeFeatureSettingsMenu{STRING_FOR_COMMUNITY_FTS,
                                                                       STRING_FOR_COMMUNITY_FTS_MENU_TITLE};
-@@ -1349,10 +1429,17 @@ PLACE_SDRAM_BSS defaults::ui::clip_type::DefaultNewClipType defaultNewClipTypeMe
+@@ -1349,10 +1457,17 @@ PLACE_SDRAM_BSS defaults::ui::clip_type::DefaultNewClipType defaultNewClipTypeMe
  PLACE_SDRAM_BSS ToggleBool defaultUseLastClipTypeMenu{
      STRING_FOR_DEFAULT_USE_LAST_CLIP_TYPE, STRING_FOR_DEFAULT_USE_LAST_CLIP_TYPE, FlashStorage::defaultUseLastClipType};
  
@@ -30274,7 +32958,7 @@ index 7bbd559f6..c6ff91bd8 100644
                                              }};
  
  PLACE_SDRAM_BSS ToggleBool defaultUseSharps{STRING_FOR_DEFAULT_UI_SHARPS, STRING_FOR_DEFAULT_UI_SHARPS,
-@@ -1469,14 +1556,1007 @@ PLACE_SDRAM_DATA std::array<MenuItem*, 3> dxMenuItems = {
+@@ -1469,14 +1584,1007 @@ PLACE_SDRAM_DATA std::array<MenuItem*, 3> dxMenuItems = {
  };
  PLACE_SDRAM_BSS menu_item::Submenu dxMenu{STRING_FOR_DX_1, dxMenuItems};
  
@@ -31282,7 +33966,7 @@ index 7bbd559f6..c6ff91bd8 100644
  PLACE_SDRAM_BSS bend_range::PerFinger drumBendRangeMenu{STRING_FOR_BEND_RANGE}; // The single option available for Drums
  PLACE_SDRAM_BSS patched_param::Integer volumeMenu{STRING_FOR_VOLUME_LEVEL, STRING_FOR_MASTER_LEVEL,
                                                    params::GLOBAL_VOLUME_POST_FX, BAR};
-@@ -1518,8 +2598,11 @@ PLACE_SDRAM_BSS Submenu soundEditorRootDrumActionsMenu{
+@@ -1518,8 +2626,11 @@ PLACE_SDRAM_BSS Submenu soundEditorRootDrumActionsMenu{
  PLACE_SDRAM_BSS Submenu soundEditorRootMenu{
      STRING_FOR_SOUND,
      {
@@ -31294,7 +33978,7 @@ index 7bbd559f6..c6ff91bd8 100644
          &arpMenu,
          &randomizerMenu,
          &audioCompMenu,
-@@ -1544,6 +2627,8 @@ PLACE_SDRAM_BSS Submenu soundEditorRootMenu{
+@@ -1544,6 +2655,8 @@ PLACE_SDRAM_BSS Submenu soundEditorRootMenu{
          &drumBendRangeMenu,
          &patchCablesMenu,
          &sequenceDirectionMenu,
@@ -31303,7 +33987,7 @@ index 7bbd559f6..c6ff91bd8 100644
          &outputMidiSubmenu,
      },
  };
-@@ -1551,6 +2636,10 @@ PLACE_SDRAM_BSS Submenu soundEditorRootMenu{
+@@ -1551,6 +2664,10 @@ PLACE_SDRAM_BSS Submenu soundEditorRootMenu{
  PLACE_SDRAM_BSS Submenu soundEditorRootMenuDrum{
      STRING_FOR_SOUND,
      {
@@ -31314,7 +33998,7 @@ index 7bbd559f6..c6ff91bd8 100644
          &soundEditorRootDrumActionsMenu,
          &soundMasterMenu,
          &arpMenu,
-@@ -1577,7 +2666,6 @@ PLACE_SDRAM_BSS Submenu soundEditorRootMenuDrum{
+@@ -1577,7 +2694,6 @@ PLACE_SDRAM_BSS Submenu soundEditorRootMenuDrum{
          &drumBendRangeMenu,
          &patchCablesMenu,
          &sequenceDirectionMenu,
@@ -31322,7 +34006,7 @@ index 7bbd559f6..c6ff91bd8 100644
      },
  };
  
-@@ -1668,8 +2756,13 @@ PLACE_SDRAM_BSS note_row::IterancePreset noteRowIteranceMenu{STRING_FOR_NOTE_ROW
+@@ -1668,8 +2784,13 @@ PLACE_SDRAM_BSS note_row::IterancePreset noteRowIteranceMenu{STRING_FOR_NOTE_ROW
  PLACE_SDRAM_BSS note_row::Fill noteRowFillMenu{STRING_FOR_NOTE_ROW_EDITOR_FILL};
  
  // Root menu for Note Row Editor
@@ -31336,7 +34020,7 @@ index 7bbd559f6..c6ff91bd8 100644
                                                           &sequenceDirectionMenu,
                                                           &noteRowProbabilityMenu,
                                                           &noteRowIteranceMenu,
-@@ -1697,12 +2790,16 @@ PLACE_SDRAM_BSS menu_item::Submenu soundEditorRootMenuMIDIOrCV{
+@@ -1697,12 +2818,16 @@ PLACE_SDRAM_BSS menu_item::Submenu soundEditorRootMenuMIDIOrCV{
      STRING_FOR_MIDI_INST_MENU_TITLE,
      {
          &soundEditorRootActionsMenuMIDIOrCV,
@@ -31353,7 +34037,7 @@ index 7bbd559f6..c6ff91bd8 100644
          &mpeyToModWheelMenu,
          &midiMPEMenu,
          &sequenceDirectionMenu,
-@@ -1713,6 +2810,8 @@ PLACE_SDRAM_BSS menu_item::Submenu soundEditorRootMenuMIDIOrCV{
+@@ -1713,6 +2838,8 @@ PLACE_SDRAM_BSS menu_item::Submenu soundEditorRootMenuMIDIOrCV{
  PLACE_SDRAM_BSS menu_item::Submenu soundEditorRootMenuMidiDrum{
      STRING_FOR_MIDI,
      {
@@ -31362,7 +34046,7 @@ index 7bbd559f6..c6ff91bd8 100644
          &soundEditorRootDrumActionsMenu,
          &arpMenuMIDIOrCV,
          &randomizerMenu,
-@@ -1833,6 +2932,8 @@ PLACE_SDRAM_BSS menu_item::Submenu soundEditorRootMenuSongView{
+@@ -1833,6 +2960,8 @@ PLACE_SDRAM_BSS menu_item::Submenu soundEditorRootMenuSongView{
          &globalFiltersMenu,
          &globalFXMenu,
          &swingIntervalMenu,
@@ -31371,7 +34055,7 @@ index 7bbd559f6..c6ff91bd8 100644
          &activeScaleMenu,
          &songThresholdRecordingSubmenu,
          &configureSongMacrosMenu,
-@@ -1882,12 +2983,13 @@ PLACE_SDRAM_BSS Submenu settingsActionsSubmenu{
+@@ -1882,12 +3011,13 @@ PLACE_SDRAM_BSS Submenu settingsActionsSubmenu{
  PLACE_SDRAM_BSS menu_item::Submenu soundEditorRootMenuKitGlobalFX{
      STRING_FOR_KIT_GLOBAL_FX,
      {
@@ -31386,7 +34070,7 @@ index 7bbd559f6..c6ff91bd8 100644
          &globalSidechainMenu,
      },
  };
-@@ -1909,6 +3011,7 @@ PLACE_SDRAM_BSS Submenu settingsRootMenu{
+@@ -1909,6 +3039,7 @@ PLACE_SDRAM_BSS Submenu settingsRootMenu{
          &runtimeFeatureSettingsMenu,
          &batteryLevelMenu,
          &voiceUsageMenu,
@@ -31394,7 +34078,7 @@ index 7bbd559f6..c6ff91bd8 100644
          &firmwareVersionMenu,
      },
  };
-@@ -1925,7 +3028,7 @@ PLACE_SDRAM_DATA MenuItem* paramShortcutsForSounds[][kDisplayHeight] = {
+@@ -1925,7 +3056,7 @@ PLACE_SDRAM_DATA MenuItem* paramShortcutsForSounds[][kDisplayHeight] = {
      {&modulator0Volume,		&modulator0TransposeMenu,	comingSoonMenu,                 comingSoonMenu,                 &modulator0PhaseMenu,	&modulator0FeedbackMenu,	comingSoonMenu,					&sequenceDirectionMenu             },
      {&modulator1Volume,		&modulator1TransposeMenu,	comingSoonMenu,                 comingSoonMenu,                 &modulator1PhaseMenu,	&modulator1FeedbackMenu,	&modulatorDestMenu,				&stutterRateMenu                   },
      {&volumeMenu,			&masterTransposeMenu,		&vibratoMenu,                   &panMenu,                       &synthModeMenu,			&srrMenu,					&bitcrushMenu,					&clippingMenu                      },
@@ -31403,7 +34087,7 @@ index 7bbd559f6..c6ff91bd8 100644
      {&env1ReleaseMenu,		&env1SustainMenu,			&env1DecayMenu,                 &env1AttackMenu,                &lpfMorphMenu,			&lpfModeMenu,				&lpfResMenu,					&lpfFreqMenu                       },
      {&env2ReleaseMenu,		&env2SustainMenu,			&env2DecayMenu,                 &env2AttackMenu,                &hpfMorphMenu,			&hpfModeMenu,				&hpfResMenu,					&hpfFreqMenu                       },
      {&sidechainReleaseMenu,	&sidechainSyncMenu,			&sidechainVolumeShortcutMenu,   &sidechainAttackMenu,           &sidechainShapeMenu,	&sidechainSendMenu,			&bassMenu,						&bassFreqMenu                      },
-@@ -1943,7 +3046,7 @@ PLACE_SDRAM_DATA MenuItem* paramShortcutsForSoundsSecondLayer[][kDisplayHeight]
+@@ -1943,7 +3074,7 @@ PLACE_SDRAM_DATA MenuItem* paramShortcutsForSoundsSecondLayer[][kDisplayHeight]
      {nullptr,	        nullptr,	            nullptr,	        nullptr,	        nullptr,	                nullptr,	nullptr,	nullptr              },
      {nullptr,	        nullptr,	            nullptr,	        nullptr,	        nullptr,	                nullptr,	nullptr,	nullptr              },
      {nullptr,	        nullptr,	            nullptr,	        nullptr,	        nullptr,	                nullptr,	nullptr,	&stutterDirectionMenu},
@@ -31412,7 +34096,7 @@ index 7bbd559f6..c6ff91bd8 100644
      {nullptr,	        &voice::polyphonicVoiceCountMenu, nullptr,  nullptr,	        &unison::stereoSpreadMenu,  &compRatio,	nullptr,	nullptr              },
      {&env3ReleaseMenu,	&env3SustainMenu,	    &env3DecayMenu,	    &env3AttackMenu,	nullptr,	                nullptr,	nullptr,	nullptr              },
      {&env4ReleaseMenu,	&env4SustainMenu,	    &env4DecayMenu,	    &env4AttackMenu,	nullptr,	                nullptr,	nullptr,	nullptr              },
-@@ -1951,10 +3054,32 @@ PLACE_SDRAM_DATA MenuItem* paramShortcutsForSoundsSecondLayer[][kDisplayHeight]
+@@ -1951,10 +3082,32 @@ PLACE_SDRAM_DATA MenuItem* paramShortcutsForSoundsSecondLayer[][kDisplayHeight]
      {nullptr,	        nullptr,	            nullptr,	        nullptr,	        nullptr,					nullptr,	nullptr,	nullptr              },
      {&lfo3RateMenu,	    &lfo3SyncMenu,	        &lfo3TypeMenu,	    nullptr,	        nullptr,	                nullptr,	nullptr,	nullptr              },
      {&lfo4RateMenu,	    &lfo4SyncMenu,	        &lfo4TypeMenu,	    nullptr,	        nullptr,	                nullptr,	nullptr,	nullptr              },
@@ -31446,7 +34130,7 @@ index 7bbd559f6..c6ff91bd8 100644
  PLACE_SDRAM_DATA MenuItem* paramShortcutsForAudioClips[kDisplayWidth][kDisplayHeight] = {
      {nullptr,                 &audioClipReverseMenu,   nullptr,                    &sample0PitchSpeedMenu,       nullptr,             &file0SelectorMenu,  &audioClipInterpolationMenu,&audioClipSampleMarkerEditorMenuEnd},
      {nullptr,                 &audioClipReverseMenu,   nullptr,                    &sample0PitchSpeedMenu,       nullptr,             &file0SelectorMenu,  &audioClipInterpolationMenu,&audioClipSampleMarkerEditorMenuEnd},
-@@ -2000,7 +3125,7 @@ PLACE_SDRAM_DATA MenuItem* paramShortcutsForKitGlobalFX[][kDisplayHeight] = {
+@@ -2000,7 +3153,7 @@ PLACE_SDRAM_DATA MenuItem* paramShortcutsForKitGlobalFX[][kDisplayHeight] = {
      {nullptr,                 nullptr,                 nullptr,                        nullptr,                        nullptr,                     nullptr,                nullptr,                  nullptr                            },
      {nullptr,                 nullptr,                 nullptr,                        nullptr,                        nullptr,                     nullptr,                nullptr,                  nullptr                            },
      {nullptr,                 nullptr,                 nullptr,                        nullptr,                        nullptr,                     nullptr,                nullptr,                  nullptr             				 },
@@ -31455,7 +34139,7 @@ index 7bbd559f6..c6ff91bd8 100644
      {nullptr,              	 nullptr,                 nullptr,                        nullptr,                        nullptr,                     &threshold,             nullptr,                  nullptr                            },
      {nullptr,                 nullptr,                 nullptr,                        nullptr,                        &globalLPFMorphMenu,         &lpfModeMenu,           &globalLPFResMenu,        &globalLPFFreqMenu                 },
      {nullptr,                 nullptr,                 nullptr,                        nullptr,                        &globalHPFMorphMenu,         &hpfModeMenu,           &globalHPFResMenu,        &globalHPFFreqMenu                 },
-@@ -2024,7 +3149,7 @@ PLACE_SDRAM_BSS deluge::vector<HorizontalMenu*> horizontalMenusChainForSound = {
+@@ -2024,7 +3177,7 @@ PLACE_SDRAM_BSS deluge::vector<HorizontalMenu*> horizontalMenusChainForSound = {
  PLACE_SDRAM_BSS deluge::vector<HorizontalMenu*> horizontalMenusChainForKit = {
  	&kitClipMasterMenu,
  	&globalFiltersMenuGroup, &globalEQMenu, &globalModFXMenu,
@@ -36702,7 +39386,7 @@ index 8ba4446a9..b40f41e82 100644
  	NumericLayer* topLayer = nullptr;
  	int8_t nextTransitionDirection = 0;
 diff --git a/src/deluge/hid/hid_sysex.cpp b/src/deluge/hid/hid_sysex.cpp
-index 51a40bfd2..dcc74f545 100644
+index 51a40bfd2..e6d98cfb8 100644
 --- a/src/deluge/hid/hid_sysex.cpp
 +++ b/src/deluge/hid/hid_sysex.cpp
 @@ -1,15 +1,75 @@
@@ -36781,7 +39465,7 @@ index 51a40bfd2..dcc74f545 100644
  #include <cstring>
  
  MIDICable* midiDisplayCable = nullptr;
-@@ -17,6 +77,5865 @@ int32_t midiDisplayUntil = 0;
+@@ -17,6 +77,6000 @@ int32_t midiDisplayUntil = 0;
  uint8_t* oledDeltaImage = nullptr;
  bool oledDeltaForce = true;
  
@@ -39107,7 +41791,7 @@ index 51a40bfd2..dcc74f545 100644
 +	CLIP_DRIVE,       ///< The song's master clip drive, 0 to 24 dB
 +	CLIP_CEIL,        ///< The song's master clip ceiling, -12 to 0 dB, sent plus 12
 +	SIDECHAIN_SEND,   ///< Send to sidechain, 0 to 50
-+	REVERB,           ///< The song's reverb (param: 0 room size, 1 damping, 2 width), 0 to 50
++	REVERB,           ///< The song's reverb (param: 0 room size, 1 damping, 2 width, 3 HPF, 4 LPF), 0 to 50
 +	UNISON_SPREAD,    ///< Unison stereo spread, 0 to 50
 +	PAN_SPREAD,       ///< Voice pan spread, 0 to 50
 +	// BROOG
@@ -39115,6 +41799,15 @@ index 51a40bfd2..dcc74f545 100644
 +	KBD,       ///< KEYBOARD CONTROL: the note to the cutoff, off / 1 / 2 / both, as the instrument's two switches
 +	DECAY_SW,  ///< The DECAY switch (patch byte BROOG_DECAY_SW): on, both envelopes release at their decay's time
 +	ENV_DECAY, ///< An envelope's decay (param: 0 or 1), and with the DECAY switch on its release too
++	// Massive reverbs and stutter modes
++	REVERB_MODEL,      ///< The song's reverb model (dsp::Reverb::Model)
++	REVERB_EXTRA,      ///< A VOID control (param: 0 feedback, 1 warp, 2 density, 3 mod rate, 4 mod depth), 0 to 50
++	STUTTER_MODE,      ///< The stutter this sound plays (its own, or the song's when it follows the song): StutterMode
++	STUTTER_VARIATION, ///< That stutter's variation, A to D
++	STUTTER_MIX,       ///< That stutter's micro-loop mix, 0 to 50
++	STUTTER_QUANTIZE,  ///< That stutter's quantize, 0 / 1
++	STUTTER_DIRECTION, ///< The sound's stutter direction, as STUTTER > DIRECTION: 0 use song, 1 forward, 2 reversed,
++	                   ///< 3 ping pong, 4 reversed ping pong
 +};
 +struct DrumPanelControl {
 +	DKind kind;
@@ -39698,6 +42391,27 @@ index 51a40bfd2..dcc74f545 100644
 +}
 +
 +/// One control's position, as the sound has it
++/// The stutter settings a sound plays with: its own, or the song's while it follows the song (as its rate knob does)
++StutterConfig& stutterConfigOf(Sound* sound) {
++	return sound->stutterConfig.useSongStutter ? currentSong->globalEffectable.stutterConfig : sound->stutterConfig;
++}
++
++float deluge::dsp::reverb::Massive::Extra::* massiveField(int32_t param) {
++	using E = deluge::dsp::reverb::Massive::Extra;
++	switch (param) {
++	case 0:
++		return &E::feedback;
++	case 1:
++		return &E::warp;
++	case 2:
++		return &E::density;
++	case 3:
++		return &E::modRate;
++	default:
++		return &E::modDepth;
++	}
++}
++
 +int32_t readControl(Sound* sound, ParamManagerForTimeline* params, const DrumPanelControl& c) {
 +	PatchedParamSet* patched = params->getPatchedParamSet();
 +	UnpatchedParamSet* unpatched = params->getUnpatchedParamSet();
@@ -39855,8 +42569,35 @@ index 51a40bfd2..dcc74f545 100644
 +		case DKind::REVERB: {
 +			const float f = c.param == 0   ? AudioEngine::reverb.getRoomSize()
 +			                : c.param == 1 ? AudioEngine::reverb.getDamping()
-+			                               : AudioEngine::reverb.getWidth();
++			                : c.param == 2 ? AudioEngine::reverb.getWidth()
++			                : c.param == 3 ? AudioEngine::reverb.getHPF()
++			                               : AudioEngine::reverb.getLPF();
 +			pos = panelFromSteps(static_cast<int32_t>(std::round(f * 50)), 50);
++			break;
++		}
++		case DKind::REVERB_MODEL:
++			pos = std::min<int32_t>(util::to_underlying(AudioEngine::reverb.getModel()), c.max);
++			break;
++		case DKind::REVERB_EXTRA:
++			pos = panelFromSteps(
++			    static_cast<int32_t>(std::round(AudioEngine::reverb.getMassiveExtra().*massiveField(c.param) * 50)),
++			    50);
++			break;
++		case DKind::STUTTER_MODE:
++			pos = std::min<int32_t>(util::to_underlying(stutterConfigOf(sound).mode), c.max);
++			break;
++		case DKind::STUTTER_VARIATION:
++			pos = std::min<int32_t>(stutterConfigOf(sound).variation, c.max);
++			break;
++		case DKind::STUTTER_MIX:
++			pos = panelFromSteps(std::min<int32_t>(stutterConfigOf(sound).mix, 50), 50);
++			break;
++		case DKind::STUTTER_QUANTIZE:
++			pos = stutterConfigOf(sound).quantized ? 1 : 0;
++			break;
++		case DKind::STUTTER_DIRECTION: {
++			const StutterConfig& st = sound->stutterConfig;
++			pos = st.useSongStutter ? 0 : st.reversed ? (st.pingPong ? 4 : 2) : (st.pingPong ? 3 : 1);
 +			break;
 +		}
 +		case DKind::UNISON_SPREAD:
@@ -40269,8 +43010,58 @@ index 51a40bfd2..dcc74f545 100644
 +		else if (c.param == 1) {
 +			AudioEngine::reverb.setDamping(f);
 +		}
-+		else {
++		else if (c.param == 2) {
 +			AudioEngine::reverb.setWidth(f);
++		}
++		else if (c.param == 3) {
++			AudioEngine::reverb.setHPF(f);
++		}
++		else {
++			AudioEngine::reverb.setLPF(f);
++		}
++		break;
++	}
++	case DKind::REVERB_MODEL: {
++		// As REVERB > MODEL: a massive model takes its memory here, the old one gives its back
++		const auto model = static_cast<deluge::dsp::Reverb::Model>(std::min<int32_t>(pos, c.max));
++		if (model != AudioEngine::reverb.getModel()) {
++			AudioEngine::reverb.setModel(model);
++		}
++		break;
++	}
++	case DKind::REVERB_EXTRA: {
++		auto e = AudioEngine::reverb.getMassiveExtra();
++		e.*massiveField(c.param) = static_cast<float>(stepsFromPanel(pos, 50)) / 50;
++		AudioEngine::reverb.setMassiveExtra(e);
++		break;
++	}
++	case DKind::STUTTER_MODE:
++		stutterConfigOf(sound).mode = static_cast<StutterMode>(std::min<int32_t>(pos, c.max));
++		break;
++	case DKind::STUTTER_VARIATION:
++		stutterConfigOf(sound).variation = static_cast<uint8_t>(std::min<int32_t>(pos, c.max));
++		break;
++	case DKind::STUTTER_MIX:
++		stutterConfigOf(sound).mix = static_cast<uint8_t>(stepsFromPanel(pos, 50));
++		break;
++	case DKind::STUTTER_QUANTIZE:
++		stutterConfigOf(sound).quantized = pos != 0;
++		break;
++	case DKind::STUTTER_DIRECTION: {
++		// As STUTTER > DIRECTION: following the song again takes the song's settings
++		StutterConfig& st = sound->stutterConfig;
++		const int32_t d = std::min<int32_t>(pos, c.max);
++		st.useSongStutter = d == 0;
++		st.reversed = d == 2 || d == 4;
++		st.pingPong = d == 3 || d == 4;
++		if (st.useSongStutter) {
++			const StutterConfig& song = currentSong->globalEffectable.stutterConfig;
++			st.quantized = song.quantized;
++			st.reversed = song.reversed;
++			st.pingPong = song.pingPong;
++			st.mode = song.mode;
++			st.variation = song.variation;
++			st.mix = song.mix;
 +		}
 +		break;
 +	}
@@ -40699,6 +43490,9 @@ index 51a40bfd2..dcc74f545 100644
 +	S_PANSPREAD,
 +	S_FX,
 +	S_MASTER,
++	S_REVCUT,    ///< The reverb's HPF and LPF: the models that have them
++	S_MASSIVE,   ///< A massive reverb's own controls
++	S_STUTMICRO, ///< The micro-loop stutter modes' variation and mix
 +};
 +struct SoundControl {
 +	DrumPanelControl c;
@@ -40821,6 +43615,22 @@ index 51a40bfd2..dcc74f545 100644
 +    {{DKind::CLIP_TYPE, 0, deluge::dsp::kNumMasterClipTypes - 1}, S_MASTER},
 +    {{DKind::CLIP_DRIVE, 0, deluge::dsp::MasterClip::kMaxDriveDb}, S_MASTER},
 +    {{DKind::CLIP_CEIL, 0, -deluge::dsp::MasterClip::kMinCeilingDb}, S_MASTER},
++    // 105 the song's reverb model, its HPF and LPF, then VOID's feedback, warp, density, mod rate, mod depth (its ROOM
++    // SIZE is its time)
++    {{DKind::REVERB_MODEL, 0, util::to_underlying(deluge::dsp::Reverb::Model::NUM_MODELS) - 1}, S_FX},
++    {{DKind::REVERB, 3}, S_REVCUT},
++    {{DKind::REVERB, 4}, S_REVCUT},
++    {{DKind::REVERB_EXTRA, 0}, S_MASSIVE},
++    {{DKind::REVERB_EXTRA, 1}, S_MASSIVE},
++    {{DKind::REVERB_EXTRA, 2}, S_MASSIVE},
++    {{DKind::REVERB_EXTRA, 3}, S_MASSIVE},
++    {{DKind::REVERB_EXTRA, 4}, S_MASSIVE},
++    // 113 stutter mode, variation, mix, direction, quantize
++    {{DKind::STUTTER_MODE, 0, util::to_underlying(StutterMode::NUM_MODES) - 1}, S_FX},
++    {{DKind::STUTTER_VARIATION, 0, 3}, S_STUTMICRO},
++    {{DKind::STUTTER_MIX}, S_STUTMICRO},
++    {{DKind::STUTTER_DIRECTION, 0, 4}, S_FX},
++    {{DKind::STUTTER_QUANTIZE, 0, 1}, S_FX},
 +};
 +#undef SOUND_ENV
 +constexpr int32_t kNumSound = sizeof(kSoundTable) / sizeof(kSoundTable[0]);
@@ -40870,6 +43680,15 @@ index 51a40bfd2..dcc74f545 100644
 +		return ownOscs && fm;
 +	case S_PANSPREAD:
 +		return sound->polyphonic == PolyphonyMode::POLY && mode != SynthMode::TB303;
++	case S_REVCUT: {
++		const auto model = AudioEngine::reverb.getModel();
++		return model == deluge::dsp::Reverb::Model::MUTABLE || model == deluge::dsp::Reverb::Model::DIGITAL
++		       || deluge::dsp::Reverb::isMassive(model);
++	}
++	case S_MASSIVE:
++		return deluge::dsp::Reverb::isMassive(AudioEngine::reverb.getModel());
++	case S_STUTMICRO:
++		return stutterConfigOf(sound).mode >= StutterMode::OCTAVES;
 +	default:
 +		return true;
 +	}
@@ -42647,7 +45466,7 @@ index 51a40bfd2..dcc74f545 100644
  void HIDSysex::sysexReceived(MIDICable& cable, uint8_t* data, int32_t len) {
  	if (len < 3) {
  		return;
-@@ -35,6 +5954,10 @@ void HIDSysex::sysexReceived(MIDICable& cable, uint8_t* data, int32_t len) {
+@@ -35,6 +6089,10 @@ void HIDSysex::sysexReceived(MIDICable& cable, uint8_t* data, int32_t len) {
  		readBlock(cable);
  		break;
  
@@ -42658,7 +45477,7 @@ index 51a40bfd2..dcc74f545 100644
  	default:
  		break;
  	}
-@@ -79,6 +6002,8 @@ void HIDSysex::sendDisplayIfChanged() {
+@@ -79,6 +6137,8 @@ void HIDSysex::sendDisplayIfChanged() {
  	// NB: timer is only used for throttling, under good conditions sending
  	// is driven by the display subsystem only
  	uiTimerManager.unsetTimer(TimerName::SYSEX_DISPLAY);
@@ -42667,7 +45486,7 @@ index 51a40bfd2..dcc74f545 100644
  	if (midiDisplayCable == nullptr || AudioEngine::audioSampleTimer > midiDisplayUntil) {
  		return;
  	}
-@@ -236,3 +6161,467 @@ void HIDSysex::readBlock(MIDICable& cable) {
+@@ -236,3 +6296,467 @@ void HIDSysex::readBlock(MIDICable& cable) {
  	                                     // 		device->sendSysex(reply, packed + 7); //
  	cable.sendSysex(reply, packed + 10); //
  }
@@ -44353,6 +47172,251 @@ index 8158be2c4..a6a825f8d 100644
 +	int8_t noteShift_ = 0;
 +	int32_t shifted(int32_t noteCode) const { return std::clamp<int32_t>(noteCode + noteShift_, 0, kMaxMIDIValue); }
  };
+diff --git a/src/deluge/model/fx/stutterer.cpp b/src/deluge/model/fx/stutterer.cpp
+index 7746d2bd9..00de41c8b 100644
+--- a/src/deluge/model/fx/stutterer.cpp
++++ b/src/deluge/model/fx/stutterer.cpp
+@@ -16,11 +16,23 @@
+  */
+ 
+ #include "model/fx/stutterer.h"
++#include "dsp/microloops/microloops.h"
+ #include "dsp/stereo_sample.h"
++#include "memory/memory_allocator_interface.h"
+ #include "modulation/params/param_manager.h"
+ #include "modulation/params/param_set.h"
++#include <algorithm>
++#include <cmath>
+ 
+ namespace params = deluge::modulation::params;
++namespace microloops = deluge::dsp::microloops;
++
++namespace {
++// The micro-loop engine's memory: 6 s of 16-bit stereo (1 MB of SDRAM), taken at the press
++constexpr int32_t kMicroRingFrames = 6 * 44100;
++// The press's beat division, as the micro modes measure it, stops at 2 s
++constexpr int32_t kMaxDivision = 88200;
++} // namespace
+ 
+ Stutterer stutterer{};
+ 
+@@ -96,6 +108,24 @@ Error Stutterer::beginStutter(void* source, ParamManagerForTimeline* paramManage
+ 		unpatchedParams->params[params::UNPATCHED_STUTTER_RATE].setCurrentValueBasicForSetup(0);
+ 	}
+ 
++	if (stutterConfig.mode != StutterMode::CLASSIC) {
++		UnpatchedParamSet* unpatchedParams = paramManager->getUnpatchedParamSet();
++		pressKnobPos = stutterConfig.quantized
++		                   ? 0
++		                   : unpatchedParams->paramValueToKnobPos(
++		                         unpatchedParams->getValue(params::UNPATCHED_STUTTER_RATE), nullptr);
++		// The length classic stutter would repeat: the beat division picked at the press
++		const uint32_t rate = std::max<int32_t>(getStutterRate(paramManager, magnitude, timePerTickInverse), 1);
++		const int64_t length = (int64_t)DelayBuffer::kNeutralSize * kMaxSampleValue / rate;
++		const int32_t n = (int32_t)std::clamp<int64_t>(length, 32, kMaxDivision);
++		Error error = beginMicro(n);
++		if (error == Error::NONE) {
++			status = Status::PLAYING;
++			stutterSource = source;
++		}
++		return error;
++	}
++
+ 	// You'd think I should apply "false" here, to make it not add extra space to the buffer, but somehow this seems to
+ 	// sound as good if not better (in terms of ticking / crackling)...
+ 	Error error = buffer.init(getStutterRate(paramManager, magnitude, timePerTickInverse), 0, true);
+@@ -107,7 +137,15 @@ Error Stutterer::beginStutter(void* source, ParamManagerForTimeline* paramManage
+ 	return error;
+ }
+ void Stutterer::processStutter(std::span<StereoSample> audio, ParamManager* paramManager, int32_t magnitude,
+-                               uint32_t timePerTickInverse) {
++                               uint32_t timePerTickInverse, float unit) {
++	switch (stutterConfig.mode) {
++	case StutterMode::CLASSIC:
++		break;
++	default:
++		processMicro(audio, paramManager, unit);
++		return;
++	}
++
+ 	int32_t rate = getStutterRate(paramManager, magnitude, timePerTickInverse);
+ 
+ 	buffer.setupForRender(rate);
+@@ -195,6 +233,7 @@ void Stutterer::processStutter(std::span<StereoSample> audio, ParamManager* para
+ // paramManager is optional - if you don't send it, it won't change the stutter rate
+ void Stutterer::endStutter(ParamManagerForTimeline* paramManager) {
+ 	buffer.discard();
++	freeModeMemory();
+ 	status = Status::OFF;
+ 
+ 	bool automationOccurred = false;
+@@ -220,3 +259,100 @@ void Stutterer::endStutter(ParamManagerForTimeline* paramManager) {
+ 	valueBeforeStuttering = 0;
+ 	stutterSource = nullptr;
+ }
++
++// ---- The other modes ---------------------------------------------------------------------------------------------
++
++void Stutterer::freeModeMemory() {
++	if (modeMemory != nullptr) {
++		delugeDealloc(modeMemory);
++		modeMemory = nullptr;
++	}
++}
++
++int32_t Stutterer::knobTurn(ParamManager* paramManager) {
++	UnpatchedParamSet* unpatchedParams = paramManager->getUnpatchedParamSet();
++	const int32_t knobPos =
++	    unpatchedParams->paramValueToKnobPos(unpatchedParams->getValue(params::UNPATCHED_STUTTER_RATE), nullptr);
++	return knobPos - pressKnobPos;
++}
++
++// OCTAVES / SHUFFLE / DRONE: the micro-loop engine from Seal Eggs. It records from the press, so the loops build up
++// out of what plays while the knob is held, layered over the dry sound (MIX sets how much of each). The loop length
++// starts at the press's beat division; turning the knob right shortens it a division per 8 steps, left lengthens it (up
++// to 2 beats).
++
++Error Stutterer::beginMicro(int32_t length) {
++	freeModeMemory();
++	modeMemory = allocLowSpeed(kMicroRingFrames * sizeof(microloops::ShortFrame));
++	if (modeMemory == nullptr) {
++		return Error::INSUFFICIENT_RAM;
++	}
++	// Quantized: the press picked 4ths .. 64ths (lastQuantizedKnobDiff -16 .. 16), so the beat is that times 1 .. 16
++	const int32_t step = stutterConfig.quantized ? std::clamp<int32_t>((lastQuantizedKnobDiff + 16) / 8, 0, 4) : 2;
++	microPulse = static_cast<float>(length) * static_cast<float>(1 << step);
++	// The engine's divisions: 1/16, 1/8, 3/16, 1/4, 3/8, 1/2, 3/4, 1, 3/2, 2 beats
++	static constexpr int8_t kIndexForStep[5] = {7, 5, 3, 1, 0}; // 4ths, 8ths, 16ths, 32nds, 64ths
++	microTimeIndex = kIndexForStep[step];
++	microloops::Init(static_cast<microloops::ShortFrame*>(modeMemory), kMicroRingFrames, 44100.f);
++	return Error::NONE;
++}
++
++void Stutterer::processMicro(std::span<StereoSample> audio, ParamManager* paramManager, float unit) {
++	if (modeMemory == nullptr) {
++		return;
++	}
++	microloops::Controls c{};
++	switch (stutterConfig.mode) {
++	case StutterMode::SHUFFLE:
++		c.algorithm = microloops::ALGORITHM_SHUFFLE;
++		break;
++	case StutterMode::DRONE:
++		c.algorithm = microloops::ALGORITHM_DRONE;
++		break;
++	default:
++		c.algorithm = microloops::ALGORITHM_OCTAVES;
++		break;
++	}
++	c.variation = std::min<int32_t>(stutterConfig.variation, 3);
++	const int32_t index = std::clamp<int32_t>(microTimeIndex - knobTurn(paramManager) / 8, 0, 9);
++	c.time = (static_cast<float>(index) + 0.5f) / 10.f;
++	c.repeats = 0.5f;
++	c.activity = 0.5f;
++	c.color = 0.5f;
++	c.overlap = 0.3f;
++	c.scatter = 0.f;
++	c.feedback = 0.f;
++	c.hp_hz = 0.f;
++	c.lp_hz = 1e6f;
++	c.spread = 1.f;
++	c.cross_feedback = false;
++	c.reverse = stutterConfig.reversed;
++	c.hold = false;
++	c.synced = true;
++	c.triplet = false;
++	c.pulse = microPulse;
++	c.edge = false;
++	c.voice_cap = 4;
++
++	constexpr size_t kChunk = 32;
++	// MIX: both at full in the middle (the engine's own levels on Seal Eggs), the dry fading out to the right
++	const float mix = static_cast<float>(std::min<int32_t>(stutterConfig.mix, 50)) / 50.f;
++	const float kWet = 1.15f * std::min(1.f, 2.f * mix);
++	const float kDry = 0.8f * std::min(1.f, 2.f * (1.f - mix));
++	microloops::FloatFrame in[kChunk];
++	microloops::FloatFrame out[kChunk];
++	const float toFloat = 1.f / unit;
++	for (size_t done = 0; done < audio.size(); done += kChunk) {
++		const size_t n = std::min(kChunk, audio.size() - done);
++		for (size_t i = 0; i < n; i++) {
++			in[i].l = static_cast<float>(audio[done + i].l) * toFloat;
++			in[i].r = static_cast<float>(audio[done + i].r) * toFloat;
++		}
++		microloops::Process(c, in, out, n);
++		for (size_t i = 0; i < n; i++) {
++			StereoSample& s = audio[done + i];
++			s.l = static_cast<int32_t>((in[i].l * kDry + out[i].l * kWet) * unit);
++			s.r = static_cast<int32_t>((in[i].r * kDry + out[i].r * kWet) * unit);
++		}
++	}
++}
+diff --git a/src/deluge/model/fx/stutterer.h b/src/deluge/model/fx/stutterer.h
+index 90b603ef8..4f82201cc 100644
+--- a/src/deluge/model/fx/stutterer.h
++++ b/src/deluge/model/fx/stutterer.h
+@@ -25,11 +25,24 @@ class ParamManagerForTimeline;
+ class ParamManager;
+ class StereoSample;
+ 
++/// What the stutter does. CLASSIC is the Deluge's own repeat. OCTAVES, SHUFFLE and DRONE are the micro-loop engine
++/// from Seal Eggs (dsp/microloops). Stored in files by number: only ever add to the end.
++enum class StutterMode : uint8_t {
++	CLASSIC,
++	OCTAVES,
++	SHUFFLE,
++	DRONE,
++	NUM_MODES,
++};
++
+ struct StutterConfig {
+ 	bool useSongStutter = true;
+ 	bool quantized = true;
+ 	bool reversed = false;
+ 	bool pingPong = false;
++	StutterMode mode = StutterMode::CLASSIC;
++	uint8_t variation = 0; // OCTAVES / SHUFFLE / DRONE: A..D
++	uint8_t mix = 25;      // OCTAVES / SHUFFLE / DRONE: 0 dry .. 25 both full .. 50 wet only
+ };
+ 
+ class Stutterer {
+@@ -41,8 +54,9 @@ public:
+ 	// on currentSong and playbackhandler...
+ 	[[nodiscard]] Error beginStutter(void* source, ParamManagerForTimeline* paramManager, StutterConfig stutterConfig,
+ 	                                 int32_t magnitude, uint32_t timePerTickInverse);
++	/// unit: the q31 level normal signals peak at (Crusher::kSoundUnit for a sound, kClipUnit for a kit, clip or song)
+ 	void processStutter(std::span<StereoSample> audio, ParamManager* paramManager, int32_t magnitude,
+-	                    uint32_t timePerTickInverse);
++	                    uint32_t timePerTickInverse, float unit);
+ 	void endStutter(ParamManagerForTimeline* paramManager = nullptr);
+ 
+ private:
+@@ -52,6 +66,12 @@ private:
+ 		PLAYING,
+ 	};
+ 	int32_t getStutterRate(ParamManager* paramManager, int32_t magnitude, uint32_t timePerTickInverse);
++	/// The stutter knob's turn since the press, -128..128 (quantized stutter centres it at the press)
++	int32_t knobTurn(ParamManager* paramManager);
++	Error beginMicro(int32_t length);
++	void processMicro(std::span<StereoSample> audio, ParamManager* paramManager, float unit);
++	void freeModeMemory();
++
+ 	bool currentReverse;
+ 	DelayBuffer buffer;
+ 	Status status = Status::OFF;
+@@ -65,6 +85,12 @@ private:
+ 	/// This functions as cookie, allowing different users to know who is currently stuttering, so only those who
+ 	/// are will send audio here.
+ 	void* stutterSource = nullptr;
++
++	// The micro-loop engine's ring, taken at the press and given back at the release
++	void* modeMemory = nullptr;
++	int32_t pressKnobPos = 0;
++	float microPulse = 0.f; // samples per beat
++	int32_t microTimeIndex = 3;
+ };
+ 
+ // There's only one stutter effect active at a time, so we have a global stutterer to save memory.
 diff --git a/src/deluge/model/global_effectable/global_effectable.cpp b/src/deluge/model/global_effectable/global_effectable.cpp
 index a7bbbd46a..d3ff6d4bb 100644
 --- a/src/deluge/model/global_effectable/global_effectable.cpp
@@ -44524,7 +47588,7 @@ index 24472813b..808b95c86 100644
  	int maxCompParam = 0;
  	virtual int32_t getParameterFromKnob(int32_t whichModEncoder);
 diff --git a/src/deluge/model/global_effectable/global_effectable_for_clip.cpp b/src/deluge/model/global_effectable/global_effectable_for_clip.cpp
-index 5eb1c06d8..3f18686d5 100644
+index 5eb1c06d8..d129de7cf 100644
 --- a/src/deluge/model/global_effectable/global_effectable_for_clip.cpp
 +++ b/src/deluge/model/global_effectable/global_effectable_for_clip.cpp
 @@ -54,6 +54,7 @@ GlobalEffectableForClip::GlobalEffectableForClip() {
@@ -44559,7 +47623,7 @@ index 5eb1c06d8..3f18686d5 100644
  		}
  	}
  
-@@ -132,7 +140,8 @@ GlobalEffectableForClip::GlobalEffectableForClip() {
+@@ -132,12 +140,13 @@ GlobalEffectableForClip::GlobalEffectableForClip() {
  		processFilters(global_effectable_audio);
  
  		// Render FX
@@ -44569,6 +47633,12 @@ index 5eb1c06d8..3f18686d5 100644
  	}
  
  	processFXForGlobalEffectable(global_effectable_audio, &volumePostFX, paramManagerForClip, delayWorkingState,
+ 	                             renderedLastTime, reverbSendAmount);
+-	processStutter(global_effectable_audio, paramManagerForClip);
++	processStutter(global_effectable_audio, paramManagerForClip, deluge::dsp::Crusher::kClipUnit);
+ 	// record before pan/compression/volume to keep volumes consistent
+ 	if (recorder != nullptr && recorder->status < RecorderStatus::FINISHED_CAPTURING_BUT_STILL_WRITING) {
+ 		// Self-overdubs compensate for sample playback's 1/8 scaling. Standalone sampling retains its existing gain.
 diff --git a/src/deluge/model/global_effectable/global_effectable_for_clip.h b/src/deluge/model/global_effectable/global_effectable_for_clip.h
 index dd1533d47..3daa319bc 100644
 --- a/src/deluge/model/global_effectable/global_effectable_for_clip.h
@@ -46447,7 +49517,7 @@ index 701919156..3e77d5371 100644
  	}
  
 diff --git a/src/deluge/model/mod_controllable/mod_controllable_audio.cpp b/src/deluge/model/mod_controllable/mod_controllable_audio.cpp
-index fd80ba04f..fb76be1bd 100644
+index fd80ba04f..a7489c79f 100644
 --- a/src/deluge/model/mod_controllable/mod_controllable_audio.cpp
 +++ b/src/deluge/model/mod_controllable/mod_controllable_audio.cpp
 @@ -65,9 +65,6 @@ ModControllableAudio::ModControllableAudio() {
@@ -46523,7 +49593,7 @@ index fd80ba04f..fb76be1bd 100644
 +	}
 +	crushTypeInFile = true;
 +}
-+
+ 
 +const deluge::dsp::Saturator& ModControllableAudio::configureSaturator(float unit) {
 +	FxState* fx = fxState_.getOrMake();
 +	if (fx == nullptr) [[unlikely]] {
@@ -46537,7 +49607,7 @@ index fd80ba04f..fb76be1bd 100644
 +	fx->saturatorConfiguredUnit = unit;
 +	return fx->saturator;
 +}
- 
++
 +void ModControllableAudio::processSRRAndBitcrushing(std::span<StereoSample> buffer, int32_t* postFXVolume,
 +                                                    ParamManager* paramManager, float unit) {
  	bool srrEnabled = isSRREnabled(paramManager);
@@ -46591,17 +49661,29 @@ index fd80ba04f..fb76be1bd 100644
 +		if (modfx.brunoChorusDepth != 64) {
 +			writer.writeAttribute("brunoChorusDepth", modfx.brunoChorusDepth);
 +		}
- 	}
++	}
 +	// The drive is a param now, written with the others
 +	if (saturation.type != deluge::dsp::SaturationSettings{}.type) {
 +		writer.writeAttribute("satType", deluge::dsp::saturationTypeToString(saturation.type));
-+	}
+ 	}
 +	// Always written: a file without it is from before the crush types and loads as classic
 +	writer.writeAttribute("crushType", deluge::dsp::crushTypeToString(crushType));
  }
  
  void ModControllableAudio::writeTagsToFile(Serializer& writer) {
-@@ -503,6 +596,8 @@ void ModControllableAudio::writeParamAttributesToFile(Serializer& writer, ParamM
+@@ -483,6 +576,11 @@ void ModControllableAudio::writeTagsToFile(Serializer& writer) {
+ 	writer.writeAttribute("quantized", stutterConfig.quantized);
+ 	writer.writeAttribute("reverse", stutterConfig.reversed);
+ 	writer.writeAttribute("pingPong", stutterConfig.pingPong);
++	if (stutterConfig.mode != StutterMode::CLASSIC) {
++		writer.writeAttribute("mode", static_cast<int32_t>(stutterConfig.mode));
++		writer.writeAttribute("variation", stutterConfig.variation);
++		writer.writeAttribute("mix", stutterConfig.mix);
++	}
+ 	writer.closeTag();
+ }
+ 
+@@ -503,6 +601,8 @@ void ModControllableAudio::writeParamAttributesToFile(Serializer& writer, ParamM
  	// Community Firmware parameters (always write them after the official ones, just before closing the parent tag)
  	unpatchedParams->writeParamAsAttribute(writer, "compressorThreshold", params::UNPATCHED_COMPRESSOR_THRESHOLD,
  	                                       writeAutomation, false, valuesForOverride);
@@ -46610,7 +49692,7 @@ index fd80ba04f..fb76be1bd 100644
  
  	unpatchedParams->writeParamAsAttribute(writer, "arpeggiatorGate", params::UNPATCHED_ARP_GATE, writeAutomation);
  	unpatchedParams->writeParamAsAttribute(writer, "noteProbability", params::UNPATCHED_NOTE_PROBABILITY,
-@@ -615,6 +710,10 @@ bool ModControllableAudio::readParamTagFromFile(Deserializer& reader, char const
+@@ -615,6 +715,10 @@ bool ModControllableAudio::readParamTagFromFile(Deserializer& reader, char const
  		                           readAutomationUpToPos);
  		reader.exitTag("compressorThreshold");
  	}
@@ -46621,7 +49703,7 @@ index fd80ba04f..fb76be1bd 100644
  
  	// Arpeggiator stuff
  
-@@ -724,6 +823,18 @@ Error ModControllableAudio::readTagFromFile(Deserializer& reader, char const* ta
+@@ -724,6 +828,18 @@ Error ModControllableAudio::readTagFromFile(Deserializer& reader, char const* ta
  		lpfMode = stringToLPFType(reader.readTagOrAttributeValue());
  		reader.exitTag("lpfMode");
  	}
@@ -46640,7 +49722,7 @@ index fd80ba04f..fb76be1bd 100644
  	else if (!strcmp(tagName, "hpfMode")) {
  		hpfMode = stringToLPFType(reader.readTagOrAttributeValue());
  		reader.exitTag("hpfMode");
-@@ -734,9 +845,27 @@ Error ModControllableAudio::readTagFromFile(Deserializer& reader, char const* ta
+@@ -734,9 +850,27 @@ Error ModControllableAudio::readTagFromFile(Deserializer& reader, char const* ta
  	}
  
  	else if (!strcmp(tagName, "clippingAmount")) {
@@ -46669,7 +49751,42 @@ index fd80ba04f..fb76be1bd 100644
  
  	// Arpeggiator
  
-@@ -806,6 +935,7 @@ doReadPatchedParam:
+@@ -763,6 +897,9 @@ Error ModControllableAudio::readTagFromFile(Deserializer& reader, char const* ta
+ 		stutterConfig.quantized = true;
+ 		stutterConfig.reversed = false;
+ 		stutterConfig.pingPong = false;
++		stutterConfig.mode = StutterMode::CLASSIC;
++		stutterConfig.variation = 0;
++		stutterConfig.mix = 25;
+ 		reader.match('{');
+ 		while (*(tagName = reader.readNextTagOrAttributeName())) {
+ 			if (!strcmp(tagName, "quantized")) {
+@@ -780,6 +917,24 @@ Error ModControllableAudio::readTagFromFile(Deserializer& reader, char const* ta
+ 				stutterConfig.pingPong = static_cast<bool>(std::clamp(contents, 0_i32, 1_i32));
+ 				reader.exitTag("pingPong");
+ 			}
++			else if (!strcmp(tagName, "mode")) {
++				int32_t contents = reader.readTagOrAttributeValueInt();
++				// Modes this firmware doesn't know play as classic
++				stutterConfig.mode = (contents >= 0 && contents < static_cast<int32_t>(StutterMode::NUM_MODES))
++				                         ? static_cast<StutterMode>(contents)
++				                         : StutterMode::CLASSIC;
++				reader.exitTag("mode");
++			}
++			else if (!strcmp(tagName, "variation")) {
++				stutterConfig.variation =
++				    static_cast<uint8_t>(std::clamp(reader.readTagOrAttributeValueInt(), 0_i32, 3_i32));
++				reader.exitTag("variation");
++			}
++			else if (!strcmp(tagName, "mix")) {
++				stutterConfig.mix =
++				    static_cast<uint8_t>(std::clamp(reader.readTagOrAttributeValueInt(), 0_i32, 50_i32));
++				reader.exitTag("mix");
++			}
+ 		}
+ 		reader.exitTag("stutter", true);
+ 	}
+@@ -806,6 +961,7 @@ doReadPatchedParam:
  					PatchedParamSet* patchedParams = (PatchedParamSet*)patchedParamsSummary->paramCollection;
  					patchedParams->readParam(reader, patchedParamsSummary, params::GLOBAL_DELAY_FEEDBACK,
  					                         readAutomationUpToPos);
@@ -46677,7 +49794,20 @@ index fd80ba04f..fb76be1bd 100644
  				}
  				reader.exitTag();
  			}
-@@ -1439,6 +1569,12 @@ char const* ModControllableAudio::getLPFModeDisplayName() {
+@@ -1311,10 +1467,10 @@ void ModControllableAudio::beginStutter(ParamManagerForTimeline* paramManager) {
+ 	}
+ }
+ 
+-void ModControllableAudio::processStutter(std::span<StereoSample> buffer, ParamManager* paramManager) {
++void ModControllableAudio::processStutter(std::span<StereoSample> buffer, ParamManager* paramManager, float unit) {
+ 	if (stutterer.isStuttering(this)) {
+ 		stutterer.processStutter(buffer, paramManager, currentSong->getInputTickMagnitude(),
+-		                         playbackHandler.getTimePerInternalTickInverse());
++		                         playbackHandler.getTimePerInternalTickInverse(), unit);
+ 	}
+ }
+ 
+@@ -1439,6 +1595,12 @@ char const* ModControllableAudio::getLPFModeDisplayName() {
  		return l10n::get(STRING_FOR_24DB_LADDER);
  	case FilterMode::TRANSISTOR_24DB_DRIVE:
  		return l10n::get(STRING_FOR_DRIVE);
@@ -46691,7 +49821,7 @@ index fd80ba04f..fb76be1bd 100644
  		return l10n::get(STRING_FOR_SVF_BAND);
  	case FilterMode::SVF_NOTCH:
 diff --git a/src/deluge/model/mod_controllable/mod_controllable_audio.h b/src/deluge/model/mod_controllable/mod_controllable_audio.h
-index 64f25db18..4491b9368 100644
+index 64f25db18..05d28a69a 100644
 --- a/src/deluge/model/mod_controllable/mod_controllable_audio.h
 +++ b/src/deluge/model/mod_controllable/mod_controllable_audio.h
 @@ -20,9 +20,12 @@
@@ -46707,7 +49837,18 @@ index 64f25db18..4491b9368 100644
  #include "model/fx/stutterer.h"
  #include "model/mod_controllable/ModFXProcessor.h"
  #include "model/mod_controllable/filters/filter_config.h"
-@@ -58,7 +61,9 @@ public:
+@@ -50,7 +53,9 @@ public:
+ 	virtual ~ModControllableAudio();
+ 	virtual void cloneFrom(ModControllableAudio* other);
+ 
+-	void processStutter(std::span<StereoSample> buffer, ParamManager* paramManager);
++	/// unit: Crusher::kSoundUnit for a sound, kClipUnit for a kit, audio clip or the song
++	void processStutter(std::span<StereoSample> buffer, ParamManager* paramManager,
++	                    float unit = deluge::dsp::Crusher::kSoundUnit);
+ 	void processReverbSendAndVolume(std::span<StereoSample> buffer, int32_t* reverbBuffer, int32_t postFXVolume,
+ 	                                int32_t postReverbVolume, int32_t reverbSendAmount, int32_t pan = 0,
+ 	                                bool doAmplitudeIncrement = false);
+@@ -58,7 +63,9 @@ public:
  	void writeTagsToFile(Serializer& writer);
  	virtual Error readTagFromFile(Deserializer& reader, char const* tagName, ParamManagerForTimeline* paramManager,
  	                              int32_t readAutomationUpToPos, ArpeggiatorSettings* arpSettings, Song* song);
@@ -46718,7 +49859,7 @@ index 64f25db18..4491b9368 100644
  	static void writeParamAttributesToFile(Serializer& writer, ParamManager* paramManager, bool writeAutomation,
  	                                       int32_t* valuesForOverride = nullptr);
  	static void writeParamTagsToFile(Serializer& writer, ParamManager* paramManager, bool writeAutomation,
-@@ -66,10 +71,22 @@ public:
+@@ -66,10 +73,22 @@ public:
  	static bool readParamTagFromFile(Deserializer& reader, char const* tagName, ParamManagerForTimeline* paramManager,
  	                                 int32_t readAutomationUpToPos);
  	static void initParams(ParamManager* paramManager);
@@ -46741,7 +49882,7 @@ index 64f25db18..4491b9368 100644
  	virtual bool setModFXType(ModFXType newType);
  	bool offerReceivedCCToLearnedParamsForClip(MIDICable& cable, uint8_t channel, uint8_t ccNumber, uint8_t value,
  	                                           ModelStackWithTimelineCounter* modelStack, int32_t noteRowIndex = -1);
-@@ -104,7 +121,43 @@ public:
+@@ -104,7 +123,43 @@ public:
  	StutterConfig stutterConfig;
  
  	bool sampleRateReductionOnLastTime;
@@ -47158,7 +50299,7 @@ index a39f698ae..28cb341de 100644
  
  	/**
 diff --git a/src/deluge/model/song/song.cpp b/src/deluge/model/song/song.cpp
-index d935c3c5f..8e847eeb0 100644
+index d935c3c5f..54a0ade52 100644
 --- a/src/deluge/model/song/song.cpp
 +++ b/src/deluge/model/song/song.cpp
 @@ -40,10 +40,14 @@
@@ -47263,7 +50404,24 @@ index d935c3c5f..8e847eeb0 100644
  
  	if (tripletsOn) {
  		writer.writeAttribute("tripletsLevel", tripletsLevel);
-@@ -1428,6 +1464,14 @@ Error Song::readFromFile(Deserializer& reader) {
+@@ -1267,6 +1303,16 @@ weAreInArrangementEditorOrInClipInstance:
+ 	writer.writeAttribute("lpf", lpf);
+ 	writer.writeAttribute("pan", AudioEngine::reverbPan);
+ 	writer.writeAttribute("model", util::to_underlying(model));
++	// VOID's own controls, only for VOID (other songs stay as they were)
++	if (deluge::dsp::Reverb::isMassive(model)) {
++		const auto& e = AudioEngine::reverb.getMassiveExtra();
++		auto q = [](float v) { return (int32_t)(std::clamp(v, 0.f, 1.f) * 2147483647.f); };
++		writer.writeAttribute("massiveFeedback", q(e.feedback));
++		writer.writeAttribute("massiveWarp", q(e.warp));
++		writer.writeAttribute("massiveDensity", q(e.density));
++		writer.writeAttribute("massiveModRate", q(e.modRate));
++		writer.writeAttribute("massiveModDepth", q(e.modDepth));
++	}
+ 	writer.writeOpeningTagEnd();
+ 
+ 	writer.writeOpeningTagBeginning("compressor");
+@@ -1428,6 +1474,14 @@ Error Song::readFromFile(Deserializer& reader) {
  
  	outputClipInstanceListIsCurrentlyInvalid = true;
  
@@ -47278,7 +50436,37 @@ index d935c3c5f..8e847eeb0 100644
  	D_PRINTLN("");
  	D_PRINTLN("loading song!!!!!!!!!!!!!!");
  
-@@ -1710,6 +1754,42 @@ unknownTag:
+@@ -1458,9 +1512,28 @@ Error Song::readFromFile(Deserializer& reader) {
+ 				reader.match('{');
+ 				while (*(tagName = reader.readNextTagOrAttributeName())) {
+ 					if (!strcmp(tagName, "model")) {
+-						model = static_cast<deluge::dsp::Reverb::Model>(reader.readTagOrAttributeValueInt());
++						model = deluge::dsp::Reverb::modelFromFile(reader.readTagOrAttributeValueInt());
+ 						reader.exitTag("model");
+ 					}
++					else if (!strncmp(tagName, "massive", 7)) {
++						const float v = (float)reader.readTagOrAttributeValueInt() / 2147483647.f;
++						if (!strcmp(tagName, "massiveFeedback")) {
++							reverbMassive.feedback = v;
++						}
++						else if (!strcmp(tagName, "massiveWarp")) {
++							reverbMassive.warp = v;
++						}
++						else if (!strcmp(tagName, "massiveDensity")) {
++							reverbMassive.density = v;
++						}
++						else if (!strcmp(tagName, "massiveModRate")) {
++							reverbMassive.modRate = v;
++						}
++						else if (!strcmp(tagName, "massiveModDepth")) {
++							reverbMassive.modDepth = v;
++						}
++						reader.exitTag();
++					}
+ 					else if (!strcmp(tagName, "roomSize")) {
+ 						reverbRoomSize = (float)reader.readTagOrAttributeValueInt() / 2147483648u;
+ 						reader.exitTag("roomSize");
+@@ -1710,6 +1783,42 @@ unknownTag:
  				reader.exitTag("swingInterval");
  			}
  
@@ -47321,7 +50509,7 @@ index d935c3c5f..8e847eeb0 100644
  			else if (!strcmp(tagName, "tripletsLevel")) {
  				tripletsLevel = reader.readTagOrAttributeValueInt();
  				reader.exitTag("tripletsLevel");
-@@ -2337,6 +2417,7 @@ skipInstance:
+@@ -2337,6 +2446,7 @@ skipInstance:
  
  	AudioEngine::logAction("aaa4.2");
  
@@ -47329,7 +50517,7 @@ index d935c3c5f..8e847eeb0 100644
  	setupPatchingForAllParamManagers();
  	AudioEngine::logAction("aaa4.3");
  
-@@ -2522,6 +2603,12 @@ void Song::renderAudio(std::span<StereoSample> outputBuffer, int32_t* reverbBuff
+@@ -2522,6 +2632,12 @@ void Song::renderAudio(std::span<StereoSample> outputBuffer, int32_t* reverbBuff
  		    (output->getActiveClip() && isClipActive(output->getActiveClip()->getClipBeingRecordedFrom()));
  		ENTER_CRITICAL_SECTION();
  		if (output->shouldRenderInSong()) {
@@ -47342,7 +50530,7 @@ index d935c3c5f..8e847eeb0 100644
  			output->renderOutput(modelStack, outputBuffer, reverbBuffer, volumePostFX >> 1, sideChainHitPending,
  			                     !isClipActiveNow, isClipActiveNow);
  		}
-@@ -2623,7 +2710,7 @@ void Song::setTimePerTimerTick(uint64_t newTimeBig, bool shouldLogAction) {
+@@ -2623,7 +2739,7 @@ void Song::setTimePerTimerTick(uint64_t newTimeBig, bool shouldLogAction) {
  }
  
  bool Song::hasAnySwing() {
@@ -47351,7 +50539,7 @@ index d935c3c5f..8e847eeb0 100644
  }
  
  void Song::resyncLFOs(bool reset_state) {
-@@ -3822,6 +3909,66 @@ void Song::setupPatchingForAllParamManagers() {
+@@ -3822,6 +3938,66 @@ void Song::setupPatchingForAllParamManagers() {
  	}
  }
  
@@ -47418,7 +50606,7 @@ index d935c3c5f..8e847eeb0 100644
  // Returns NULL if couldn't find one.
  // Supply stealInto to have it delete the "backed up" element, putting the contents into stealInto.
  ParamManager* Song::getBackedUpParamManagerForExactClip(ModControllableAudio* modControllable, Clip* clip,
-@@ -4830,7 +4977,7 @@ bool Song::shouldOldOutputBeReplaced(Clip* clip, Availability* availabilityRequi
+@@ -4830,7 +5006,7 @@ bool Song::shouldOldOutputBeReplaced(Clip* clip, Availability* availabilityRequi
  	}
  }
  
@@ -47427,7 +50615,7 @@ index d935c3c5f..8e847eeb0 100644
  	if (output->type == OutputType::AUDIO) {
  		return output;
  	}
-@@ -4931,13 +5078,13 @@ Output* Song::navigateThroughPresetsForInstrument(Output* output, int32_t offset
+@@ -4931,13 +5107,13 @@ Output* Song::navigateThroughPresetsForInstrument(Output* output, int32_t offset
  			((MIDIInstrument*)oldNonAudioInstrument)->channelSuffix = newChannelSuffix;
  		}
  
@@ -47444,7 +50632,7 @@ index d935c3c5f..8e847eeb0 100644
  		if (results.error == Error::NO_ERROR_BUT_GET_OUT) {
  removeWorkingAnimationAndGetOut:
  			if (display->haveOLED()) {
-@@ -5073,39 +5220,43 @@ gotAnInstrument: {}
+@@ -5073,39 +5249,43 @@ gotAnInstrument: {}
  
  	// Synth or Kit
  	else {
@@ -47515,7 +50703,7 @@ index d935c3c5f..8e847eeb0 100644
  		}
  
  		display->displayLoadingAnimationText("Loading");
-@@ -5334,6 +5485,8 @@ Instrument* Song::getNonAudioInstrumentToSwitchTo(OutputType newOutputType, Avai
+@@ -5334,6 +5514,8 @@ Instrument* Song::getNonAudioInstrumentToSwitchTo(OutputType newOutputType, Avai
  		if (availabilityRequirement == Availability::ANY) {
  			break;
  		}
@@ -47524,7 +50712,7 @@ index d935c3c5f..8e847eeb0 100644
  		else if (availabilityRequirement == Availability::INSTRUMENT_AVAILABLE_IN_SESSION) {
  			if (!newInstrument || !getClipWithOutput(newInstrument, true)) {
  				break;
-@@ -5740,29 +5893,62 @@ Clip* Song::replaceInstrumentClipWithAudioClip(Clip* oldClip, int32_t clipIndex)
+@@ -5740,29 +5922,62 @@ Clip* Song::replaceInstrumentClipWithAudioClip(Clip* oldClip, int32_t clipIndex)
  	return newClip;
  }
  
@@ -47596,7 +50784,7 @@ index d935c3c5f..8e847eeb0 100644
  		// Reschedule all the other stuff
  		playbackHandler.swungTickScheduled = false;
 diff --git a/src/deluge/model/song/song.h b/src/deluge/model/song/song.h
-index 539fc922f..7a3608282 100644
+index 539fc922f..1bc707768 100644
 --- a/src/deluge/model/song/song.h
 +++ b/src/deluge/model/song/song.h
 @@ -18,6 +18,7 @@
@@ -47662,6 +50850,14 @@ index 539fc922f..7a3608282 100644
  	void instrumentSwapped(Instrument* newInstrument);
  	Instrument* changeOutputType(Instrument* oldInstrument, OutputType newOutputType);
  	AudioOutput* getFirstAudioOutput();
+@@ -402,6 +421,7 @@ public:
+ 	float reverbRoomSize;
+ 	float reverbHPF;
+ 	float reverbLPF;
++	dsp::reverb::Massive::Extra reverbMassive; // TIME, WARP, DENSITY, MOD RATE, MOD DEPTH of the massive models
+ 	float reverbDamp;
+ 	float reverbWidth;
+ 	int32_t reverbPan;
 diff --git a/src/deluge/model/swing/swing_style.cpp b/src/deluge/model/swing/swing_style.cpp
 new file mode 100644
 index 000000000..8dee9caae
@@ -50683,7 +53879,7 @@ index 98ff45ddd..1943aaffa 100644
  	void commandEditSwingInterval(int8_t offset);
  	void commandNudgeClock(int8_t offset);
 diff --git a/src/deluge/processing/engines/audio_engine.cpp b/src/deluge/processing/engines/audio_engine.cpp
-index 818e72233..88bb03d22 100644
+index 818e72233..ff6ecef02 100644
 --- a/src/deluge/processing/engines/audio_engine.cpp
 +++ b/src/deluge/processing/engines/audio_engine.cpp
 @@ -39,6 +39,7 @@
@@ -50804,7 +54000,7 @@ index 818e72233..88bb03d22 100644
  
  	approxRMSLevel = envelopeFollower.calcApproxRMS(renderingBuffer);
  
-@@ -1086,8 +1112,8 @@ void renderSongFX(size_t numSamples) { // LPF and stutter for song (must happen
+@@ -1086,12 +1112,13 @@ void renderSongFX(size_t numSamples) { // LPF and stutter for song (must happen
  	if (currentSong) {
  		currentSong->globalEffectable.setupFilterSetConfig(&masterVolumeAdjustmentL, &currentSong->paramManager);
  		currentSong->globalEffectable.processFilters(renderingBuffer);
@@ -50815,7 +54011,13 @@ index 818e72233..88bb03d22 100644
  
  		masterVolumeAdjustmentR = masterVolumeAdjustmentL; // This might have changed in the above function calls
  
-@@ -1122,6 +1148,9 @@ void renderSongFX(size_t numSamples) { // LPF and stutter for song (must happen
+-		currentSong->globalEffectable.processStutter(renderingBuffer, &currentSong->paramManager);
++		currentSong->globalEffectable.processStutter(renderingBuffer, &currentSong->paramManager,
++		                                             deluge::dsp::Crusher::kClipUnit);
+ 
+ 		// And we do panning for song here too - must be post reverb, and we had to do a volume adjustment below
+ 		// anyway
+@@ -1122,6 +1149,9 @@ void renderSongFX(size_t numSamples) { // LPF and stutter for song (must happen
  		masterVolumeAdjustmentL = ONE_Q31;
  		masterVolumeAdjustmentR = ONE_Q31;
  		logAction("mastercomp end");
@@ -50825,6 +54027,14 @@ index 818e72233..88bb03d22 100644
  	}
  }
  void setMonitoringMode() { // Monitoring setup
+@@ -1607,6 +1637,7 @@ void stopAnyPreviewing() {
+ }
+ 
+ void getReverbParamsFromSong(Song* song) {
++	reverb.setMassiveExtra(song->reverbMassive);
+ 	reverb.setModel(song->model);
+ 	reverb.setRoomSize(song->reverbRoomSize);
+ 	reverb.setHPF(song->reverbHPF);
 diff --git a/src/deluge/processing/engines/cpu_meter.h b/src/deluge/processing/engines/cpu_meter.h
 new file mode 100644
 index 000000000..ad0e19a37
