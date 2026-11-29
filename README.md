@@ -1,6 +1,6 @@
 <a id="readme-top"></a>
 
-# BRIBELUGE: Deluge Bribes FW v1.54.1
+# BRIBELUGE: Deluge Bribes FW v1.55
 
 > **Contributing and beta testing:** anyone is welcome to contribute and beta test. Please send bug reports and feature requests through the [Issues](https://github.com/thisisbribery/deluge-bribes-v1/issues) tab, and code changes through [Pull requests](https://github.com/thisisbribery/deluge-bribes-v1/pulls). Fair warning: I'm not overly responsive, and this won't turn into a wild free-for-all feature set. It's designed to be a contained set of instruments. Open to input though! This repo is for Bribeluge only: to contribute to the Deluge firmware itself, go to the [community firmware](https://github.com/SynthstromAudible/DelugeFirmware) ([delugecommunity.com](https://delugecommunity.com/)).
 
@@ -10,7 +10,7 @@ I build Bribeluge for those who want more wonk, more destruction options, more s
 
 **Built on the community firmware:** Bribeluge is a set of additions. The firmware underneath is the work of Rohan Hill and Synthstrom Audible, who made the Deluge and open sourced its firmware, and of the volunteers who have built the [Deluge Community Firmware](https://delugecommunity.com/) since. Anything Bribeluge does that isn't in the numbered list below is theirs, not mine: see the community firmware's own [feature list](https://github.com/SynthstromAudible/DelugeFirmware/blob/v1.3.0/docs/community_features.md). More in [Design and credit](#design-and-credit).
 
-**Source code (GPL-3.0):** the complete source, with the community firmware's full history and contributors, is at [thisisbribery/DelugeFirmware](https://github.com/thisisbribery/DelugeFirmware), a fork of the community firmware. This release is tag [`bribes-v1.54.1`](https://github.com/thisisbribery/DelugeFirmware/tree/bribes-v1.54.1), the exact commit the bin was built from, and a full source download on the [v1.54.1 release](https://github.com/thisisbribery/deluge-bribes-v1/releases/tag/v1.54.1). See [Source code](#source-code).
+**Source code (GPL-3.0):** the complete source, with the community firmware's full history and contributors, is at [thisisbribery/DelugeFirmware](https://github.com/thisisbribery/DelugeFirmware), a fork of the community firmware. This release is tag [`bribes-v1.55`](https://github.com/thisisbribery/DelugeFirmware/tree/bribes-v1.55), the exact commit the bin was built from, and a full source download on the [v1.55 release](https://github.com/thisisbribery/deluge-bribes-v1/releases/tag/v1.55). See [Source code](#source-code).
 
 What Bribeluge adds:
 
@@ -50,6 +50,7 @@ What Bribeluge adds:
 34. **[BROOG](#34-broog):** A three oscillator monosynth after the Minimoog Model D, from Idle Foundry's circuit-derived CA-72: the Model D's waveforms, ranges and mixer, oscillator 3 and noise through the mod wheel to the pitch and (at audio rate) the filter, its transistor ladder in every LPF list, Bribe mods (sync, FM 3>1, slop, drive, feedback), mono by default, and a companion panel in two looks.
 35. **[VOID reverb](#35-void-reverb):** A huge delay-reverb as a fourth reverb model: sixteen lines up to a second long in one feedback loop. Its room size is its time, with feedback, warp, density and a slow LFO of its own.
 36. **[Stutter modes](#36-stutter-modes):** Hold the stutter knob for OCTAVES, SHUFFLE or DRONE: micro-loops from Seal Eggs that build out of what you play while you hold it, four variations each, and a mix that goes all the way to wet.
+37. **[USB multitrack audio](#37-usb-multitrack-audio):** The Deluge as a USB audio interface: the main mix in stereo, or up to eight tracks on channels of their own with four coming back. Each track has two worded settings, SEND and MAIN, and the companion shows the whole routing at once.
 
 **On the web:** [feature overview](https://www.thisisbribery.com/bribeluge/) and this [manual](https://www.thisisbribery.com/bribeluge/manual/) at thisisbribery.com.
 
@@ -63,9 +64,9 @@ Names in **bold capitals** in brackets are what the 7-segment display shows.
 
 **Everything in one zip:** the firmware, every preset below and the steps for putting them on the SD card download together from [thisisbribery.com/bribeluge](https://www.thisisbribery.com/bribeluge/#download). The files here are the same ones, piece by piece.
 
-[`firmware/deluge-bribes-v1.54.1.bin`](firmware/deluge-bribes-v1.54.1.bin)
+[`firmware/deluge-bribes-v1.55.bin`](firmware/deluge-bribes-v1.55.bin)
 
-SHA-256: `4b68de2da12e2053282dab363af1551aa9f090988365c7abf38f49c5e379e4e1`
+SHA-256: `9677dd6f12b90cded3f229c7ab5d3bc0aca303af87cab18ab352f9e5e43c1b02`
 
 Presets (optional), copied to the same place on the SD card:
 
@@ -95,7 +96,7 @@ Presets (optional), copied to the same place on the SD card:
 
 ## Install
 
-1. Copy `deluge-bribes-v1.54.1.bin` to the top level of the Deluge's SD card. Remove any other `.bin` files from the top level.
+1. Copy `deluge-bribes-v1.55.bin` to the top level of the Deluge's SD card. Remove any other `.bin` files from the top level.
 2. Turn the Deluge off.
 3. Hold **SHIFT** and switch the Deluge on. Let go once it starts loading the new firmware.
 
@@ -1547,6 +1548,10 @@ With a synth whose oscillator 1 or 2 plays a wavetable selected (any WAVE preset
 
 TRIBE, CYC, LXR and GIN kit rows (and synths in those SYNTH MODEs) each get a panel of their own, and so do ULTRAKIK, XIA, BRIBERING, the 303, DX7 and the Deluge's own SUBTRACTIVE, FM and RINGMOD. Touching a control on any panel lights the mod button whose gold knobs turn it, and **SHORTCUT** opens its setting on the Deluge. See [Engine panels](#33-engine-panels).
 
+### USB audio
+
+At the bottom of the track and song views: the USB audio mode, whether the computer is recording the Deluge or playing into it, a map of the eight channels with the tracks on each, and every track's SEND and MAIN to tap. See [USB multitrack audio](#37-usb-multitrack-audio).
+
 ### Using it
 
 1. Connect the phone or tablet to the Deluge's USB port (with a USB-C or OTG cable).
@@ -1562,6 +1567,7 @@ TRIBE, CYC, LXR and GIN kit rows (and synths in those SYNTH MODEs) each get a pa
 <details>
 <summary>Changelog</summary>
 
+- **v1.55:** the USB audio block.
 - **v1.50.1:** *fixed:* on an OLED Deluge every menu tap picked the next synth mode, and CHANGE ENGINE opened the menu instead of the engine picker.
 - **v1.50:** every setting of the sound below the panels, and picture pickers for the engine, oscillator, crush, saturation and master clip types.
 - **v1.48:** the Deluge's menus whole page, by touch.
@@ -1917,6 +1923,62 @@ A sound that follows the song's stutter (**DIRECTION** on **USE SONG**, where ev
 
 [Back to top](#readme-top)
 
+## 37. USB multitrack audio
+
+Plug the Deluge into a computer and it shows up as an audio device next to its MIDI ports, with no driver needed. Record it into your DAW as a stereo mix or track by track, and play audio from the computer through it. Tested on a Mac with Ableton Live.
+
+Pick what the computer gets in **SETTINGS > USB AUDIO > MODE** (**MODE**), then switch the Deluge off and on again: the computer only finds out what kind of device the Deluge is when it first connects.
+
+| Mode | What the computer gets |
+|---|---|
+| **STEREO** (**STER**, where it starts) | The main mix as one stereo pair, and one pair back from the computer, at 24 bits |
+| **MULTITRACK** (**MULT**) | Eight channels from the Deluge and four back, at 16 bits. The eight carry the tracks you send to them |
+| **OFF** | USB MIDI only, as before |
+
+### Sending a track to the computer
+
+Open the track's menu (**SELECT** on a synth or audio clip; on a kit, turn on **AFFECT ENTIRE** first, since a kit goes out as a whole) and go to **USB AUDIO** (**USBA**):
+
+| Setting | What it does |
+|---|---|
+| **SEND** (**SEND**) | Where the track goes: **OFF**, one channel (**CH1** to **CH8**, mixed to mono) or one pair (**1-2** to **7-8**, in stereo) |
+| **MAIN** (**MAIN**) | **ON** keeps the track in the Deluge's own outputs and headphones too. **OFF** sends it to the computer only |
+
+On the 7-segment display, scrolling to either one flashes its name, then scrolls it with its value, **SEND 1-2** or **MAIN ON**, so a track's routing reads at a glance without opening anything.
+
+- Several tracks sent to one channel mix together there.
+- Routing belongs to the track, so launching another clip keeps it, and it's saved with the song. A new song sends nothing until you route a track.
+- Tracks go out before the song's master effects and volume, and without their reverb, which stays in the Deluge's own outputs.
+- MIDI and CV tracks have no USB routing.
+
+### The other settings
+
+In **SETTINGS > USB AUDIO**:
+
+| Setting | What it does |
+|---|---|
+| **INPUT** (**IN**) | **ON** mixes the computer's channels 1-2 straight into the Deluge's outputs |
+| **OUTPUT** (**OUT**) | STEREO only: send the main mix (**MIX**) or the line input as it arrives (**LINE**) |
+| **DELAY COMPENSATION** (**CMP**) | MULTITRACK only, 0 to 100 ms: holds the Deluge's own tracks back, so a track sent out through an effect on the computer and back on channels 3-4 lands in time. Leave it at 0 otherwise |
+
+An audio clip can record or play the computer's audio: **AUDIO SOURCE > USB INPUT** (**USB**) for channels 1-2, and in MULTITRACK **USB INPUT 3-4** (**U34**) for the other two.
+
+### On the companion
+
+The [companion](#27-bribeluge-companion) has a **USB** block at the bottom of the track and song views: the mode, whether the computer is recording the Deluge and whether it's playing into it, INPUT and CMP, a map of the eight channels showing which tracks land on each, and every track's SEND and MAIN, which you can tap to change.
+
+### Good to know
+
+- MULTITRACK sets aside a little fast memory when the Deluge starts in that mode. The other modes use none.
+- Bribeluge keeps its USB AUDIO settings in a different place in the Deluge's memory from the community firmware's, so they don't carry over if you go back and forth.
+- Kits are routed as a whole, not row by row.
+- Windows hasn't been tried. Its built-in driver may not handle more than two channels.
+- The full details, including sending a track out through an effect on the computer and back, are on the [USB audio page](https://github.com/thisisbribery/DelugeFirmware/blob/bribes-v1.55/website/src/content/docs/features/usb_audio.mdx) in the source.
+
+USB audio is the community firmware's, by m-m-adams, merged after v1.3.0 and in Bribeluge ahead of a community release. The multitrack mode is sticknobills' [USB Multitrack Audio 2.0](https://github.com/sticknobills/DelugeFirmware/releases/tag/USB-Multitrack-Audio). See [Design and credit](#design-and-credit).
+
+[Back to top](#readme-top)
+
 ## Quick reference
 
 | Control | What it does |
@@ -1931,6 +1993,8 @@ A sound that follows the song's stutter (**DIRECTION** on **USE SONG**, where ev
 | **TAP** | Play a fill (with Tap Tempo Action set to Autofill). Hold for a longer fill. |
 | **Hold TAP + turn TEMPO** | Pick the fill: Ghost, Drive, Build, Climb, Stutter (Autofill) |
 | **SHIFT + TAP** | Metronome on/off |
+| **SETTINGS > USB AUDIO > MODE** | **STEREO**, **MULTITRACK** or **OFF**, from the next time the Deluge is switched on (USB multitrack audio) |
+| **SELECT on a track > USB AUDIO** | **SEND** the track to a channel or pair, and **MAIN** on or off. On a kit, turn on AFFECT ENTIRE first (USB multitrack audio) |
 | **Hold a note + turn the up/down knob** | Shift the note's octave, up to 4 either way (Mono sequencer) |
 | **Hold a note + press and turn the up/down knob** | Ratchet the note (note repeat), as normal (Mono sequencer) |
 | **Hold a note + click the up/down knob** | Slide on or off for that step (Mono sequencer) |
@@ -2019,6 +2083,7 @@ My approach to Bribeluge isn't to stack features on top of the Deluge's existing
 
 Newest first: what changed in each release, why, and what it taught me.
 
+- **v1.55: USB multitrack audio.** The Deluge is a USB audio interface: the main mix in stereo, or tracks on channels of their own, eight out and four back ([USB multitrack audio](#37-usb-multitrack-audio)). It's the community firmware's USB audio by m-m-adams, ahead of its release, with sticknobills' USB Multitrack Audio 2.0 on top. Each track's routing is two settings that show their values in words, SEND and MAIN, in place of thirteen dot toggles, and the companion shows every track's routing at once and changes it by touch. *Why:* to record the Deluge into a DAW track by track, so it can stay a focused box with the mixing done elsewhere. *Learned:* the first build broke up every few bars while Ableton was recording it. Copying the Deluge's exact output onto two spare USB channels showed the output buffer was fine and the mix itself was blowing up and sticking at full scale. The Deluge's interrupt handler saves only a few of the processor's registers, not the floating-point and NEON ones the audio maths runs in, and the USB audio interrupts move audio with memcpy, which uses them. An interrupt landing mid-render could hand a filter or reverb one wrong value, and that was enough to blow it up. Every USB audio interrupt now saves and restores those registers.
 - **v1.54.1: Empty mono clips change octave.** On a [mono sequencer](#4-mono-sequencer) clip with no notes, like a fresh 303, pressing and turning the up/down knob moves the 8 rows an octave again, so you can pick the octave before placing anything. *Why:* you had to place a note before you could move. *Learned:* the community firmware fixed its octave transpose (in v1.3.0, which Bribeluge took in v1.23) so that it does nothing on a clip with no notes, and the mono grid had only ever moved by riding on that transpose. Now an empty mono clip moves its grid itself.
 - **v1.54: VOID and the stutter modes.** [VOID](#35-void-reverb), a huge delay-reverb, joins the reverb models, with its room size turned into its time. The stutter gets [modes](#36-stutter-modes): OCTAVES, SHUFFLE and DRONE, the micro-loop engine from Seal Eggs, with four variations each and a mix that goes fully wet. Both are on the companion's sound page under every panel. *Why:* the reverbs stopped at rooms and halls, and the stutter could only repeat. *Learned:* VOID is one of six delay-reverbs in the model it comes from. On the Deluge the other five came out as spread-out echoes more than reverbs, so only VOID stayed. A stutter mode that chopped each beat into repeats of its own start was cut for the same reason: it didn't hold up on the hardware. The micro-loops share the stutter's memory, taken when you press the knob and given back when you let go, so they cost nothing while you aren't holding it.
 - **v1.53.1: The 303, 12% cheaper again.** The same sound for less CPU: one [303](#9-303-synth) voice went from about 3.1 to 2.8 microseconds a sample at 2x and from 2.0 to 1.8 at 1x, now under BROOG. *Why:* with 4x gone, the rest of the 303's cost was worth a look. *Learned:* on the Deluge's processor a float comparison hands its result to the integer side through an instruction that waits for everything before it to finish, and GCC was doing that comparison again every time it checked a setting like "is the drive on", 52 times through the loop. Testing those settings on the number's bits instead, NEON's min and max for the clamps, and a NEON reciprocal for the divides in the clipper curves took all 52 out. Checked against v1.53 on the Mac, the output only differs in the last bit of the filter's maths, the same as nudging one coefficient by its smallest step.
@@ -2135,6 +2200,7 @@ The additions described here were designed by [thisisbribery](https://github.com
 - **BROPHET's** oscillators, poly mod, mixer and filter are ported from [Pro-54](https://github.com/cmajor-lang/cmajor/tree/main/examples/patches/Pro54) by Cmajor Software (GPL-3.0), which opened up Native Instruments' Pro-53; its copyright and licence notice are kept in the source. The 512 programs come from the preset bank Pro-54 ships, converted for the Deluge. The Deluge integration, controls, drive and the 24 BRIB presets were made for this build.
 - **BRUNO106's** DCO, IR3109 filter, HPF with bass boost and BBD chorus are ported from [Ultramaster KR-106](https://github.com/kayrockscreenprinting/ultramaster_kr106) by Karl LaRocca (GPL-3.0); its copyright and licence notice are kept in the source. The filter's stages run without their per-stage saturation, and the chorus leaves out KR-106's modelled noise, clicks and hum. The Deluge integration, controls, BRUNO CHORUS as a Mod FX type and 13 of the presets were made for this build; the other 199 are converted from the preset data KR-106 ships (its factory bank and David Churcher's patch library), under the same GPL-3.0.
 - **BROOG's** oscillators, mixer, noise, modulation depths and ladder filter follow the laws of [CA-72](https://github.com/idlefoundry/ca-72) by Idle Foundry Ltd. (GPL-3.0-or-later): the light voice its authors fitted to their circuit model of the Minimoog Model D. The waveform shapes, levels, ranges, frequency dials, mixer law, noise bands, modulation depths and the filter's emphasis, corner, passband, ring level and input stage are CA-72's; the one-sample ladder solve, the Deluge integration, the controls, the Bribe mods (sync, FM 3>1, slop), the companion panel and the 22 presets were made for this build.
+- **USB audio** is the community firmware's, written by [m-m-adams](https://github.com/m-m-adams) ([#5055](https://github.com/SynthstromAudible/DelugeFirmware/pull/5055), [#5061](https://github.com/SynthstromAudible/DelugeFirmware/pull/5061), [#5185](https://github.com/SynthstromAudible/DelugeFirmware/pull/5185)) and merged after v1.3.0; this build brings it in ahead of a community release. The multitrack mode is [USB Multitrack Audio 2.0](https://github.com/sticknobills/DelugeFirmware/releases/tag/USB-Multitrack-Audio) by [sticknobills](https://github.com/sticknobills). Both keep their own commits, under their names, in the [source](https://github.com/thisisbribery/DelugeFirmware/commits/bribes-v1.55). The SEND and MAIN menu, the companion's USB block and the interrupt register fix were made for this build.
 - **Master clip** and **SHIFT** are ported from KALI SMASH, my own firmware for the dsp.coffee Kali, and relicensed under GPL-3.0 for this build: the clip curves from its SQUASH section, run here at twice the sample rate, and the frequency shifter from its MOTION section, rebuilt for 44.1 kHz. Its Hilbert pair is Olli Niemitalo's published allpass design. The limiter, the click-free switching and the Deluge integration were made for this build.
 - **VOID** is ported from one mode of David Braun's six-mode delay-reverb model in the [Faust libraries](https://github.com/grame-cncm/faustlibraries) (reverbs.lib, MIT licence), with its licence notice kept in the source, rewritten in C++ to run in blocks on the Deluge's processor. The damping inside the loop, the controls and the Deluge integration were made for this build.
 - **The stutter modes'** micro-loop engine is Seal Microloops from Seal Eggs, my own firmware for the Sealegs, relicensed under GPL-3.0 for this build. Running it on the Deluge's stutter knob, its memory and MIX were made for this build.
