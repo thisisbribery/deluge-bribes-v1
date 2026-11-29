@@ -55,7 +55,7 @@ KIND_NAMES = {
     5: "Cyc kick", 6: "Cyc snare", 7: "Cyc metal", 8: "Cyc perc", 9: "Cyc tone", 10: "Cyc chord",
     11: "Vtg snare", 12: "Clap", 13: "GIN", 14: "ULTRAKIK", 15: "BRINGS", 16: "BROPHET", 17: "BRUNO106",
     18: "TRIBE kick", 19: "TRIBE snare", 20: "TRIBE clap", 21: "TRIBE tom", 22: "TRIBE rim", 23: "TRIBE hat",
-    24: "TRIBE cymbal", 25: "TRIBE cowbell",
+    24: "TRIBE cymbal", 25: "TRIBE cowbell", 26: "BROOG",
     40: "Sample", 41: "Subtractive", 42: "FM", 43: "Ringmod", 44: "303",
 }
 
