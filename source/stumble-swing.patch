@@ -502,7 +502,7 @@ index 3add2abba..471403ac8 100644
          /* Branch descriptor type */
          switch (table[ofdsc + 1])
 diff --git a/src/definitions_cxx.hpp b/src/definitions_cxx.hpp
-index 0c5a8e055..8c381413e 100644
+index 0c5a8e055..3212e7856 100644
 --- a/src/definitions_cxx.hpp
 +++ b/src/definitions_cxx.hpp
 @@ -365,6 +365,7 @@ enum class OscType : uint8_t {
@@ -560,8 +560,25 @@ index 0c5a8e055..8c381413e 100644
  enum class ActionResult {
  	DEALT_WITH,
  	NOT_DEALT_WITH,
+@@ -1122,11 +1136,13 @@ enum class LaunchStyle { DEFAULT, FILL, ONCE };
+ enum class StartupSongMode { BLANK, TEMPLATE, LASTOPENED, LASTSAVED };
+ constexpr auto kNumStartupSongMode = util::to_underlying(StartupSongMode::LASTSAVED) + 1;
+ 
+-/// @brief What the screensaver shows once the idle timeout expires. OLED only.
++/// @brief What the screensaver shows once the idle timeout expires. BLANK, STARSCAPE and DELUGE are OLED only; SMILEY
++///        (Bribeluge's pink smiley on the pads, while stopped) works on both, and is what a 7SEG unit shows for any
++///        mode but OFF.
+ ///
+ /// @note Persisted to flash by value, so the order is fixed.
+-enum class ScreensaverMode : uint8_t { OFF, BLANK, STARSCAPE, DELUGE };
+-constexpr auto kNumScreensaverModes = util::to_underlying(ScreensaverMode::DELUGE) + 1;
++enum class ScreensaverMode : uint8_t { OFF, BLANK, STARSCAPE, DELUGE, SMILEY };
++constexpr auto kNumScreensaverModes = util::to_underlying(ScreensaverMode::SMILEY) + 1;
+ 
+ /// @brief The shipped screensaver settings.
+ ///
 diff --git a/src/deluge/deluge.cpp b/src/deluge/deluge.cpp
-index d0679c838..98d2a1c83 100644
+index d0679c838..c0f9f56d9 100644
 --- a/src/deluge/deluge.cpp
 +++ b/src/deluge/deluge.cpp
 @@ -20,6 +20,7 @@
@@ -572,7 +589,15 @@ index d0679c838..98d2a1c83 100644
  #include "gui/ui/audio_recorder.h"
  #include "gui/ui/browser/browser.h"
  #include "gui/ui/keyboard/keyboard_screen.h"
-@@ -142,8 +143,9 @@ void inputRoutine() {
+@@ -45,6 +46,7 @@
+ #include "hid/encoders.h"
+ #include "hid/led/indicator_leds.h"
+ #include "hid/led/pad_leds.h"
++#include "hid/led/pad_smiley.h"
+ #include "hid/matrix/matrix_driver.h"
+ #include "io/debug/log.h"
+ #include "io/midi/midi_device_manager.h"
+@@ -142,8 +144,9 @@ void inputRoutine() {
  	bool speakerOn = (!AudioEngine::headphonesPluggedIn && !outputPluggedInR && !outputPluggedInL);
  	setOutputState(SPEAKER_ENABLE.port, SPEAKER_ENABLE.pin, speakerOn);
  
@@ -584,6 +609,64 @@ index d0679c838..98d2a1c83 100644
  
  	bool lineInNow = readInput(LINE_IN_DETECT.port, LINE_IN_DETECT.pin) != 0u;
  	if (lineInNow != AudioEngine::lineInPluggedIn) {
+@@ -274,14 +277,20 @@ bool readButtonsAndPads() {
+ 
+ 		if (value < PIC::kPadAndButtonMessagesEnd) {
+ 
+-			// Any pad or button edge counts as activity, press or release alike.
+-			deluge::hid::display::Screensaver::noteActivity();
+-
+ 			int32_t thisPadPressIsOn = nextPadPressIsOn;
+ 			nextPadPressIsOn = USE_DEFAULT_VELOCITY;
+ 
+-			ActionResult result;
+-			if (Pad::isPad(util::to_underlying(value))) {
++			// The pad smiley takes the press that stops it, and that press's release
++			const bool takenBySmiley = deluge::hid::pad_smiley::takeInput(thisPadPressIsOn != 0);
++
++			// Any pad or button edge counts as activity, press or release alike.
++			deluge::hid::display::Screensaver::noteActivity();
++
++			ActionResult result = ActionResult::DEALT_WITH;
++			if (takenBySmiley) {
++				// It only stopped the smiley
++			}
++			else if (Pad::isPad(util::to_underlying(value))) {
+ 				auto p = Pad(util::to_underlying(value));
+ 				/* while this function takes an int32_t for velocity, 255 indicates to the downstream audition pad
+ 				 * function that it should use the default velocity for the instrument
+@@ -321,6 +330,7 @@ bool readButtonsAndPads() {
+ 			}
+ 			matrixDriver.noPressesHappening(sdRoutineLock);
+ 			Buttons::noPressesHappening(sdRoutineLock);
++			deluge::hid::pad_smiley::noPressesHappening();
+ 		}
+ 		else if (util::to_underlying(value) == oledWaitingForMessage && deluge::hid::display::have_oled_screen) {
+ 			oledAcknowledgementReceived(util::to_underlying(value));
+@@ -843,6 +853,10 @@ extern "C" int32_t deluge_main(void) {
+ 	midiFollow.readDefaultsFromFile();
+ 	PadLEDs::setBrightnessLevel(FlashStorage::defaultPadBrightness);
+ 	setupBlankSong(); // we always need to do this
++	// Bribeluge's smiley forms and explodes on the pads while the startup song loads. Any button skips it.
++	if (runtimeFeatureSettings.isOn(RuntimeFeatureSettingType::BootAnimation)) {
++		deluge::hid::pad_smiley::startBoot();
++	}
+ 	addConditionalTask(setupStartupSong, 100, isCardReady, "load startup song", RESOURCE_SD | RESOURCE_SD_ROUTINE);
+ 
+ #ifdef TEST_VECTOR
+@@ -915,10 +929,8 @@ extern "C" int32_t deluge_main(void) {
+ 	L2CacheUnlockData();
+ 	sdRoutineLock = false; // Allow SD routine to start happening
+ 
+-	// Settings have been read and the UI is up: start the idle countdown.
+-	if (hid::display::have_oled_screen) {
+-		deluge::hid::display::Screensaver::settingsChanged();
+-	}
++	// Settings have been read and the UI is up: start the idle countdown. 7SEG units too, for the pad smiley.
++	deluge::hid::display::Screensaver::settingsChanged();
+ 
+ #ifdef USE_TASK_MANAGER
+ 	registerTasks();
 diff --git a/src/deluge/drivers/usb/usb_audio.cpp b/src/deluge/drivers/usb/usb_audio.cpp
 new file mode 100644
 index 000000000..2e4707f79
@@ -2486,18 +2569,19 @@ index 000000000..3dc0c110b
 +
 +} // namespace deluge::dsp
 diff --git a/src/deluge/dsp/delay/delay.cpp b/src/deluge/dsp/delay/delay.cpp
-index 43df3735d..67d5452c6 100644
+index 43df3735d..fc73c1819 100644
 --- a/src/deluge/dsp/delay/delay.cpp
 +++ b/src/deluge/dsp/delay/delay.cpp
-@@ -23,6 +23,7 @@
+@@ -23,6 +23,8 @@
  #include "memory/general_memory_allocator.h"
  #include "model/sync.h"
  #include "processing/engines/audio_engine.h"
++#include <algorithm>
 +#include <cmath>
  #include <cstdlib>
  #include <ranges>
  
-@@ -95,7 +96,8 @@ void Delay::setupWorkingState(Delay::State& workingState, uint32_t timePerIntern
+@@ -95,7 +97,8 @@ void Delay::setupWorkingState(Delay::State& workingState, uint32_t timePerIntern
  	// Set some stuff up that we need before we make some decisions
  	// BUG: we want to be able to reduce the 256 to 1, but for some reason, the
  	// patching engine spits out 112 even when this should be 0...
@@ -2507,10 +2591,39 @@ index 43df3735d..67d5452c6 100644
  
  	if (mightDoDelay) {
  
-@@ -222,6 +224,30 @@ void Delay::initializeSecondaryBuffer(int32_t newNativeRate, bool makeNativeRate
+@@ -200,6 +203,7 @@ void Delay::discardBuffers() {
+ 	secondaryBuffer.discard();
+ 	prevFeedback = 0;
+ 	repeatsUntilAbandon = 0;
++	limitEnv = 0.f;
+ }
+ 
+ void Delay::initializeSecondaryBuffer(int32_t newNativeRate, bool makeNativeRatePreciseRelativeToOtherBuffer) {
+@@ -222,6 +226,51 @@ void Delay::initializeSecondaryBuffer(int32_t newNativeRate, bool makeNativeRate
  	sizeLeftUntilBufferSwap = secondaryBuffer.size() + 5;
  }
  
++void Delay::limitFeedback(std::span<StereoSample> samples) {
++	// 12 dB under where the repeats used to clip (the level stage saturates at 2^30), so self-oscillation settles at
++	// a usable level instead of a full-scale square
++	constexpr float kCeiling = 268435456.f;
++	// Lets go over about a quarter of a second, so a held oscillation sits at a steady gain without pumping
++	constexpr float kRelease = 0.99990930f;
++	float env = limitEnv;
++	for (StereoSample& sample : samples) {
++		const float l = static_cast<float>(sample.l);
++		const float r = static_cast<float>(sample.r);
++		const float peak = std::max(std::abs(l), std::abs(r));
++		env = (peak > env) ? peak : env * kRelease;
++		if (env > kCeiling) {
++			const float gain = kCeiling / env;
++			sample.l = static_cast<int32_t>(l * gain);
++			sample.r = static_cast<int32_t>(r * gain);
++		}
++	}
++	limitEnv = env;
++}
++
 +// DJ-style one-pole filter. From the centre out, the lowpass sweeps down from 20 kHz to 150 Hz and the highpass up
 +// from 20 Hz to 5 kHz.
 +void Delay::applyTone(std::span<StereoSample> samples, int32_t tone) {
@@ -2538,7 +2651,7 @@ index 43df3735d..67d5452c6 100644
  void Delay::process(std::span<StereoSample> buffer, const State& delayWorkingState) {
  	if (!delayWorkingState.doDelay) {
  		return;
-@@ -328,55 +354,88 @@ void Delay::process(std::span<StereoSample> buffer, const State& delayWorkingSta
+@@ -328,55 +377,92 @@ void Delay::process(std::span<StereoSample> buffer, const State& delayWorkingSta
  	}
  
  	if (analog) {
@@ -2644,6 +2757,10 @@ index 43df3735d..67d5452c6 100644
 +
 +	applyLevel(working_buffer, delayWorkingState.delayFeedbackAmount);
 +	applyHPF(working_buffer, postLPFL, postLPFR);
++	// Repeats past unity feedback grow until they clip. The limiter holds them at a ceiling instead, so the delay can
++	// self-oscillate without running away in level; repeats under it pass untouched. What's heard (when the wet level
++	// isn't split off) and what's fed back both come from here.
++	limitFeedback(working_buffer);
  
 -		int32_t distanceToGoR = sample.r - postLPFR;
 -		postLPFR += distanceToGoR >> 11;
@@ -2663,7 +2780,7 @@ index 43df3735d..67d5452c6 100644
  		StereoSample current = input;
  
  		// Feedback calculation, and combination with input
-@@ -389,7 +448,7 @@ void Delay::process(std::span<StereoSample> buffer, const State& delayWorkingSta
+@@ -389,7 +475,7 @@ void Delay::process(std::span<StereoSample> buffer, const State& delayWorkingSta
  		}
  
  		// Output
@@ -2673,7 +2790,7 @@ index 43df3735d..67d5452c6 100644
  
  	// And actually feedback being applied back into the actual delay primary buffer...
 diff --git a/src/deluge/dsp/delay/delay.h b/src/deluge/dsp/delay/delay.h
-index 66fd217ba..2bcac1cb0 100644
+index 66fd217ba..6b580879f 100644
 --- a/src/deluge/dsp/delay/delay.h
 +++ b/src/deluge/dsp/delay/delay.h
 @@ -30,7 +30,13 @@ public:
@@ -2690,7 +2807,7 @@ index 66fd217ba..2bcac1cb0 100644
  		int32_t analog_saturation = 8;
  	};
  
-@@ -75,6 +81,12 @@ public:
+@@ -75,6 +81,14 @@ public:
  
  	int32_t postLPFL;
  	int32_t postLPFR;
@@ -2700,14 +2817,17 @@ index 66fd217ba..2bcac1cb0 100644
 +	// One-pole state for the tone filter
 +	int32_t toneL = 0;
 +	int32_t toneR = 0;
++	// Peak envelope of the fed back repeats, for the feedback limiter
++	float limitEnv = 0.f;
  
  	int32_t prevFeedback = 0;
  
-@@ -84,5 +96,6 @@ public:
+@@ -84,5 +98,7 @@ public:
  
  private:
  	void prepareToBeginWriting();
 +	void applyTone(std::span<StereoSample> samples, int32_t tone);
++	void limitFeedback(std::span<StereoSample> samples);
  	[[nodiscard]] constexpr int32_t getAmountToWriteBeforeReadingBegins() const { return secondaryBuffer.size(); }
  };
 diff --git a/src/deluge/dsp/drum_synth/broog.cpp b/src/deluge/dsp/drum_synth/broog.cpp
@@ -6467,10 +6587,10 @@ index 000000000..245b810c1
 +} // namespace deluge::dsp::drum_synth::cyc
 diff --git a/src/deluge/dsp/drum_synth/drum_synth.cpp b/src/deluge/dsp/drum_synth/drum_synth.cpp
 new file mode 100644
-index 000000000..b5b45a60f
+index 000000000..06b6bbe50
 --- /dev/null
 +++ b/src/deluge/dsp/drum_synth/drum_synth.cpp
-@@ -0,0 +1,2301 @@
+@@ -0,0 +1,2307 @@
 +/*
 + * Drum synth voices for the Deluge, ported from the drum, snare, cymbal and hi-hat voices of the LXR-02 firmware.
 + *
@@ -7800,6 +7920,12 @@ index 000000000..b5b45a60f
 +		renderRings(settingsFrom_, controls, buffer, numSamples, basePhaseIncrement, amplitude, amplitudeIncrement);
 +		return;
 +	}
++	// Every drum engine below writes q30 at unity amplitude, 12 dB under a sample row at the same volume (VoiceSample
++	// shifts a sample's amplitude up 3 bits; q30 here plus the << 2 at the end comes to 2 bits less than that). Up 2
++	// bits, so a drum synth kit hits as hard as a factory sample kit. The amplitude comes in under 2^27, so it stays
++	// under 2^29 and every engine's multiply keeps its headroom. The synth engines above are left as they were.
++	amplitude <<= 2;
++	amplitudeIncrement <<= 2;
 +	if (isTribe(settings_.engine)) {
 +		if (!tribeReady_) {
 +			xia_.tribe.reset();
@@ -26787,7 +26913,7 @@ index 000000000..2ddbac357
 +extern SynthCategoryMenu synthCategoryMenu;
 +} // namespace deluge::gui::context_menu
 diff --git a/src/deluge/gui/l10n/english.json b/src/deluge/gui/l10n/english.json
-index 683a26648..bbdc823a8 100644
+index 683a26648..4dc53da0f 100644
 --- a/src/deluge/gui/l10n/english.json
 +++ b/src/deluge/gui/l10n/english.json
 @@ -47,6 +47,8 @@
@@ -27123,7 +27249,7 @@ index 683a26648..bbdc823a8 100644
      "STRING_FOR_MOD_MATRIX": "Mod matrix",
      "STRING_FOR_CHECKSUM_FAIL": "Checksum fail",
      "STRING_FOR_WRONG_SIZE": "Wrong size?",
-@@ -997,9 +1260,212 @@
+@@ -997,9 +1260,214 @@
      "STRING_FOR_DEFAULT_CLIP_TYPE": "Clip Type",
      "STRING_FOR_DEFAULT_NEW_CLIP_TYPE": "New Clip Type",
      "STRING_FOR_DEFAULT_USE_LAST_CLIP_TYPE": "Use Last Clip Type",
@@ -27145,6 +27271,8 @@ index 683a26648..bbdc823a8 100644
 +    "STRING_FOR_CV2_LOCK": "Lock (semitones)",
 +    "STRING_FOR_COMMUNITY_FEATURE_ELEKTRON_LOCKS": "Elektron P-locks",
 +    "STRING_FOR_COMMUNITY_FEATURE_SEVEN_SEG_TEXT": "7SEG text",
++    "STRING_FOR_COMMUNITY_FEATURE_BOOT_ANIMATION": "Boot smiley",
++    "STRING_FOR_SCREENSAVER_MODE_SMILEY": "Smiley",
 +    "STRING_FOR_MIDI_ECHO": "Echo input",
 +    "STRING_FOR_MIDI_ECHO_REC": "Off while recording",
 +    "STRING_FOR_MIDI_LOOP_TRACK": "Loop track",
@@ -27401,7 +27529,7 @@ index 000000000..87187d520
 +
 +} // namespace deluge::l10n
 diff --git a/src/deluge/gui/l10n/g_english.cpp b/src/deluge/gui/l10n/g_english.cpp
-index 0032e81ac..812a5d0be 100644
+index 0032e81ac..ee649c6ed 100644
 --- a/src/deluge/gui/l10n/g_english.cpp
 +++ b/src/deluge/gui/l10n/g_english.cpp
 @@ -60,6 +60,8 @@ PLACE_SDRAM_DATA Language english{
@@ -27737,7 +27865,7 @@ index 0032e81ac..812a5d0be 100644
          {STRING_FOR_MOD_MATRIX, "Mod matrix"},
          {STRING_FOR_CHECKSUM_FAIL, "Checksum fail"},
          {STRING_FOR_WRONG_SIZE, "Wrong size?"},
-@@ -1010,10 +1273,213 @@ PLACE_SDRAM_DATA Language english{
+@@ -1010,10 +1273,215 @@ PLACE_SDRAM_DATA Language english{
          {STRING_FOR_DEFAULT_CLIP_TYPE, "Clip Type"},
          {STRING_FOR_DEFAULT_NEW_CLIP_TYPE, "New Clip Type"},
          {STRING_FOR_DEFAULT_USE_LAST_CLIP_TYPE, "Use Last Clip Type"},
@@ -27758,6 +27886,8 @@ index 0032e81ac..812a5d0be 100644
 +        {STRING_FOR_CV2_LOCK, "Lock (semitones)"},
 +        {STRING_FOR_COMMUNITY_FEATURE_ELEKTRON_LOCKS, "Elektron P-locks"},
 +        {STRING_FOR_COMMUNITY_FEATURE_SEVEN_SEG_TEXT, "7SEG text"},
++        {STRING_FOR_COMMUNITY_FEATURE_BOOT_ANIMATION, "Boot smiley"},
++        {STRING_FOR_SCREENSAVER_MODE_SMILEY, "Smiley"},
 +        {STRING_FOR_MIDI_ECHO, "Echo input"},
 +        {STRING_FOR_MIDI_ECHO_REC, "Off while recording"},
 +        {STRING_FOR_MIDI_LOOP_TRACK, "Loop track"},
@@ -27952,7 +28082,7 @@ index 0032e81ac..812a5d0be 100644
  };
  } // namespace deluge::l10n::built_in
 diff --git a/src/deluge/gui/l10n/g_seven_segment.cpp b/src/deluge/gui/l10n/g_seven_segment.cpp
-index 2024bd2f7..4d8d74881 100644
+index 2024bd2f7..d51fe7f59 100644
 --- a/src/deluge/gui/l10n/g_seven_segment.cpp
 +++ b/src/deluge/gui/l10n/g_seven_segment.cpp
 @@ -67,6 +67,30 @@ PLACE_SDRAM_DATA Language seven_segment{
@@ -28246,7 +28376,7 @@ index 2024bd2f7..4d8d74881 100644
          {STRING_FOR_LOOP_TOO_SHORT, "CANT"},
          {STRING_FOR_LOOP_HALVED, "HALF"},
          {STRING_FOR_LOOP_TOO_LONG, "CANT"},
-@@ -563,8 +819,211 @@ PLACE_SDRAM_DATA Language seven_segment{
+@@ -563,8 +819,216 @@ PLACE_SDRAM_DATA Language seven_segment{
          {STRING_FOR_NOTE_ROW_EDITOR_FILL, "FILL"},
          {STRING_FOR_DEFAULT_NEW_CLIP_TYPE, "TYPE"},
          {STRING_FOR_DEFAULT_USE_LAST_CLIP_TYPE, "LAST"},
@@ -28265,6 +28395,11 @@ index 2024bd2f7..4d8d74881 100644
 +        {STRING_FOR_CV2_LOCK, "LOCK"},
 +        {STRING_FOR_COMMUNITY_FEATURE_ELEKTRON_LOCKS, "ELEK"},
 +        {STRING_FOR_COMMUNITY_FEATURE_SEVEN_SEG_TEXT, "TEXT"},
++        {STRING_FOR_COMMUNITY_FEATURE_BOOT_ANIMATION, "BOOT"},
++        {STRING_FOR_SCREENSAVER_MODE_SMILEY, "SMLY"},
++        {STRING_FOR_SCREENSAVER, "SAVR"},
++        {STRING_FOR_SCREENSAVER_MODE, "MODE"},
++        {STRING_FOR_SCREENSAVER_TIMEOUT, "TIME"},
 +        {STRING_FOR_MIDI_ECHO, "ECHO"},
 +        {STRING_FOR_MIDI_ECHO_REC, "REC"},
 +        {STRING_FOR_MIDI_LOOP_TRACK, "LOOP"},
@@ -28554,7 +28689,7 @@ index 63586cdc2..9963afd88 100644
 +int32_t recentLookupByContent(std::string_view text, size_t depth = 16);
  } // namespace deluge::l10n
 diff --git a/src/deluge/gui/l10n/seven_segment.json b/src/deluge/gui/l10n/seven_segment.json
-index bc5dd6c8c..823293565 100644
+index bc5dd6c8c..bef00fa54 100644
 --- a/src/deluge/gui/l10n/seven_segment.json
 +++ b/src/deluge/gui/l10n/seven_segment.json
 @@ -59,6 +59,30 @@
@@ -28861,7 +28996,7 @@ index bc5dd6c8c..823293565 100644
  
          "STRING_FOR_LOOP_TOO_SHORT": "CANT",
          "STRING_FOR_LOOP_HALVED": "HALF",
-@@ -605,9 +874,212 @@
+@@ -605,9 +874,217 @@
  
          "STRING_FOR_DEFAULT_NEW_CLIP_TYPE": "TYPE",
          "STRING_FOR_DEFAULT_USE_LAST_CLIP_TYPE": "LAST",
@@ -28883,6 +29018,11 @@ index bc5dd6c8c..823293565 100644
 +        "STRING_FOR_CV2_LOCK": "LOCK",
 +        "STRING_FOR_COMMUNITY_FEATURE_ELEKTRON_LOCKS": "ELEK",
 +        "STRING_FOR_COMMUNITY_FEATURE_SEVEN_SEG_TEXT": "TEXT",
++        "STRING_FOR_COMMUNITY_FEATURE_BOOT_ANIMATION": "BOOT",
++        "STRING_FOR_SCREENSAVER_MODE_SMILEY": "SMLY",
++        "STRING_FOR_SCREENSAVER": "SAVR",
++        "STRING_FOR_SCREENSAVER_MODE": "MODE",
++        "STRING_FOR_SCREENSAVER_TIMEOUT": "TIME",
 +        "STRING_FOR_MIDI_ECHO": "ECHO",
 +        "STRING_FOR_MIDI_ECHO_REC": "REC",
 +        "STRING_FOR_MIDI_LOOP_TRACK": "LOOP",
@@ -29076,7 +29216,7 @@ index bc5dd6c8c..823293565 100644
      }
  }
 diff --git a/src/deluge/gui/l10n/strings.h b/src/deluge/gui/l10n/strings.h
-index 2039f041f..63abcc134 100644
+index 2039f041f..dd0ed3d95 100644
 --- a/src/deluge/gui/l10n/strings.h
 +++ b/src/deluge/gui/l10n/strings.h
 @@ -64,6 +64,8 @@ enum class String : size_t {
@@ -29421,7 +29561,7 @@ index 2039f041f..63abcc134 100644
  
  	// string for favourites feature
  	STRING_FOR_FAVOURITES_EMPTY,
-@@ -1145,6 +1410,210 @@ enum class String : size_t {
+@@ -1145,6 +1410,212 @@ enum class String : size_t {
  
  	STRING_FOR_CHORD_KEYBOARD_MODE_ROW,
  	STRING_FOR_CHORD_KEYBOARD_MODE_COLUMN,
@@ -29436,6 +29576,8 @@ index 2039f041f..63abcc134 100644
 +	STRING_FOR_CV2_LOCK,
 +	STRING_FOR_COMMUNITY_FEATURE_ELEKTRON_LOCKS,
 +	STRING_FOR_COMMUNITY_FEATURE_SEVEN_SEG_TEXT,
++	STRING_FOR_COMMUNITY_FEATURE_BOOT_ANIMATION,
++	STRING_FOR_SCREENSAVER_MODE_SMILEY,
 +	STRING_FOR_MIDI_ECHO,
 +	STRING_FOR_MIDI_ECHO_REC,
 +	STRING_FOR_MIDI_LOOP_TRACK,
@@ -29904,6 +30046,87 @@ index 000000000..464e22253
 +};
 +
 +} // namespace deluge::gui::menu_item::cv
+diff --git a/src/deluge/gui/menu_item/defaults/screensaver.h b/src/deluge/gui/menu_item/defaults/screensaver.h
+index f61439bb5..c312b25c9 100644
+--- a/src/deluge/gui/menu_item/defaults/screensaver.h
++++ b/src/deluge/gui/menu_item/defaults/screensaver.h
+@@ -28,28 +28,46 @@
+ 
+ namespace deluge::gui::menu_item::defaults {
+ 
+-/// @brief Picks what the screensaver shows: off, blank, the starscape, or the rain.
++/// @brief Picks what the screensaver shows: off, blank, the starscape, the rain, or the pad smiley.
++///
++/// On 7SEG only OFF and SMILEY mean anything, so it offers just those two; any other saved mode shows as SMILEY there
++/// (Screensaver treats it as SMILEY on 7SEG too).
+ ///
+ /// @note Suffixed ...Menu to avoid colliding with the global ScreensaverMode enum.
+ class ScreensaverModeMenu final : public Selection {
+ public:
+ 	using Selection::Selection;
+-	void readCurrentValue() override { this->setValue(FlashStorage::screensaverMode); }
++	void readCurrentValue() override {
++		if (display->haveOLED()) {
++			this->setValue(FlashStorage::screensaverMode);
++		}
++		else {
++			this->setValue(FlashStorage::screensaverMode == ::ScreensaverMode::OFF ? 0 : 1);
++		}
++	}
+ 	void writeCurrentValue() override {
+-		FlashStorage::screensaverMode = this->getValue<::ScreensaverMode>();
++		if (display->haveOLED()) {
++			FlashStorage::screensaverMode = this->getValue<::ScreensaverMode>();
++		}
++		else {
++			FlashStorage::screensaverMode =
++			    (this->getValue() == 0) ? ::ScreensaverMode::OFF : ::ScreensaverMode::SMILEY;
++		}
+ 		hid::display::Screensaver::settingsChanged();
+ 	}
+-	/// @warning The returned strings must stay in ScreensaverMode enum order (OFF, BLANK, STARSCAPE, DELUGE):
+-	///          Selection maps the chosen option's index directly onto the enum value.
++	/// @warning On OLED the returned strings must stay in ScreensaverMode enum order (OFF, BLANK, STARSCAPE, DELUGE,
++	///          SMILEY): Selection maps the chosen option's index directly onto the enum value.
+ 	deluge::vector<std::string_view> getOptions(OptType optType) override {
+ 		(void)optType;
++		if (!display->haveOLED()) {
++			return {l10n::getView(l10n::String::STRING_FOR_OFF),
++			        l10n::getView(l10n::String::STRING_FOR_SCREENSAVER_MODE_SMILEY)};
++		}
+ 		return {l10n::getView(l10n::String::STRING_FOR_OFF),
+ 		        l10n::getView(l10n::String::STRING_FOR_SCREENSAVER_MODE_BLANK),
+ 		        l10n::getView(l10n::String::STRING_FOR_SCREENSAVER_MODE_STARSCAPE),
+-		        l10n::getView(l10n::String::STRING_FOR_SCREENSAVER_MODE_DELUGE)};
+-	}
+-	bool isRelevant(ModControllableAudio* modControllable, int32_t whichThing) const override {
+-		return display->haveOLED();
++		        l10n::getView(l10n::String::STRING_FOR_SCREENSAVER_MODE_DELUGE),
++		        l10n::getView(l10n::String::STRING_FOR_SCREENSAVER_MODE_SMILEY)};
+ 	}
+ };
+ 
+@@ -65,19 +83,12 @@ public:
+ 		hid::display::Screensaver::settingsChanged();
+ 	}
+ 	const char* getUnit() override { return " MIN"; }
+-	bool isRelevant(ModControllableAudio* modControllable, int32_t whichThing) const override {
+-		return display->haveOLED();
+-	}
+ };
+ 
+-/// @brief Holds the screensaver settings, and hides the whole submenu on 7SEG units rather than
+-///        showing an empty one.
++/// @brief Holds the screensaver settings. Shown on 7SEG too, for the pad smiley.
+ class ScreensaverSubmenu final : public Submenu {
+ public:
+ 	using Submenu::Submenu;
+-	bool isRelevant(ModControllableAudio* modControllable, int32_t whichThing) const override {
+-		return display->haveOLED();
+-	}
+ };
+ 
+ } // namespace deluge::gui::menu_item::defaults
 diff --git a/src/deluge/gui/menu_item/defaults/ui/clip_type/default_instrument.h b/src/deluge/gui/menu_item/defaults/ui/clip_type/default_instrument.h
 new file mode 100644
 index 000000000..f3d020895
@@ -32853,7 +33076,7 @@ index 3b8a35e2b..3c3a8efad 100644
  		default:
  			return l10n::getView(this->name);
 diff --git a/src/deluge/gui/menu_item/runtime_feature/settings.cpp b/src/deluge/gui/menu_item/runtime_feature/settings.cpp
-index 5fe8738f7..b796397cf 100644
+index 5fe8738f7..7e43d623f 100644
 --- a/src/deluge/gui/menu_item/runtime_feature/settings.cpp
 +++ b/src/deluge/gui/menu_item/runtime_feature/settings.cpp
 @@ -36,6 +36,13 @@ public:
@@ -32881,19 +33104,21 @@ index 5fe8738f7..b796397cf 100644
  DevSysexSetting menuDevSysexAllowed(RuntimeFeatureSettingType::DevSysexAllowed);
  SettingToggle menuHighlightIncomingNotes(RuntimeFeatureSettingType::HighlightIncomingNotes);
  SettingToggle menuDisplayNornsLayout(RuntimeFeatureSettingType::DisplayNornsLayout);
-@@ -63,6 +74,7 @@ ShiftIsSticky menuShiftIsSticky{};
+@@ -63,6 +74,8 @@ ShiftIsSticky menuShiftIsSticky{};
  SettingToggle menuLightShiftLed(RuntimeFeatureSettingType::LightShiftLed);
  SettingToggle menuEnableDX7Engine(RuntimeFeatureSettingType::EnableDX7Engine);
  EmulatedDisplay menuEmulatedDisplay{};
 +SevenSegOnlySetting menuSevenSegText(RuntimeFeatureSettingType::SevenSegText);
++SettingToggle menuBootAnimation(RuntimeFeatureSettingType::BootAnimation);
  SettingToggle menuEnableKeyboardViewSidebarMenuExit(RuntimeFeatureSettingType::EnableKeyboardViewSidebarMenuExit);
  SettingToggle menuEnableLaunchEventPlayhead(RuntimeFeatureSettingType::EnableLaunchEventPlayhead);
  SettingToggle menuDisplayChordLayout(RuntimeFeatureSettingType::DisplayChordKeyboard);
-@@ -90,12 +102,17 @@ std::array<MenuItem*, RuntimeFeatureSettingType::MaxElement - kNonTopLevelSettin
+@@ -90,12 +103,18 @@ std::array<MenuItem*, RuntimeFeatureSettingType::MaxElement - kNonTopLevelSettin
      &menuLightShiftLed,
      &menuEnableDX7Engine,
      &menuEmulatedDisplay,
 +    &menuSevenSegText,
++    &menuBootAnimation,
      &menuEnableKeyboardViewSidebarMenuExit,
      &menuEnableLaunchEventPlayhead,
      &menuDisplayChordLayout,
@@ -37422,10 +37647,18 @@ index 68735d042..2c7f6ebe5 100644
  	MenuItem* getCurrentMenuItem();
  	bool inSettingsMenu();
 diff --git a/src/deluge/gui/ui_timer_manager.cpp b/src/deluge/gui/ui_timer_manager.cpp
-index 3122e5db3..b2676b98b 100644
+index 3122e5db3..b0763bfeb 100644
 --- a/src/deluge/gui/ui_timer_manager.cpp
 +++ b/src/deluge/gui/ui_timer_manager.cpp
-@@ -148,6 +148,10 @@ void UITimerManager::routine() {
+@@ -30,6 +30,7 @@
+ #include "hid/hid_sysex.h"
+ #include "hid/led/indicator_leds.h"
+ #include "hid/led/pad_leds.h"
++#include "hid/led/pad_smiley.h"
+ #include "io/midi/midi_engine.h"
+ #include "io/midi/midi_follow.h"
+ #include "playback/playback_handler.h"
+@@ -148,6 +149,10 @@ void UITimerManager::routine() {
  					instrumentClipView.pulseSelectedNote();
  					break;
  
@@ -37436,7 +37669,22 @@ index 3122e5db3..b2676b98b 100644
  				case TimerName::MATRIX_DRIVER:
  					PadLEDs::timerRoutine();
  					break;
-@@ -253,6 +257,22 @@ void UITimerManager::routine() {
+@@ -244,15 +249,34 @@ void UITimerManager::routine() {
+ 					break;
+ 
+ 				case TimerName::SCREENSAVER:
+-					if (display->haveOLED()) {
+-						deluge::hid::display::Screensaver::timerEvent();
+-					}
++					// It checks the display itself: SMILEY runs on 7SEG too
++					deluge::hid::display::Screensaver::timerEvent();
++					break;
++
++				case TimerName::PAD_SMILEY:
++					deluge::hid::pad_smiley::timerEvent();
+ 					break;
+ 
+ 				case TimerName::SYSEX_DISPLAY:
  					HIDSysex::sendDisplayIfChanged();
  					break;
  
@@ -37460,7 +37708,7 @@ index 3122e5db3..b2676b98b 100644
  				case TimerName::METER_INDICATOR_BLINK: // really nothing for this?
  				case TimerName::NUM_TIMERS:;
 diff --git a/src/deluge/gui/ui_timer_manager.h b/src/deluge/gui/ui_timer_manager.h
-index 214f3a7f3..7d3e6a6aa 100644
+index 214f3a7f3..bdf6cd03a 100644
 --- a/src/deluge/gui/ui_timer_manager.h
 +++ b/src/deluge/gui/ui_timer_manager.h
 @@ -40,6 +40,10 @@ enum class TimerName {
@@ -37474,7 +37722,7 @@ index 214f3a7f3..7d3e6a6aa 100644
  	METER_INDICATOR_BLINK,
  	SEND_MIDI_FEEDBACK_FOR_AUTOMATION,
  	INTERPOLATION_SHORTCUT_BLINK,
-@@ -49,6 +53,8 @@ enum class TimerName {
+@@ -49,8 +53,12 @@ enum class TimerName {
  	MOD_ENCODER_POPUP_FLUSH,
  	SELECTED_CLIP_PULSE,
  	SELECTED_NOTE_PULSE,
@@ -37482,7 +37730,11 @@ index 214f3a7f3..7d3e6a6aa 100644
 +	MOD_BUTTON_BLINK,
  	/// Idle countdown before the screensaver appears, then its frame clock while it shows
  	SCREENSAVER,
++	/// The pad smiley's frame clock (boot animation and the SMILEY screensaver)
++	PAD_SMILEY,
  	/// Total number of timers
+ 	NUM_TIMERS
+ };
 diff --git a/src/deluge/gui/views/arranger_view.cpp b/src/deluge/gui/views/arranger_view.cpp
 index 89c2e7690..8d1ae62d6 100644
 --- a/src/deluge/gui/views/arranger_view.cpp
@@ -40893,6 +41145,57 @@ index 000000000..4bbd4cbd8
 +extern KitPatternMode kitPatternMode;
 +
 +} // namespace deluge::gui::kit_pattern
+diff --git a/src/deluge/gui/views/performance_view.cpp b/src/deluge/gui/views/performance_view.cpp
+index 86f92cc3f..74d54bc2e 100644
+--- a/src/deluge/gui/views/performance_view.cpp
++++ b/src/deluge/gui/views/performance_view.cpp
+@@ -459,10 +459,21 @@ bool PerformanceView::renderSidebar(uint32_t whichRows, RGB image[][kDisplayWidt
+ 	return true;
+ }
+ 
++namespace {
++/// 7SEG: the param whose name was last flashed, so a press flashes the name once and knob turns after it only show
++/// the value
++bool sevenSegNameShown = false;
++params::Kind sevenSegNameKind = params::Kind::NONE;
++int32_t sevenSegNameID = kNoParamID;
++} // namespace
++
+ /// render performance view display on opening
+ ///
+ /// XXX: This should take a canvas and render to it rather than pulling the main image all the time.
+ void PerformanceView::renderViewDisplay() {
++	// Back to the view: the next press flashes its name again
++	sevenSegNameShown = false;
++
+ 	// don't update display if we're in the menu
+ 	if (getCurrentUI() != this) {
+ 		return;
+@@ -627,6 +638,11 @@ void PerformanceView::renderFXDisplay(params::Kind paramKind, int32_t paramID, i
+ 		}
+ 		// 7Seg Display
+ 		else {
++			// Flash the column's name first, so you know what you're holding; the value shows under it
++			const bool announce = !sevenSegNameShown || sevenSegNameKind != paramKind || sevenSegNameID != paramID;
++			sevenSegNameShown = true;
++			sevenSegNameKind = paramKind;
++			sevenSegNameID = paramID;
+ 			if (params::isParamQuantizedStutter(
+ 			        paramKind, paramID, (ModControllableAudio*)view.activeModControllableModelStack.modControllable)) {
+ 				char const* buffer;
+@@ -652,6 +668,12 @@ void PerformanceView::renderFXDisplay(params::Kind paramKind, int32_t paramID, i
+ 				intToString(knobPos, buffer);
+ 				display->setText(buffer, true);
+ 			}
++			if (announce) {
++				display->displayPopup(
++				    getParamDisplayName(paramKind, paramID,
++				                        (ModControllableAudio*)view.activeModControllableModelStack.modControllable),
++				    2);
++			}
+ 		}
+ 	}
+ 
 diff --git a/src/deluge/gui/views/session_view.cpp b/src/deluge/gui/views/session_view.cpp
 index d571c07f2..33f0a4ce3 100644
 --- a/src/deluge/gui/views/session_view.cpp
@@ -41726,6 +42029,144 @@ index 005cba944..504937cce 100644
  		popup.drawChar(':', title_start_x + title_width, title_start_y, kTextSpacingX, kTextSpacingY);
  		popup.drawString(param_value.value().data(), title_start_x + title_width + 8, title_start_y, kTextSpacingX,
  		                 kTextSpacingY);
+diff --git a/src/deluge/hid/display/screensaver.cpp b/src/deluge/hid/display/screensaver.cpp
+index 0261bb9e0..359e4cf76 100644
+--- a/src/deluge/hid/display/screensaver.cpp
++++ b/src/deluge/hid/display/screensaver.cpp
+@@ -20,6 +20,8 @@
+ #include "gui/ui_timer_manager.h"
+ #include "hid/display/display.h"
+ #include "hid/display/oled.h"
++#include "hid/led/pad_smiley.h"
++#include "playback/playback_handler.h"
+ #include "processing/stem_export/stem_export.h"
+ #include "storage/flash_storage.h"
+ 
+@@ -60,6 +62,23 @@ constexpr bool isAnimated(ScreensaverMode mode) {
+ 	return mode == ScreensaverMode::STARSCAPE || mode == ScreensaverMode::DELUGE;
+ }
+ 
++/// @brief The mode in force: a 7SEG unit has only the pad smiley, so any mode but OFF is SMILEY there.
++ScreensaverMode effectiveMode() {
++	const ScreensaverMode mode = FlashStorage::screensaverMode;
++	if (mode == ScreensaverMode::OFF || ::display->haveOLED()) {
++		return mode;
++	}
++	return ScreensaverMode::SMILEY;
++}
++
++/// @brief Hand the panel and pads back.
++void wake() {
++	pad_smiley::stop();
++	if (::display->haveOLED()) {
++		OLED::markChanged();
++	}
++}
++
+ /// @brief Draw a filled square, clipping it to the panel.
+ ///
+ /// @note Rows 0-4 are off-panel, hence the clip at OLED_MAIN_TOPMOST_PIXEL rather than zero.
+@@ -86,10 +105,10 @@ void Screensaver::noteActivity() {
+ 		// The screensaver never writes to `main`, so this doesn't need to restore
+ 		// anything -- it just marks the display dirty so the current `main` content
+ 		// gets pushed again.
+-		OLED::markChanged();
++		wake();
+ 	}
+ 
+-	if (FlashStorage::screensaverMode == ScreensaverMode::OFF || !::display->haveOLED()) {
++	if (effectiveMode() == ScreensaverMode::OFF) {
+ 		return;
+ 	}
+ 
+@@ -99,7 +118,18 @@ void Screensaver::noteActivity() {
+ void Screensaver::timerEvent() {
+ 	// Qualified as ::display: inside namespace deluge::hid::display, unqualified
+ 	// "display" resolves to this very namespace, not the global Display pointer.
+-	if (FlashStorage::screensaverMode == ScreensaverMode::OFF || !::display->haveOLED()) {
++	const ScreensaverMode mode = effectiveMode();
++	if (mode == ScreensaverMode::OFF) {
++		return;
++	}
++
++	// The smiley only plays while stopped: it would hide the pads you're playing to
++	if (mode == ScreensaverMode::SMILEY && playbackHandler.isEitherClockActive()) {
++		if (active_) {
++			active_ = false;
++			wake();
++		}
++		arm();
+ 		return;
+ 	}
+ 
+@@ -112,10 +142,11 @@ void Screensaver::timerEvent() {
+ 	// disable burn-in protection, which is worse than the alternative. The popup itself returns on
+ 	// the first input regardless, and the screensaver only appears after minutes of idle, so the
+ 	// window where it could cover one is short.
+-	if (OLED::isPermanentPopupPresent() || OLED::isWorkingAnimationPresent() || stemExport.processStarted) {
++	if ((::display->haveOLED() && (OLED::isPermanentPopupPresent() || OLED::isWorkingAnimationPresent()))
++	    || stemExport.processStarted) {
+ 		if (active_) {
+ 			active_ = false;
+-			OLED::markChanged();
++			wake();
+ 		}
+ 		arm();
+ 		return;
+@@ -124,20 +155,23 @@ void Screensaver::timerEvent() {
+ 	bool changed = false;
+ 	if (!active_) {
+ 		active_ = true;
+-		switch (FlashStorage::screensaverMode) {
++		switch (mode) {
+ 		case ScreensaverMode::STARSCAPE:
+ 			starfield_.scatter();
+ 			break;
+ 		case ScreensaverMode::DELUGE:
+ 			rainfall_.scatter();
+ 			break;
++		case ScreensaverMode::SMILEY:
++			pad_smiley::startLoop();
++			break;
+ 		default:
+ 			break;
+ 		}
+ 		changed = true;
+ 	}
+ 	else {
+-		switch (FlashStorage::screensaverMode) {
++		switch (mode) {
+ 		case ScreensaverMode::STARSCAPE:
+ 			starfield_.advance();
+ 			changed = true;
+@@ -153,22 +187,21 @@ void Screensaver::timerEvent() {
+ 		}
+ 	}
+ 
+-	if (changed) {
+-		render();
++	if (changed && ::display->haveOLED()) {
++		render(); // SMILEY: the OLED goes blank while the pads play
+ 		OLED::markChanged();
+ 	}
+ 
+-	uiTimerManager.setTimer(TimerName::SCREENSAVER,
+-	                        isAnimated(FlashStorage::screensaverMode) ? kFrameIntervalMS : kInhibitRecheckMS);
++	uiTimerManager.setTimer(TimerName::SCREENSAVER, isAnimated(mode) ? kFrameIntervalMS : kInhibitRecheckMS);
+ }
+ 
+ void Screensaver::settingsChanged() {
+ 	if (active_) {
+ 		active_ = false;
+-		OLED::markChanged();
++		wake();
+ 	}
+ 
+-	if (FlashStorage::screensaverMode == ScreensaverMode::OFF || !::display->haveOLED()) {
++	if (effectiveMode() == ScreensaverMode::OFF) {
+ 		uiTimerManager.unsetTimer(TimerName::SCREENSAVER);
+ 		return;
+ 	}
 diff --git a/src/deluge/hid/display/seven_segment.cpp b/src/deluge/hid/display/seven_segment.cpp
 index 3bbeaefde..62dd4ed3e 100644
 --- a/src/deluge/hid/display/seven_segment.cpp
@@ -48592,10 +49033,35 @@ index 1bb0b8a2b..2d42bc16b 100644
 +void runPendingPick();
  } // namespace HIDSysex
 diff --git a/src/deluge/hid/led/pad_leds.cpp b/src/deluge/hid/led/pad_leds.cpp
-index bda2ea2da..6ca8445f8 100644
+index bda2ea2da..2fa3b571a 100644
 --- a/src/deluge/hid/led/pad_leds.cpp
 +++ b/src/deluge/hid/led/pad_leds.cpp
-@@ -295,8 +295,10 @@ RGB prepareColour(int32_t x, int32_t y, RGB colourSource) {
+@@ -32,6 +32,7 @@
+ #include "gui/waveform/waveform_renderer.h"
+ #include "hid/display/display.h"
+ #include "hid/display/oled.h"
++#include "hid/led/pad_smiley.h"
+ #include "model/clip/audio_clip.h"
+ #include "model/clip/instrument_clip.h"
+ #include "model/sample/sample.h"
+@@ -270,6 +271,16 @@ void sortLedsForCol(int32_t x) {
+ 
+ 	std::array<RGB, kDisplayHeight * 2> doubleColumn{};
+ 	size_t total = 0;
++	// The smiley (boot, SMILEY screensaver) shows its own frame over whatever the UI has drawn
++	if (deluge::hid::pad_smiley::active()) {
++		for (int32_t col = x; col <= x + 1; col++) {
++			for (size_t y = 0; y < kDisplayHeight; y++) {
++				doubleColumn[total++] = deluge::hid::pad_smiley::pixel(col, static_cast<int32_t>(y));
++			}
++		}
++		PIC::setColourForTwoColumns((x >> 1), doubleColumn);
++		return;
++	}
+ 	for (size_t y = 0; y < kDisplayHeight; y++) {
+ 		doubleColumn[total++] = prepareColour(x, y, image[y][x]);
+ 	}
+@@ -295,8 +306,10 @@ RGB prepareColour(int32_t x, int32_t y, RGB colourSource) {
  		}
  	}
  
@@ -48607,6 +49073,346 @@ index bda2ea2da..6ca8445f8 100644
  		return colourSource.greyOut(greyProportion);
  	}
  	return colourSource;
+diff --git a/src/deluge/hid/led/pad_smiley.cpp b/src/deluge/hid/led/pad_smiley.cpp
+new file mode 100644
+index 000000000..abb0d34d8
+--- /dev/null
++++ b/src/deluge/hid/led/pad_smiley.cpp
+@@ -0,0 +1,272 @@
++/*
++ * Copyright © 2026 Synthstrom Audible Limited
++ *
++ * This file is part of The Synthstrom Audible Deluge Firmware.
++ *
++ * The Synthstrom Audible Deluge Firmware is free software: you can redistribute it and/or modify it under the
++ * terms of the GNU General Public License as published by the Free Software Foundation,
++ * either version 3 of the License, or (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY;
++ * without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
++ * See the GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License along with this program.
++ * If not, see <https://www.gnu.org/licenses/>.
++ */
++
++#include "hid/led/pad_smiley.h"
++#include "definitions_cxx.hpp"
++#include "gui/ui/ui.h"
++#include "gui/ui_timer_manager.h"
++#include "hid/led/pad_leds.h"
++#include <algorithm>
++#include <array>
++#include <cmath>
++
++namespace deluge::hid::pad_smiley {
++
++namespace {
++
++constexpr int32_t kFrameMs = 33;
++
++/// The face, top row first: # = face, o = eyes and mouth (dark), . = outside
++constexpr std::array<const char*, 8> kFace{{
++    "..####..",
++    ".######.",
++    "##o##o##",
++    "########",
++    "#o####o#",
++    "##oooo##",
++    ".######.",
++    "..####..",
++}};
++/// Where the face sits on the 16 x 8 grid
++constexpr int32_t kFaceLeft = 4;
++constexpr float kCentreX = 7.5f;
++constexpr float kCentreY = 3.5f;
++
++constexpr float kPink[3] = {255.f, 25.f, 150.f};
++constexpr float kPurple[3] = {130.f, 0.f, 255.f};
++
++/// Boot: fade in, hold, explode
++constexpr int32_t kBootFadeEnd = 10;
++constexpr int32_t kBootHoldEnd = 22;
++constexpr int32_t kBootExplodeEnd = 46;
++
++/// Loop: fade in once, then hold, explode, rest apart, drift back, over and over. Slow and dim.
++constexpr int32_t kLoopFade = 30;
++constexpr int32_t kLoopHold = 45;
++constexpr int32_t kLoopExplode = 36;
++constexpr int32_t kLoopApart = 20;
++constexpr int32_t kLoopReturn = 60;
++constexpr int32_t kLoopCycle = kLoopHold + kLoopExplode + kLoopApart + kLoopReturn;
++constexpr float kLoopBrightness = 0.35f;
++
++enum class Mode : uint8_t { OFF, BOOT, LOOP };
++
++Mode mode = Mode::OFF;
++int32_t frame = 0;
++bool waitingForRelease = false;
++RGB pixels[kDisplayHeight][kDisplayWidth];
++
++/// A repeatable 0-1 number per particle, so each one always flies the same way
++float hash01(uint32_t i, uint32_t salt) {
++	uint32_t h = i * 2654435761u + salt * 40503u;
++	h ^= h >> 15;
++	h *= 2246822519u;
++	h ^= h >> 13;
++	return static_cast<float>(h & 0xFFFF) * (1.f / 65535.f);
++}
++
++/// Where the animation is: p 0 = the face, 1 = blown apart; b = overall brightness
++void progress(float& p, float& b) {
++	if (mode == Mode::BOOT) {
++		if (frame < kBootFadeEnd) {
++			p = 0.f;
++			b = static_cast<float>(frame) / kBootFadeEnd;
++		}
++		else if (frame < kBootHoldEnd) {
++			p = 0.f;
++			b = 1.f;
++		}
++		else {
++			p = static_cast<float>(frame - kBootHoldEnd) / (kBootExplodeEnd - kBootHoldEnd);
++			b = 1.f;
++		}
++		return;
++	}
++	b = kLoopBrightness;
++	if (frame < kLoopFade) {
++		p = 0.f;
++		b *= static_cast<float>(frame) / kLoopFade;
++		return;
++	}
++	int32_t c = (frame - kLoopFade) % kLoopCycle;
++	if (c < kLoopHold) {
++		p = 0.f;
++		return;
++	}
++	c -= kLoopHold;
++	if (c < kLoopExplode) {
++		p = static_cast<float>(c) / kLoopExplode;
++		return;
++	}
++	c -= kLoopExplode;
++	if (c < kLoopApart) {
++		p = 1.f;
++		return;
++	}
++	c -= kLoopApart;
++	// Drifting back: the explosion run backwards, slower
++	p = 1.f - static_cast<float>(c) / kLoopReturn;
++}
++
++void draw() {
++	float p;
++	float b;
++	progress(p, b);
++	p = std::clamp(p, 0.f, 1.f);
++
++	std::array<std::array<std::array<float, 3>, kDisplayWidth>, kDisplayHeight> acc{};
++
++	// Fast out, easing to a stop
++	const float travel = 1.f - (1.f - p) * (1.f - p);
++	const float mix = std::min(p * 1.6f, 1.f);
++	const float fade = b * std::pow(1.f - p, 1.3f);
++	float colour[3];
++	for (int32_t k = 0; k < 3; k++) {
++		colour[k] = (kPink[k] + (kPurple[k] - kPink[k]) * mix) * fade;
++	}
++
++	uint32_t index = 0;
++	for (int32_t row = 0; row < 8; row++) {
++		for (int32_t col = 0; col < 8; col++) {
++			if (kFace[row][col] != '#') {
++				continue;
++			}
++			const float x0 = static_cast<float>(kFaceLeft + col);
++			const float y0 = static_cast<float>(7 - row); // pad row 0 is the bottom
++			float x = x0;
++			float y = y0;
++			if (p > 0.f) {
++				const float angle = std::atan2(y0 - kCentreY, x0 - kCentreX) + (hash01(index, 1) - 0.5f);
++				const float distance = 14.f * (0.7f + 0.6f * hash01(index, 2)) * travel;
++				x += std::cos(angle) * distance;
++				y += std::sin(angle) * distance;
++			}
++			index++;
++
++			// Spread over the four nearest pads, so the debris moves smoothly
++			const float fx = std::floor(x);
++			const float fy = std::floor(y);
++			const float ax = x - fx;
++			const float ay = y - fy;
++			const int32_t ix = static_cast<int32_t>(fx);
++			const int32_t iy = static_cast<int32_t>(fy);
++			const float weight[2][2] = {{(1.f - ax) * (1.f - ay), ax * (1.f - ay)}, {(1.f - ax) * ay, ax * ay}};
++			for (int32_t dy = 0; dy < 2; dy++) {
++				for (int32_t dx = 0; dx < 2; dx++) {
++					const int32_t px = ix + dx;
++					const int32_t py = iy + dy;
++					if (px < 0 || px >= kDisplayWidth || py < 0 || py >= kDisplayHeight) {
++						continue;
++					}
++					for (int32_t k = 0; k < 3; k++) {
++						acc[py][px][k] += colour[k] * weight[dy][dx];
++					}
++				}
++			}
++		}
++	}
++
++	for (int32_t y = 0; y < kDisplayHeight; y++) {
++		for (int32_t x = 0; x < kDisplayWidth; x++) {
++			auto channel = [&](int32_t k) { return static_cast<uint8_t>(std::min(acc[y][x][k], 255.f)); };
++			pixels[y][x] = RGB(channel(0), channel(1), channel(2));
++		}
++	}
++}
++
++void begin(Mode newMode) {
++	mode = newMode;
++	frame = 0;
++	draw();
++	PadLEDs::sendOutMainPadColours();
++	PadLEDs::sendOutSidebarColours();
++	uiTimerManager.setTimer(TimerName::PAD_SMILEY, kFrameMs);
++}
++
++} // namespace
++
++void startBoot() {
++	begin(Mode::BOOT);
++}
++
++void startLoop() {
++	if (mode == Mode::OFF) {
++		begin(Mode::LOOP);
++	}
++}
++
++void stop() {
++	if (mode == Mode::OFF) {
++		return;
++	}
++	mode = Mode::OFF;
++	uiTimerManager.unsetTimer(TimerName::PAD_SMILEY);
++	// The UIs kept drawing into the image underneath: ask for a fresh render and send what's there now
++	renderingNeededRegardlessOfUI();
++	PadLEDs::sendOutMainPadColours();
++	PadLEDs::sendOutSidebarColours();
++}
++
++bool active() {
++	return mode != Mode::OFF;
++}
++
++RGB pixel(int32_t x, int32_t y) {
++	if (x < 0 || x >= kDisplayWidth || y < 0 || y >= kDisplayHeight) {
++		return RGB(0, 0, 0);
++	}
++	return pixels[y][x];
++}
++
++void timerEvent() {
++	if (mode == Mode::OFF) {
++		return;
++	}
++	frame++;
++	if (mode == Mode::BOOT && frame >= kBootExplodeEnd) {
++		stop();
++		return;
++	}
++	if (mode == Mode::LOOP && frame >= kLoopFade + 1000 * kLoopCycle) {
++		frame = kLoopFade; // keep the count small, at the top of a cycle
++	}
++	draw();
++	PadLEDs::sendOutMainPadColours();
++	PadLEDs::sendOutSidebarColours();
++	uiTimerManager.setTimer(TimerName::PAD_SMILEY, kFrameMs);
++}
++
++bool takeInput(bool press) {
++	if (mode != Mode::OFF) {
++		stop();
++		waitingForRelease = press;
++		return true;
++	}
++	if (waitingForRelease) {
++		if (!press) {
++			waitingForRelease = false;
++		}
++		return true;
++	}
++	return false;
++}
++
++void noPressesHappening() {
++	waitingForRelease = false;
++}
++
++} // namespace deluge::hid::pad_smiley
+diff --git a/src/deluge/hid/led/pad_smiley.h b/src/deluge/hid/led/pad_smiley.h
+new file mode 100644
+index 000000000..fca188f5c
+--- /dev/null
++++ b/src/deluge/hid/led/pad_smiley.h
+@@ -0,0 +1,56 @@
++/*
++ * Copyright © 2026 Synthstrom Audible Limited
++ *
++ * This file is part of The Synthstrom Audible Deluge Firmware.
++ *
++ * The Synthstrom Audible Deluge Firmware is free software: you can redistribute it and/or modify it under the
++ * terms of the GNU General Public License as published by the Free Software Foundation,
++ * either version 3 of the License, or (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY;
++ * without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
++ * See the GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License along with this program.
++ * If not, see <https://www.gnu.org/licenses/>.
++ */
++
++#pragma once
++
++#include "gui/colour/rgb.h"
++#include <cstdint>
++
++/// Bribeluge's pink acid smiley on the pads. At boot it forms and explodes outward once. As the SMILEY screensaver it
++/// loops: forms, explodes, the debris drifts back together, slow and dim.
++///
++/// While it runs it overrides what the pads show (PadLEDs sends its frame instead of the UI's image), so the UIs keep
++/// drawing into the image underneath and nothing needs restoring when it stops. Any pad or button press stops it, and
++/// that press and its release go nowhere else.
++namespace deluge::hid::pad_smiley {
++
++/// Play the boot animation once
++void startBoot();
++
++/// Start the screensaver loop
++void startLoop();
++
++/// Stop whatever is showing and give the pads back to the UI
++void stop();
++
++/// Whether the smiley owns the pads right now
++[[nodiscard]] bool active();
++
++/// The colour of a main pad (x 0-15) or sidebar pad (x 16-17) in the current frame
++[[nodiscard]] RGB pixel(int32_t x, int32_t y);
++
++/// Dispatched from UITimerManager on TimerName::PAD_SMILEY: draw and send the next frame
++void timerEvent();
++
++/// A pad or button edge came in. Returns true if the smiley takes it: a press while it shows stops it, and that
++/// press's release is taken too.
++[[nodiscard]] bool takeInput(bool press);
++
++/// The PIC says nothing is held: stop waiting for a release
++void noPressesHappening();
++
++} // namespace deluge::hid::pad_smiley
 diff --git a/src/deluge/io/midi/midi_engine.cpp b/src/deluge/io/midi/midi_engine.cpp
 index 18956ec02..6f6c58f74 100644
 --- a/src/deluge/io/midi/midi_engine.cpp
@@ -48715,10 +49521,10 @@ index 72bb02468..386bcb16d 100644
  
  /// used to forward midi messages to specific tracks
 diff --git a/src/deluge/io/midi/r_usb_pmidi_descriptor.c b/src/deluge/io/midi/r_usb_pmidi_descriptor.c
-index 753db1c3a..f197f1586 100644
+index 753db1c3a..3f9ea5992 100644
 --- a/src/deluge/io/midi/r_usb_pmidi_descriptor.c
 +++ b/src/deluge/io/midi/r_usb_pmidi_descriptor.c
-@@ -27,14 +27,24 @@
+@@ -27,14 +27,25 @@
  Includes   <System Includes> , "Project Includes"
  ***********************************************************************************************************************/
  #include "RZA1/usb/r_usb_basic/r_usb_basic_if.h"
@@ -48741,13 +49547,14 @@ index 753db1c3a..f197f1586 100644
 +// With USB audio turned off we describe ourselves exactly as before USB audio existed
 +#define USB_RELEASE_MIDI_ONLY (0x0200u)
 +// Multitrack has its own, so a host doesn't reuse what it cached about the stereo streams for streams of another shape
-+#define USB_RELEASE_MULTITRACK (0x0312u)
++// Bumped again when multitrack's channels got spatial locations (7.1 and quad), so Windows rereads them
++#define USB_RELEASE_MULTITRACK (0x0313u)
 +#define USB_CONFIGNUM (1u) /* Configuration number */
 +#define USB_DCPMAXP (64u)  /* DCP max packet size */
  
  // Get VID from
  // http://www.mcselec.com/index.php?page=shop.product_details&flypage=shop.flypage&product_id=92&category_id=20&option=com_phpshop&Itemid=1
-@@ -51,8 +61,27 @@ Macro definitions
+@@ -51,8 +62,27 @@ Macro definitions
   */
  #define NCABLES 3
  #define USB_MIDI_CD_WTOTALLENGTH (9 + 7 + (15 * NCABLES) + (13 + NCABLES) * 2)
@@ -48776,7 +49583,7 @@ index 753db1c3a..f197f1586 100644
  // Good summary ref on overall USB structure https://www.beyondlogic.org/usbnutshell/usb5.shtml
  
  // USB midi defines
-@@ -60,6 +89,38 @@ Macro definitions
+@@ -60,6 +90,44 @@ Macro definitions
  #define CS_ENDPOINT 0x25
  #define MIDI_IN_JACK 0x02
  #define MIDI_OUT_JACK 0x03
@@ -48792,6 +49599,12 @@ index 753db1c3a..f197f1586 100644
 +#define AUDIO_EP_GENERAL 0x01
 +#define AUDIO_TERMINAL_STREAMING 0x0101 // USB streaming
 +#define AUDIO_TERMINAL_LINE 0x0603      // Line connector
++// Multitrack's channels as spatial locations (audio10.pdf 3.7.2.3), as community firmware describes them (#5307).
++// Windows only shows the channels of a device whose channels all have a location: with wChannelConfig 0 its class
++// driver never binds the streams. 8 to the host = 7.1 (L, R, C, LFE, Ls, Rs, side L, side R), 4 from it = quad (L, R,
++// Ls, Rs). Every host still lists them as channels 1-8 and 1-4, in this order
++#define AUDIO_CHANNEL_CONFIG_QUAD 0x0033
++#define AUDIO_CHANNEL_CONFIG_7_1 0x063F
 +// Isochronous, asynchronous: our sample clock sets the rate. Both directions use it - we send the host 44 or 45 frames
 +// each USB frame to match how fast we produce them, and the host sends us as many as we send it
 +#define AUDIO_ISO_ASYNC 0x05
@@ -48815,7 +49628,7 @@ index 753db1c3a..f197f1586 100644
  /***********************************************************************************************************************
  Exported global variables (to be accessed by other files)
  ***********************************************************************************************************************/
-@@ -101,32 +162,253 @@ uint8_t g_midi_device[USB_DD_BLENGTH + (USB_DD_BLENGTH % 2)] = {
+@@ -101,32 +169,253 @@ uint8_t g_midi_device[USB_DD_BLENGTH + (USB_DD_BLENGTH % 2)] = {
  
  /* USB Configuration description - USB spec 9.6.3
   * 2nd level of USB declaration - defines power and number of interfaces
@@ -49083,7 +49896,7 @@ index 753db1c3a..f197f1586 100644
  
      /* Midi Streaming Interface descriptors
       * A level below interface, specific to USB midi
-@@ -326,7 +608,81 @@ uint8_t g_midi_string4[] = {
+@@ -326,7 +615,82 @@ uint8_t g_midi_string4[] = {
      0x00,
  };
  
@@ -49110,11 +49923,12 @@ index 753db1c3a..f197f1586 100644
 +		}
 +		else if (d[1] == CS_INTERFACE && interfaceNumber == USB_PAUDIO_INTERFACE_CONTROL
 +		         && d[2] == AUDIO_AC_INPUT_TERMINAL) {
-+			// bNrChannels. wChannelConfig 0: channels without spatial positions, which hosts list by number
-+			d[7] =
-+			    (d[3] == AUDIO_TERMINAL_FROM_HOST) ? USB_PAUDIO_MT_CHANNELS_FROM_HOST : USB_PAUDIO_MT_CHANNELS_TO_HOST;
-+			d[8] = 0;
-+			d[9] = 0;
++			// bNrChannels and wChannelConfig: one location bit per channel
++			bool const fromHost = (d[3] == AUDIO_TERMINAL_FROM_HOST);
++			uint16_t const channelConfig = fromHost ? AUDIO_CHANNEL_CONFIG_QUAD : AUDIO_CHANNEL_CONFIG_7_1;
++			d[7] = fromHost ? USB_PAUDIO_MT_CHANNELS_FROM_HOST : USB_PAUDIO_MT_CHANNELS_TO_HOST;
++			d[8] = LO(channelConfig);
++			d[9] = HI(channelConfig);
 +		}
 +		else if (d[1] == CS_INTERFACE && d[2] == AUDIO_AS_FORMAT_TYPE
 +		         && (interfaceNumber == USB_PAUDIO_INTERFACE_STREAM_OUT
@@ -53387,7 +54201,7 @@ index 98029e0c7..b3b5d1dc4 100644
  				action = MonitoringAction::SUBTRACT_RIGHT_CHANNEL;
  			}
 diff --git a/src/deluge/model/settings/runtime_feature_settings.cpp b/src/deluge/model/settings/runtime_feature_settings.cpp
-index 962255e86..18046d623 100644
+index 962255e86..cb84297be 100644
 --- a/src/deluge/model/settings/runtime_feature_settings.cpp
 +++ b/src/deluge/model/settings/runtime_feature_settings.cpp
 @@ -75,6 +75,28 @@ static void SetupSyncScalingActionSetting(RuntimeFeatureSetting& setting, deluge
@@ -53428,7 +54242,7 @@ index 962255e86..18046d623 100644
  
  	// EmulatedDisplay
  	SetupEmulatedDisplaySetting(settings[RuntimeFeatureSettingType::EmulatedDisplay],
-@@ -181,6 +203,40 @@ void RuntimeFeatureSettings::init() {
+@@ -181,6 +203,44 @@ void RuntimeFeatureSettings::init() {
  	                  STRING_FOR_COMMUNITY_FEATURE_GRID_VIEW_LOOP_PADS, "enableGridViewLoopPads",
  	                  RuntimeFeatureStateToggle::Off);
  
@@ -53466,11 +54280,15 @@ index 962255e86..18046d623 100644
 +	    },
 +	};
 +
++	// BootAnimation: Bribeluge's smiley forms and explodes on the pads at boot
++	SetupOnOffSetting(settings[RuntimeFeatureSettingType::BootAnimation], STRING_FOR_COMMUNITY_FEATURE_BOOT_ANIMATION,
++	                  "bootAnimation", RuntimeFeatureStateToggle::On);
++
  	// AlternativeTapTempoBehaviour
  	SetupOnOffSetting(settings[RuntimeFeatureSettingType::AlternativeTapTempoBehaviour],
  	                  STRING_FOR_COMMUNITY_FEATURE_ALTERNATIVE_TAP_TEMPO_BEHAVIOUR, "alternativeTapTempoBehaviour",
 diff --git a/src/deluge/model/settings/runtime_feature_settings.h b/src/deluge/model/settings/runtime_feature_settings.h
-index a39f698ae..28cb341de 100644
+index a39f698ae..5412ee593 100644
 --- a/src/deluge/model/settings/runtime_feature_settings.h
 +++ b/src/deluge/model/settings/runtime_feature_settings.h
 @@ -37,10 +37,16 @@ class DevSysexSetting;
@@ -53491,7 +54309,7 @@ index a39f698ae..28cb341de 100644
  // Keep the former On value as MenuOnly to preserve existing settings.
  enum class RuntimeFeatureStateShortcutOverlay : uint32_t { Off = 0, MenuOnly = 1, MenuAndClip = 2 };
  
-@@ -71,6 +77,11 @@ enum RuntimeFeatureSettingType : uint32_t {
+@@ -71,6 +77,12 @@ enum RuntimeFeatureSettingType : uint32_t {
  	ShowBatteryLevel,
  	RoundedCorners,
  	ShortcutOverlay,
@@ -53500,10 +54318,11 @@ index a39f698ae..28cb341de 100644
 +	PadGuides,
 +	ElektronLocks,
 +	SevenSegText,
++	BootAnimation,
  	MaxElement // Keep as boundary
  };
  
-@@ -98,7 +109,13 @@ public:
+@@ -98,7 +110,13 @@ public:
  	RuntimeFeatureSettings();
  
  	// Traded type safety for option values for code simplicity and size, use enum from above to compare
