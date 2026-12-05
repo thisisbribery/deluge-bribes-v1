@@ -68,7 +68,7 @@ Names in **bold capitals** in brackets are what the 7-segment display shows.
 
 [`firmware/deluge-bribes-v1.57.1.bin`](firmware/deluge-bribes-v1.57.1.bin)
 
-SHA-256: `a79ba9f8918c864fab100f0c7003b80566172246d5c5ed427b4b5b399240364e`
+SHA-256: `d3d787999a22dc6d87176ffb1d63e6aeca33614d7900138cc637493534f41a23`
 
 Presets (optional), copied to the same place on the SD card:
 
