@@ -1,6 +1,6 @@
 <a id="readme-top"></a>
 
-# BRIBELUGE: Deluge Bribes FW v1.58
+# BRIBELUGE: Deluge Bribes FW v1.59
 
 > **Contributing and beta testing:** anyone is welcome to contribute and beta test. Please send bug reports and feature requests through the [Issues](https://github.com/thisisbribery/deluge-bribes-v1/issues) tab, and code changes through [Pull requests](https://github.com/thisisbribery/deluge-bribes-v1/pulls). Fair warning: I'm not overly responsive, and this won't turn into a wild free-for-all feature set. It's designed to be a contained set of instruments. Open to input though! This repo is for Bribeluge only: to contribute to the Deluge firmware itself, go to the [community firmware](https://github.com/SynthstromAudible/DelugeFirmware) ([delugecommunity.com](https://delugecommunity.com/)).
 
@@ -10,7 +10,7 @@ I build Bribeluge for those who want more wonk, more destruction options, more s
 
 **Built on the community firmware:** Bribeluge is a set of additions. The firmware underneath is the work of Rohan Hill and Synthstrom Audible, who made the Deluge and open sourced its firmware, and of the volunteers who have built the [Deluge Community Firmware](https://delugecommunity.com/) since. Anything Bribeluge does that isn't in the numbered list below is theirs, not mine: see the community firmware's own [feature list](https://github.com/SynthstromAudible/DelugeFirmware/blob/v1.3.0/docs/community_features.md). More in [Design and credit](#design-and-credit).
 
-**Source code (GPL-3.0):** the complete source, with the community firmware's full history and contributors, is at [thisisbribery/DelugeFirmware](https://github.com/thisisbribery/DelugeFirmware), a fork of the community firmware. This release is tag [`bribes-v1.58`](https://github.com/thisisbribery/DelugeFirmware/tree/bribes-v1.58), the exact commit the bin was built from, and a full source download on the [v1.58 release](https://github.com/thisisbribery/deluge-bribes-v1/releases/tag/v1.58). See [Source code](#source-code).
+**Source code (GPL-3.0):** the complete source, with the community firmware's full history and contributors, is at [thisisbribery/DelugeFirmware](https://github.com/thisisbribery/DelugeFirmware), a fork of the community firmware. This release is tag [`bribes-v1.59`](https://github.com/thisisbribery/DelugeFirmware/tree/bribes-v1.59), the exact commit the bin was built from, and a full source download on the [v1.59 release](https://github.com/thisisbribery/deluge-bribes-v1/releases/tag/v1.59). See [Source code](#source-code).
 
 What Bribeluge adds:
 
@@ -25,8 +25,8 @@ What Bribeluge adds:
 9. **[303 synth](#9-303-synth):** A TB-303 voice from Open303 with accent and slide from the mono sequencer, three filters (303, LP18, DIRT), an overdrive after them, and Shikaka Piranha: nine more controls after the classic 303 mods, from accent decay and filter FM to a self-oscillating filter. Oversampling 2x or 1x for less CPU.
 10. **[Delay feedback and tone](#10-delay-feedback-and-tone):** Delay amount and feedback on separate controls, plus a DJ filter in the loop, one SHIFT layer down.
 11. **[Affect all](#11-affect-all):** SHIFT + AFFECT ENTIRE snapshots any kit: every knob moves all its sound rows (drum synths, samples and synths), and it snaps back on the next bar.
-12. **[Pad Guides](#12-pad-guides):** SHIFT makes a drum synth's setting pads pulse pink (purple on BRINGS, BROPHET, BRUNO106, BROOG and the 303, whose Shikaka Piranha pads pulse Bribery pink), with the Shortcut Overlay on or off, gold knob buttons flash theirs, shortcut pads blink their gold knob's button, and a held shortcut pad scrolls its name on the 7-segment display.
-13. **[Synth browser](#13-synth-browser):** SHIFT + SYNTH: pick a type (SUBT, FM, WAVE, RING, BRINGS, DX7, BROPHET, BRUNO106, 303, BROOG, INIT), then a category, then play through the presets. The audition pads play each type's init synth (or your own patch) the whole way. 99 wavetable, 288 DX7, 37 BRINGS, 536 BROPHET, 212 BRUNO106 and 22 BROOG presets included.
+12. **[Pad Guides](#12-pad-guides):** SHIFT makes a drum synth's setting pads pulse pink (purple on BRINGS, BROPHET, BRUNO106, BROOG, BRIBERSAW and the 303, whose Shikaka Piranha pads and BRIBERSAW's stack settings pulse Bribery pink), with the Shortcut Overlay on or off, gold knob buttons flash theirs, shortcut pads blink their gold knob's button, and a held shortcut pad scrolls its name on the 7-segment display.
+13. **[Synth browser](#13-synth-browser):** SHIFT + SYNTH: pick a type (SUBT, FM, WAVE, RING, BRINGS, DX7, BROPHET, BRUNO106, 303, BROOG, BRIBERSAW, INIT), then a category, then play through the presets. The audition pads play each type's init synth (or your own patch) the whole way. 99 wavetable, 288 DX7, 37 BRINGS, 536 BROPHET, 212 BRUNO106, 22 BROOG and 32 BRIBERSAW presets included.
 14. **[Instrument Picker](#14-instrument-picker):** The kit and synth type every new track starts as, on its top preset.
 15. **[Gate out](#15-gate-out):** A kit's bottom four rows fire the four gate outputs. GATE and MIDI out sit at the top of each row's menu.
 16. **[MIDI kits](#16-midi-kits):** SHIFT + MIDI makes an MKIT: sixteen MIDI rows that kit patterns and Autofill can play.
@@ -46,7 +46,7 @@ What Bribeluge adds:
 30. **[TRIBE](#30-tribe):** An 808 / 909 drum machine: eight voices, each with an 808 > 909 knob that blends smoothly from one machine to the other, every knob centred on the real machine, extras after Hexinverter's Mutant drums, and eleven kits. Never more CPU than the Cyc engines.
 31. **[Scrolling 7SEG text](#31-scrolling-7seg-text):** An option for 7-segment Deluges: every menu name and option flashes its four letter name, then scrolls its full name when there's more to say.
 32. **[Kit mixer](#32-kit-mixer):** A level fader for every kit row: hold **LEVEL/PAN** and press **KEYBOARD**, and each row's pads show and set its level. The same again brings the steps back, untouched.
-33. **[Engine panels](#33-engine-panels):** Glass gets a hardware-style panel for every Bribeluge engine and the Deluge's own synth modes. Drum machines: TRIBE as an 808 on the left and a 909 on the right with MORPH on the seam, CYC in bone and grey, LXR in black with pink LED rings, GIN in machined gunmetal with a scope of its sound. Drum voices: ULTRAKIK as a kick drum shell, XIA as silver modules. Synths: BRIBERING with its resonator, the 303, DX7 with its screen and six operators, BROOG with rocker switches, and SUBTRACTIVE, FM and RINGMOD, next to BRUNO106, BROPHET and WAVE. Both ways, with a key per kit row to pick the voice and hear it. Touch any panel control and the Deluge lights the gold knobs that turn it, or opens its setting with **SHORTCUT**.
+33. **[Engine panels](#33-engine-panels):** Glass gets a hardware-style panel for every Bribeluge engine and the Deluge's own synth modes. Drum machines: TRIBE as an 808 on the left and a 909 on the right with MORPH on the seam, CYC in bone and grey, LXR in black with pink LED rings, GIN in machined gunmetal with a scope of its sound. Drum voices: ULTRAKIK as a kick drum shell, XIA as silver modules. Synths: BRIBERING with its resonator, the 303, DX7 with its screen and six operators, BROOG with rocker switches, BRIBERSAW as a rave flyer, and SUBTRACTIVE, FM and RINGMOD, next to BRUNO106, BROPHET and WAVE. Both ways, with a key per kit row to pick the voice and hear it. Touch any panel control and the Deluge lights the gold knobs that turn it, or opens its setting with **SHORTCUT**.
 34. **[BROOG](#34-broog):** A three oscillator monosynth after the Minimoog Model D, from Idle Foundry's circuit-derived CA-72: the Model D's waveforms, ranges and mixer, oscillator 3 and noise through the mod wheel to the pitch and (at audio rate) the filter, its transistor ladder in every LPF list, Bribe mods (sync, FM 3>1, slop, drive, feedback), mono by default, and Glass panel in two looks.
 35. **[VOID reverb](#35-void-reverb):** A huge delay-reverb as a fourth reverb model: sixteen lines up to a second long in one feedback loop. Its room size is its time, with feedback, warp, density and a slow LFO of its own.
 36. **[Stutter modes](#36-stutter-modes):** Hold the stutter knob for OCTAVES, SHUFFLE or DRONE: micro-loops from Seal Eggs that build out of what you play while you hold it, four variations each, and a mix that goes all the way to wet.
@@ -54,6 +54,7 @@ What Bribeluge adds:
 38. **[Boot smiley](#38-boot-smiley):** A pink acid smiley forms on the pads and blows apart when the Deluge starts, and comes back as a slow, dim screensaver while it sits stopped, on 7-segment Deluges too.
 39. **[LINK](#39-link):** A track's clips share one sound. Turn a knob or change a setting in one clip and every other clip of the track moves with it, automation included. AFFECT ENTIRE + CLIP links a track or a whole kit, and kit rows can be linked or left out one by one.
 40. **[BR-OTT](#40-br-ott):** A compressor mode that smashes on purpose: three bands crushed flat on the hits and dragged back up between them, so everything pumps hard and tails, room and noise come right up. On every compressor, from a single kit row to the whole song.
+41. **[BRIBERSAW](#41-bribersaw):** A hypersaw oscillator: up to nine detuned saws in one oscillator, from a gentle chorus to an octave wide wall, squared up by SHAPE and synced by SHIFT, with stereo WIDTH and a sub. About the CPU of a BRUNO106 voice. A BRIBERSAW synth type with 32 trance and rave presets and a Glass panel.
 
 **On the web:** [feature overview](https://www.thisisbribery.com/bribeluge/) and this [manual](https://www.thisisbribery.com/bribeluge/manual/) at thisisbribery.com.
 
@@ -67,9 +68,9 @@ Names in **bold capitals** in brackets are what the 7-segment display shows.
 
 **Everything in one zip:** the firmware, every preset below and the steps for putting them on the SD card download together from [thisisbribery.com/bribeluge](https://www.thisisbribery.com/bribeluge/#download). The files here are the same ones, piece by piece.
 
-[`firmware/deluge-bribes-v1.58.bin`](firmware/deluge-bribes-v1.58.bin)
+[`firmware/deluge-bribes-v1.59.bin`](firmware/deluge-bribes-v1.59.bin)
 
-SHA-256: `b1286f669d31fb78b63a183535a01cd2540bb7171432524167206a6220b3029c`
+SHA-256: `bba7981edcaafca9bf84d04aac01dfec9aa5ad49a19d287d3ca132f7a0cbeb86`
 
 Presets (optional), copied to the same place on the SD card:
 
@@ -80,6 +81,7 @@ Presets (optional), copied to the same place on the SD card:
 - [`presets/SYNTHS/BROPHET`](presets/SYNTHS/BROPHET) to `SYNTHS/BROPHET`: Pro-53's 512 programs in `BNK1` to `BNK8`, and 24 Bribes presets in `BRIB`.
 - [`presets/SYNTHS/BRUNO106`](presets/SYNTHS/BRUNO106) to `SYNTHS/BRUNO106`: 212 presets in `LEAD`, `BASS`, `PAD` and `MISC`.
 - [`presets/SYNTHS/BROOG`](presets/SYNTHS/BROOG) to `SYNTHS/BROOG`: 22 presets in `LEAD`, `BASS`, `PAD` and `MISC`.
+- [`presets/SYNTHS/BRIBERSAW`](presets/SYNTHS/BRIBERSAW) to `SYNTHS/BRIBERSAW`: 32 presets in `LEAD`, `PAD`, `STAB`, `PLUK`, `BASS` and `MISC`.
 - Your own synth presets: [`tools/sort_synth_presets.py`](tools/sort_synth_presets.py) copies them into the synth browser's folders (see [Synth browser](#13-synth-browser)).
 
 **Updating a card from an older Bribeluge:** copy each preset folder over the one on the card. Delete the old presets in `SYNTHS/WAVE` first, as the set has new names, and rename a `SYNTHS/BRIB` folder to `BRINGS`.
@@ -87,6 +89,7 @@ Presets (optional), copied to the same place on the SD card:
 <details>
 <summary>Changelog</summary>
 
+- **v1.59:** BRIBERSAW presets.
 - **v1.40:** every Cycles and LXR kit preset has eight rows.
 - **v1.36:** WAVE presets' **CUSTOM 3** sets LFO 1's sweep of the wavetable position (it was Feedback). 9 DX7 voices and 128 BROPHET programs that played off C are retuned.
 - **v1.35 / v1.34:** BROPHET (85) and BRUNO106 (34) presets with vibrato have it at the original's depth.
@@ -99,7 +102,7 @@ Presets (optional), copied to the same place on the SD card:
 
 ## Install
 
-1. Copy `deluge-bribes-v1.58.bin` to the top level of the Deluge's SD card. Remove any other `.bin` files from the top level.
+1. Copy `deluge-bribes-v1.59.bin` to the top level of the Deluge's SD card. Remove any other `.bin` files from the top level.
 2. Turn the Deluge off.
 3. Hold **SHIFT** and switch the Deluge on. Let go once it starts loading the new firmware.
 
@@ -860,6 +863,7 @@ Bribeluge's own overlay for its kits and synths: the pads where a drum engine or
 - Let go of SHIFT on the clip and the pads go straight back. Select another row with SHIFT held and the pulse follows it.
 - On the synth engines, [BRINGS](#21-bribering-mode), [BROPHET](#24-brophet), [BRUNO106](#26-bruno106) and [BROOG](#34-broog), the pulse is **purple**, and it lights their pads on the OSC1, OSC2, FM MOD 1 and FM MOD 2 columns.
 - On the [303](#9-303-synth) it lights every 303 shortcut pad in **purple**, and the [Shikaka Piranha](#shikaka-piranha) pads in **Bribery pink**.
+- On a synth with a [BRIBERSAW](#41-bribersaw) oscillator it lights the oscillator's DETUNE, SHAPE and SHIFT pads in **purple**, and its SUB, SUB SHAPE, DENSITY and WIDTH pads in **Bribery pink**.
 - No pulse with **AFFECT ENTIRE** on in a kit, where SHIFT + pad edits the kit's FX.
 
 ### Gold knob pads
@@ -921,9 +925,10 @@ Drum synth rows' gold knobs follow the shared pad layout (see [Gold knobs](#gold
 | **Bruno106** | **BRUNO106** | `SYNTHS/BRUNO106` | [BRUNO106](#26-bruno106) sounds: 212 presets |
 | **303** | **303** | `SYNTHS/303` | [303 synth](#9-303-synth) sounds you save; with none yet, a blank 303 |
 | **Broog** | **BROOG** | `SYNTHS/BROOG` | [BROOG](#34-broog) sounds: 22 presets |
+| **Bribersaw** | **BRIBERSAW** | `SYNTHS/BRIBERSAW` | [BRIBERSAW](#41-bribersaw) sounds: 32 presets |
 | **Init** | **INIT** | | The stock blank synth |
 
-Every type's folder holds four categories, in this order: **LEAD**, **BASS**, **PAD** and **MISC**. DX7 has six: **LEAD**, **BASS**, **PAD**, **KEYS**, **BELL** and **MISC**. BROPHET's follow Pro-53 instead: **BNK1** to **BNK8**, then **BRIB**.
+Every type's folder holds four categories, in this order: **LEAD**, **BASS**, **PAD** and **MISC**. DX7 has six: **LEAD**, **BASS**, **PAD**, **KEYS**, **BELL** and **MISC**. BRIBERSAW has six too: **LEAD**, **PAD**, **STAB**, **PLUK**, **BASS** and **MISC**. BROPHET's follow Pro-53 instead: **BNK1** to **BNK8**, then **BRIB**.
 
 ### Using it
 
@@ -954,6 +959,7 @@ Also:
 - **BROPHET:** all 512 of Pro-53's programs, and 24 Bribes presets (see [BROPHET](#24-brophet)).
 - **BRUNO106:** 212 presets: 13 made for this build, and 199 converted from the preset data that ships with KR-106 (see [BRUNO106](#26-bruno106)).
 - **BROOG:** 22 presets made for this build in the style of the classic patch charts: basses, leads (glide, whistle, sync, wah, a feedback scream), three poly pads and some noises (see [BROOG](#34-broog)).
+- **BRIBERSAW:** 32 presets made for this build: trance leads, supersaw pads, rave stabs, plucks, basses and a few noises (see [BRIBERSAW](#41-bribersaw)).
 - **Your own presets:** [`tools/sort_synth_presets.py`](tools/sort_synth_presets.py) copies every synth preset in `SYNTHS` (and its other folders, like `DLFM`) into the right type and category, by name first (bass, pad, lead, pluck, bell), then by how it sounds (low transpose, slow attack, long release, mono, arpeggiator). The originals stay where they are, and a preset that lands in the wrong category can be moved by hand.
 
 ```bash
@@ -1577,6 +1583,7 @@ At the bottom of the track and song views: the USB audio mode, whether the compu
 <details>
 <summary>Changelog</summary>
 
+- **v1.59:** the [BRIBERSAW](#41-bribersaw) panel. BRIBERSAW joins the oscillator picker with a tile of its own (a fan of saws), and the synth picker with a card. The oscillator tiles go by name now, so the ones after it stay right on older firmware without it.
 - **v1.58:** the compressor gets a block of its own on the SIDE page: MODE ([BR-OTT](#40-br-ott)), amount, ratio, attack, release, blend and HPF. *Fixed:* the compressor's threshold knob did nothing in the bottom half of its turn.
 - **v1.57.1:** *Fixed:* using a shortcut button while the Deluge's sample browser was open could freeze the Deluge. Shortcuts now only act where SHIFT + a pad does on the Deluge itself. Arpeggiator menu taps missing on OLED: I couldn't reproduce this on v1.57. If it still happens, please open an issue with your firmware version and whether the Deluge's own screen moves when you tap.
 - **v1.57:** *Fixed:* on OLED Deluges, the menu named a page of grouped settings (ENV, LFO, ARP and the like) after the group, which has no name of its own. It goes by the page's title now, as the OLED does.
@@ -1800,6 +1807,7 @@ With a kit row or a synth on one of these engines selected, Glass shows its pane
 **Synths** (next to BRUNO106, BROPHET and WAVE):
 
 - **BROOG:** see [The BROOG panel](#the-broog-panel).
+- **BRIBERSAW:** see [The BRIBERSAW panel](#the-bribersaw-panel).
 - **BRIBERING:** deep teal, with a resonator drawn in rings that follow **Structure**, **Brightness** and **Damping** and a string struck at **Position**. Model, strings per voice, bow, drive, the four big knobs, tuning, attack and release, filters and sends.
 - **303:** brushed metal, big black knobs and a sprayed-on acid smiley: tuning, a big cutoff, resonance, env mod, decay, accent, the saw to square wave, the level up top, slide, the filter type (303, LP18, DIRT) and its drive, amp decay, delay amount, time and feedback and reverb, and a row for [Shikaka Piranha](#shikaka-piranha).
 - **DX7:** a brown body with a green screen showing the voice's name, which operators are on, the algorithm and feedback. Six operator strips (on, ratio and fine beside a tall level fader), the algorithm and feedback, the LFO, transpose and sends.
@@ -1820,6 +1828,7 @@ Every panel works both ways: drag a knob up or down and the Deluge follows, as i
 <details>
 <summary>Changelog</summary>
 
+- **v1.59:** the BRIBERSAW panel.
 - **v1.52:** the BROOG panel.
 - **v1.51:** the 303 panel redrawn, with Shikaka Piranha, delay time and feedback (it showed the delay amount as feedback before).
 - **v1.47:** panels for ULTRAKIK, XIA, BRIBERING, the 303, DX7, SUBTRACTIVE, FM and RINGMOD. BRUNO106 panel rebuilt in three rows with shorter sliders and clearer names.
@@ -1990,7 +1999,7 @@ An audio clip can record or play the computer's audio: **AUDIO SOURCE > USB INPU
 - Bribeluge keeps its USB AUDIO settings in a different place in the Deluge's memory from the community firmware's, so they don't carry over if you go back and forth.
 - Kits are routed as a whole, not row by row.
 - **Windows:** since v1.56 MULTITRACK describes its channels the way Windows 11's built-in driver expects (eight out as 7.1, four in as quad); before, it could fail to load the device in that mode. The Windows side hasn't been confirmed on a Windows machine yet: reports welcome in [Issues](https://github.com/thisisbribery/deluge-bribes-v1/issues).
-- The full details, including sending a track out through an effect on the computer and back, are on the [USB audio page](https://github.com/thisisbribery/DelugeFirmware/blob/bribes-v1.58/website/src/content/docs/features/usb_audio.mdx) in the source.
+- The full details, including sending a track out through an effect on the computer and back, are on the [USB audio page](https://github.com/thisisbribery/DelugeFirmware/blob/bribes-v1.59/website/src/content/docs/features/usb_audio.mdx) in the source.
 
 USB audio is the community firmware's, by m-m-adams, merged after v1.3.0 and in Bribeluge ahead of a community release. The multitrack mode is sticknobills' [USB Multitrack Audio 2.0](https://github.com/sticknobills/DelugeFirmware/releases/tag/USB-Multitrack-Audio). See [Design and credit](#design-and-credit).
 
@@ -2081,6 +2090,60 @@ A compressor that smashes on purpose. BR-OTT is a second MODE for the Deluge's o
 
 [Back to top](#readme-top)
 
+## 41. BRIBERSAW
+
+A hypersaw oscillator. BRIBERSAW stacks up to nine saws in one oscillator, detuned around the note: a little apart they chorus, further apart they become a wall, and at the top of the knob they spread an octave wide. SHAPE turns them from saws into squares and SHIFT syncs every one of them up to three octaves, for the tearing, screaming sound of a hard synced stack. It's an oscillator type, so it goes anywhere a saw would: a synth's oscillator 1 or 2, through the Deluge's filters, envelopes, LFOs and FX. There's a BRIBERSAW synth type with its own presets too.
+
+### Getting it
+
+- **SHIFT + SYNTH**, then **BRIBERSAW**, then **LEAD**, **PAD**, **STAB**, **PLUK**, **BASS** or **MISC**, then turn SELECT to play through the presets. See [Synth browser](#13-synth-browser). Its init synth plays BRIBERSAW on oscillator 1.
+- Or on any SUBTRACTIVE or RINGMOD synth, set an oscillator's **Type** to **BriberSaw** (**BSAW**), after **Wavetable**.
+
+### The controls
+
+Three ride on settings the oscillator already has, so they have gold knobs, patch cables, automation and parameter locks like any other:
+
+- **DETUNE** (**DETN**), on the oscillator's **WAVE INDEX** pad: how far apart the saws are. Gentle at first, about half a semitone each side by the middle of the knob, 2 semitones at three quarters and a whole octave at the top.
+- **SHAPE** (**SHAP**), on the **PULSE WIDTH** pad: saws to squares. A full square stack is about 5 dB louder.
+- **SHIFT** (**SHFT**), on the oscillator's **FEEDBACK** pad: super sync. Every saw restarts with its own detuned copy of the note while running up to three octaves higher, so turning it sweeps the classic sync tear across the whole stack. Patch cables reach it on BRIBERSAW, not only in FM.
+
+And four are settings of the oscillator, in its menu:
+
+- **DENSITY** (**DENS**): how many saws, 1 to 9. The level stays the same whatever the count.
+- **WIDTH** (**WIDT**), 0 to 50: pulls the saws apart into two groups, left and right, with the centre saw in the middle. Above 0 the voice goes stereo.
+- **SUB** (**SUB**), 0 to 50: a sub an octave under the stack. It isn't synced.
+- **SUB SHAPE** (**SUBS**): the sub as a saw or a square.
+
+### Pads
+
+- Hold **SHIFT**: DETUNE, SHAPE and SHIFT are on the oscillator's own WAVE INDEX, PULSE WIDTH and FEEDBACK pads.
+- Oscillator 1's SUB, SUB SHAPE, DENSITY and WIDTH are on the bottom four pads of the **FM MOD 1** column, from the bottom up, and oscillator 2's on the **FM MOD 2** column.
+- [Pad Guides](#12-pad-guides) pulse the first three **purple** and the stack's four **Bribery pink**.
+- The presets put DETUNE (top) and SHIFT (bottom) on **CUSTOM 3**'s gold knobs, and glide (top) and SHAPE (bottom) on **CUSTOM 2**'s.
+
+### The presets
+
+32 made for this build, in trance and rave territory: hyper leads, big supersaw pads, rave stabs, plucks, basses with a sub under them and a few noises. Their delay and reverb are kept low, so they sit in a track: turn them up to taste.
+
+### The BRIBERSAW panel
+
+[Glass](#27-bribeluge-glass) draws BRIBERSAW as a late night rave flyer: black and magenta under a halftone, a chrome saw blade along the top, the skewed chrome name and the 303's pink acid stamp. A scope draws the stack as the knobs set it: DETUNE fans the saws out, WIDTH pulls them apart, SHAPE squares them, SHIFT syncs them and the sub runs under them in acid yellow.
+
+- **Hyper 1 and Hyper 2:** both oscillators' DETUNE, SHAPE, SHIFT and DENSITY, with oscillator 1's WIDTH, SUB and sub wave, tuning and level, and oscillator 2's on switch.
+- **Filter, filter envelope and amp:** cutoff, resonance, drive, envelope amount and HPF, and both envelopes.
+- **Motion:** LFO 2 and how far it moves DETUNE.
+- **FX and master:** mod FX and depth, delay, time, reverb, level, glide and the voice (auto, poly, mono, legato).
+
+It shows on a SUBTRACTIVE synth with BRIBERSAW on oscillator 1. Every control works both ways, as on the other [engine panels](#33-engine-panels).
+
+### Good to know
+
+- **CPU:** one voice of seven saws costs about 1.55 microseconds a sample on the Deluge, against 1.28 for a plain saw: about what a BRUNO106 or BROPHET voice costs. WIDTH makes the voice stereo, which adds about 0.45. Nine saws with SHIFT and WIDTH all on came to 2.36.
+- When the Deluge runs out of CPU, a BRIBERSAW drops to three saws and lets go of SHIFT until it recovers, before the Deluge starts cutting voices.
+- Songs and presets save it. Older firmware plays a BRIBERSAW oscillator as a triangle.
+
+[Back to top](#readme-top)
+
 ## Quick reference
 
 | Control | What it does |
@@ -2166,6 +2229,8 @@ A compressor that smashes on purpose. BR-OTT is a second MODE for the Deluge's o
 | **AFFECT ENTIRE during the snapshot** | Swap between All voices (ALL) and the kit's FX (FX), keeping the snapshot (Affect all) |
 | **SHIFT + AFFECT ENTIRE again** | Put the snapshot back on the next bar. AFFECT ENTIRE flashes twice as fast until then (Affect all) |
 | **Hold AFFECT ENTIRE + press CLIP** | LINK on or off for the track's clips (**LINK** / **UNLK**). On a kit: with AFFECT ENTIRE on, the whole kit; with it off, the selected row, **LINK** / **EXCL** on a linked kit, **LINK** / **UNLK** otherwise (LINK) |
+| **SHIFT + SYNTH > BRIBERSAW** | The BRIBERSAW synth type and its presets (BRIBERSAW) |
+| **Oscillator > Type > BSAW** | The hypersaw: DETUNE on WAVE INDEX, SHAPE on PULSE WIDTH, SHIFT on FEEDBACK; DENSITY, WIDTH, SUB and SUB SHAPE in its menu (BRIBERSAW) |
 | **Compressor > MODE** | **CLAS** the stock compressor, **BOTT** [BR-OTT](#40-br-ott): Threshold is the amount, Ratio the upward lift |
 | **REVERB > MODEL > VOID** | The huge delay-reverb. Its room size becomes its time (VOID reverb) |
 | **STUTTER > MODE** | **CLAS**, **OCTV**, **SHUF** or **DRON**: what holding the stutter knob does (Stutter modes) |
@@ -2189,6 +2254,7 @@ My approach to Bribeluge isn't to stack features on top of the Deluge's existing
 
 Newest first: what changed in each release, why, and what it taught me.
 
+- **v1.59: BRIBERSAW.** A hypersaw oscillator, [BRIBERSAW](#41-bribersaw): up to nine detuned saws in one oscillator, with SHAPE to square them, SHIFT to sync the whole stack up to three octaves, WIDTH to spread it in stereo and a sub. A BRIBERSAW synth type with 32 presets, its extra settings on pads with Pad Guides, and a rave flyer panel on [Glass](#27-bribeluge-glass), which also gets it in the oscillator picker. *Why:* the Deluge has every classic wave but not the one trance and rave are built on, and stacking unison saws for it costs a voice per saw. I wanted the whole stack in one oscillator, for about the CPU of one. *What it taught me:* the first full build was twice as slow on the Deluge as the test that came before it, though it checked out on the Mac. The code was written to keep three saws at a time in the processor's registers, and on the Mac it did, but the firmware's compiler settings left those loops rolled up, so every saw went out to memory and back, every four samples. Telling the compiler to unroll them fixed most of it. The rest was setup: the Deluge renders a voice a few samples at a time, often under ten, and working out the saws' pitches and gains every time cost as much as the saws themselves. Now that work only happens when a knob moves. The lesson: look at what the compiler actually built, not what I meant it to build.
 - **v1.58: BR-OTT.** A second compressor mode that smashes on purpose ([BR-OTT](#40-br-ott)): three bands, each crushed at an infinite ratio on the hits and dragged hard back up between them, with a big makeup and a drive into a soft clip. On every compressor, from a kit row to the song. Threshold is the amount (0 off), Ratio the upward lift, Attack and Release scale its fast times. [Glass](#27-bribeluge-glass) gets a compressor block, and its threshold knob now works across its whole turn. *Why:* the Deluge's compressor is clean and polite, and I wanted one that destroys things. *What it taught me:* the first version sounded weak, because I'd tuned it for sound at full scale, and sounds reach the compressor before their volume, often 10 dB or more hotter. So all it did was turn everything down. The second time I tuned it by ear on the Deluge, live, while the beat played, until it smashed.
 - **v1.57.1: A Glass freeze fixed.** Using one of [Glass](#27-bribeluge-glass)'s shortcut buttons while the Deluge's sample browser was open could freeze the Deluge when you left the browser. Glass's shortcuts now only act where SHIFT + a pad does on the Deluge itself: clip views, the keyboard, performance view, the waveform editor and the sound editor. Elsewhere they do nothing, as the pads do. *Why:* it turned up while chasing a report that arpeggiator menu taps miss on OLED Deluges. That one I couldn't reproduce: every menu of grouped settings, the arp included, took every tap on v1.57, on synths, kit rows, whole kits and MIDI clips. If it still happens for you, please open an issue with your firmware version and whether the Deluge's own screen moves when you tap. *Learned:* on the Deluge, SHIFT + a pad in the sample browser does nothing, but Glass sent its shortcuts straight to the sound editor wherever you were. Over the browser that opened the sound editor on top and changed the sound the browser was about to load into, so leaving the browser reached for the wrong one. The crash pads, decoded against the build, pointed straight at the browser's file load.
 - **v1.57: LINK.** A track's clips can share one sound ([LINK](#39-link)). Hold AFFECT ENTIRE and press CLIP, and a change in one clip moves every other clip of the track by the same amount, automation included. On a kit it links the kit and all its rows, and any row can be left out (EXCL) or linked on its own. Linking makes the clip you're on win: its sound and automation go to the others. In performance view the filter columns now read [LPFF, LPFR, HPFF and HPFR](#31-scrolling-7seg-text). On OLED Deluges, [Glass](#27-bribeluge-glass)'s menu names grouped pages by their title. *Why:* asked for by vhs on Discord. Building a song out of variations of one clip, a tweak to the sound only landed in the clip you were in, and every other variation had to be chased down and matched by hand. *Learned:* the first test build crashed at boot. The crash pads, decoded against the build, pointed straight at the link code: loading a song sets its tempo, and that tempo change comes through the same path as a knob, with the song standing where a clip would be. The link code took it for a clip. It now only listens to clips of the song that's loaded.
@@ -2322,6 +2388,7 @@ The additions described here were designed by [thisisbribery](https://github.com
 - **Delay feedback and tone** are small changes to the Deluge's own delay: each echo is scaled twice, once for what you hear and once for what goes back into the delay, and passes through a one-pole DJ filter on its way out of the delay line.
 - **The Cycles presets** are my own Model:Cycles kits, made on my own machine and converted for the Cyc engines.
 - **The LXR presets** are sixteen kits by **Hrtl**, released free by Erica Synths for the LXR-02 ([Fresh kits and patterns for the LXR-02 from Hrtl!](https://www.ericasynths.lv/news/fresh-kits-and-patterns-lxr-02-hrtl/), [Hrtl on SoundCloud](https://soundcloud.com/hrtl)), ten kits by **EntropiaLabs** from [ELABS RLX](https://github.com/mcamaradev/ELABS-RLX-02-LXR02-CLONE-VST) (GPL-3.0), both converted for the drum synth, and sixteen kits made for this build. Credit for those sounds goes to Hrtl and EntropiaLabs.
+- **BRIBERSAW** is original code for this build: band limited saws (differentiated parabolic waves), after the supersaw of Roland's JP-8000, the Hypersaw of the Access Virus and the Ripsaw and Chainsaw of Acid Rain Technology. No code or data from any of them is used.
 - **BR-OTT** is an original design for this build, after the classic over-the-top three band smash that squeezes down and lifts up at once: written fresh, and tuned by ear on a Deluge.
 - **BRIBELUGE GLASS** is an original design for this build: a web page on Web MIDI, and SysEx messages the firmware sends next to the community firmware's display mirror.
 - **The drum synth's** layout, controls and Deluge integration were designed for this build. Its kick / tom, snare and cymbal / hat voices are a modified version of the drum voices in the open source LXR-02 firmware by Erica Synths (GPL-3.0). DXIA and DIIA were written from scratch, from the manuals and published descriptions of Noise Engineering's BIA and IIA modules, first for the Elektron Model:Cycles and then ported to the Deluge. The Cyc engines are original code, modelled on how the Model:Cycles and Syntakt machines respond, measured knob by knob; no Elektron code or data is used.
