@@ -1,6 +1,6 @@
 <a id="readme-top"></a>
 
-# BRIBELUGE: Deluge Bribes FW v1.57
+# BRIBELUGE: Deluge Bribes FW v1.57.1
 
 > **Contributing and beta testing:** anyone is welcome to contribute and beta test. Please send bug reports and feature requests through the [Issues](https://github.com/thisisbribery/deluge-bribes-v1/issues) tab, and code changes through [Pull requests](https://github.com/thisisbribery/deluge-bribes-v1/pulls). Fair warning: I'm not overly responsive, and this won't turn into a wild free-for-all feature set. It's designed to be a contained set of instruments. Open to input though! This repo is for Bribeluge only: to contribute to the Deluge firmware itself, go to the [community firmware](https://github.com/SynthstromAudible/DelugeFirmware) ([delugecommunity.com](https://delugecommunity.com/)).
 
@@ -10,7 +10,7 @@ I build Bribeluge for those who want more wonk, more destruction options, more s
 
 **Built on the community firmware:** Bribeluge is a set of additions. The firmware underneath is the work of Rohan Hill and Synthstrom Audible, who made the Deluge and open sourced its firmware, and of the volunteers who have built the [Deluge Community Firmware](https://delugecommunity.com/) since. Anything Bribeluge does that isn't in the numbered list below is theirs, not mine: see the community firmware's own [feature list](https://github.com/SynthstromAudible/DelugeFirmware/blob/v1.3.0/docs/community_features.md). More in [Design and credit](#design-and-credit).
 
-**Source code (GPL-3.0):** the complete source, with the community firmware's full history and contributors, is at [thisisbribery/DelugeFirmware](https://github.com/thisisbribery/DelugeFirmware), a fork of the community firmware. This release is tag [`bribes-v1.57`](https://github.com/thisisbribery/DelugeFirmware/tree/bribes-v1.57), the exact commit the bin was built from, and a full source download on the [v1.57 release](https://github.com/thisisbribery/deluge-bribes-v1/releases/tag/v1.57). See [Source code](#source-code).
+**Source code (GPL-3.0):** the complete source, with the community firmware's full history and contributors, is at [thisisbribery/DelugeFirmware](https://github.com/thisisbribery/DelugeFirmware), a fork of the community firmware. This release is tag [`bribes-v1.57.1`](https://github.com/thisisbribery/DelugeFirmware/tree/bribes-v1.57.1), the exact commit the bin was built from, and a full source download on the [v1.57.1 release](https://github.com/thisisbribery/deluge-bribes-v1/releases/tag/v1.57.1). See [Source code](#source-code).
 
 What Bribeluge adds:
 
@@ -66,7 +66,7 @@ Names in **bold capitals** in brackets are what the 7-segment display shows.
 
 **Everything in one zip:** the firmware, every preset below and the steps for putting them on the SD card download together from [thisisbribery.com/bribeluge](https://www.thisisbribery.com/bribeluge/#download). The files here are the same ones, piece by piece.
 
-[`firmware/deluge-bribes-v1.57.bin`](firmware/deluge-bribes-v1.57.bin)
+[`firmware/deluge-bribes-v1.57.1.bin`](firmware/deluge-bribes-v1.57.1.bin)
 
 SHA-256: `a79ba9f8918c864fab100f0c7003b80566172246d5c5ed427b4b5b399240364e`
 
@@ -98,7 +98,7 @@ Presets (optional), copied to the same place on the SD card:
 
 ## Install
 
-1. Copy `deluge-bribes-v1.57.bin` to the top level of the Deluge's SD card. Remove any other `.bin` files from the top level.
+1. Copy `deluge-bribes-v1.57.1.bin` to the top level of the Deluge's SD card. Remove any other `.bin` files from the top level.
 2. Turn the Deluge off.
 3. Hold **SHIFT** and switch the Deluge on. Let go once it starts loading the new firmware.
 
@@ -1576,7 +1576,8 @@ At the bottom of the track and song views: the USB audio mode, whether the compu
 <details>
 <summary>Changelog</summary>
 
-- **v1.57:** *Fixed:* on OLED Deluges, the menu named a page of grouped settings (ENV, LFO, ARP and the like) after the group, which has no name of its own. It goes by the page's title now, as the OLED does. Taps in the arpeggiator menu missing on OLED may be fixed by this too, but that's not confirmed on hardware.
+- **v1.57.1:** *Fixed:* using a shortcut button while the Deluge's sample browser was open could freeze the Deluge. Shortcuts now only act where SHIFT + a pad does on the Deluge itself. Arpeggiator menu taps missing on OLED: I couldn't reproduce this on v1.57. If it still happens, please open an issue with your firmware version and whether the Deluge's own screen moves when you tap.
+- **v1.57:** *Fixed:* on OLED Deluges, the menu named a page of grouped settings (ENV, LFO, ARP and the like) after the group, which has no name of its own. It goes by the page's title now, as the OLED does.
 - **v1.56:** renamed Glass. *Fixed:* knob shadows turned with the knob, so on a spinning control (the 303's) the shadow went round with it; they stay put now.
 - **v1.55:** the USB audio block.
 - **v1.50.1:** *fixed:* on an OLED Deluge every menu tap picked the next synth mode, and CHANGE ENGINE opened the menu instead of the engine picker.
@@ -1987,7 +1988,7 @@ An audio clip can record or play the computer's audio: **AUDIO SOURCE > USB INPU
 - Bribeluge keeps its USB AUDIO settings in a different place in the Deluge's memory from the community firmware's, so they don't carry over if you go back and forth.
 - Kits are routed as a whole, not row by row.
 - **Windows:** since v1.56 MULTITRACK describes its channels the way Windows 11's built-in driver expects (eight out as 7.1, four in as quad); before, it could fail to load the device in that mode. The Windows side hasn't been confirmed on a Windows machine yet: reports welcome in [Issues](https://github.com/thisisbribery/deluge-bribes-v1/issues).
-- The full details, including sending a track out through an effect on the computer and back, are on the [USB audio page](https://github.com/thisisbribery/DelugeFirmware/blob/bribes-v1.57/website/src/content/docs/features/usb_audio.mdx) in the source.
+- The full details, including sending a track out through an effect on the computer and back, are on the [USB audio page](https://github.com/thisisbribery/DelugeFirmware/blob/bribes-v1.57.1/website/src/content/docs/features/usb_audio.mdx) in the source.
 
 USB audio is the community firmware's, by m-m-adams, merged after v1.3.0 and in Bribeluge ahead of a community release. The multitrack mode is sticknobills' [USB Multitrack Audio 2.0](https://github.com/sticknobills/DelugeFirmware/releases/tag/USB-Multitrack-Audio). See [Design and credit](#design-and-credit).
 
@@ -2151,6 +2152,7 @@ My approach to Bribeluge isn't to stack features on top of the Deluge's existing
 
 Newest first: what changed in each release, why, and what it taught me.
 
+- **v1.57.1: A Glass freeze fixed.** Using one of [Glass](#27-bribeluge-glass)'s shortcut buttons while the Deluge's sample browser was open could freeze the Deluge when you left the browser. Glass's shortcuts now only act where SHIFT + a pad does on the Deluge itself: clip views, the keyboard, performance view, the waveform editor and the sound editor. Elsewhere they do nothing, as the pads do. *Why:* it turned up while chasing a report that arpeggiator menu taps miss on OLED Deluges. That one I couldn't reproduce: every menu of grouped settings, the arp included, took every tap on v1.57, on synths, kit rows, whole kits and MIDI clips. If it still happens for you, please open an issue with your firmware version and whether the Deluge's own screen moves when you tap. *Learned:* on the Deluge, SHIFT + a pad in the sample browser does nothing, but Glass sent its shortcuts straight to the sound editor wherever you were. Over the browser that opened the sound editor on top and changed the sound the browser was about to load into, so leaving the browser reached for the wrong one. The crash pads, decoded against the build, pointed straight at the browser's file load.
 - **v1.57: LINK.** A track's clips can share one sound ([LINK](#39-link)). Hold AFFECT ENTIRE and press CLIP, and a change in one clip moves every other clip of the track by the same amount, automation included. On a kit it links the kit and all its rows, and any row can be left out (EXCL) or linked on its own. Linking makes the clip you're on win: its sound and automation go to the others. In performance view the filter columns now read [LPFF, LPFR, HPFF and HPFR](#31-scrolling-7seg-text). On OLED Deluges, [Glass](#27-bribeluge-glass)'s menu names grouped pages by their title. *Why:* asked for by vhs on Discord. Building a song out of variations of one clip, a tweak to the sound only landed in the clip you were in, and every other variation had to be chased down and matched by hand. *Learned:* the first test build crashed at boot. The crash pads, decoded against the build, pointed straight at the link code: loading a song sets its tempo, and that tempo change comes through the same path as a knob, with the song standing where a clip would be. The link code took it for a clip. It now only listens to clips of the song that's loaded.
 
 - **v1.56: Louder drums, a delay that holds, and a smiley.** Every [drum engine](#6-drum-synth) (LXR, XIA, the Cyc engines, GIN, ULTRAKIK and TRIBE) plays 12 dB louder, level with a sample row. The [delay](#10-delay-feedback-and-tone) gets a limiter in its loop, so runaway feedback is held 12 dB under full scale instead of hard clipping. A pink [smiley](#38-boot-smiley) forms and blows apart on the pads at boot, and comes back as a screensaver while stopped, on 7-segment Deluges too, which had none. In performance view the 7-segment display [flashes the column's setting name](#31-scrolling-7seg-text) on its first press. [USB multitrack](#37-usb-multitrack-audio) describes its channels so Windows 11's driver can load it. Companion is now called [Glass](#27-bribeluge-glass). *Why:* the drum engines were the quietest thing in every kit (LXR and GIN most of all), the delay hit a brick wall when pushed, and the 7-segment Deluge had nothing to show for being left alone. *Learned:* the drum engines weren't quiet by design. A sample row's voice shifts its audio up three bits on its way out, and the drum engines, written later, never took that step, so every one of them sat exactly 12 dB under. One shift where they all start fixed the lot, and the synth engines, which already matched, don't pass through it.

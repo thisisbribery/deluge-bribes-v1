@@ -43305,10 +43305,10 @@ index 8ba4446a9..b40f41e82 100644
  	NumericLayer* topLayer = nullptr;
  	int8_t nextTransitionDirection = 0;
 diff --git a/src/deluge/hid/hid_sysex.cpp b/src/deluge/hid/hid_sysex.cpp
-index 51a40bfd2..05409d61c 100644
+index 51a40bfd2..234715893 100644
 --- a/src/deluge/hid/hid_sysex.cpp
 +++ b/src/deluge/hid/hid_sysex.cpp
-@@ -1,15 +1,78 @@
+@@ -1,15 +1,81 @@
  #include "hid/hid_sysex.h"
 +#include "drivers/usb/usb_audio.h"
 +#include "dsp/drum_synth/drum_synth.h"
@@ -43327,6 +43327,7 @@ index 51a40bfd2..05409d61c 100644
 +#include "gui/menu_item/value_scaling.h"
 +#include "gui/ui/browser/browser.h"
 +#include "gui/ui/browser/sample_browser.h"
++#include "gui/ui/keyboard/keyboard_screen.h"
 +#include "gui/ui/menus.h"
 +#include "gui/ui/sample_marker_editor.h"
 +#include "gui/ui/sound_editor.h"
@@ -43334,7 +43335,9 @@ index 51a40bfd2..05409d61c 100644
  #include "gui/ui_timer_manager.h"
 +#include "gui/views/arranger_view.h"
 +#include "gui/views/audio_clip_view.h"
++#include "gui/views/automation_view.h"
 +#include "gui/views/instrument_clip_view.h"
++#include "gui/views/performance_view.h"
 +#include "gui/views/view.h"
 +#include "gui/waveform/waveform_basic_navigator.h"
 +#include "gui/waveform/waveform_render_data.h"
@@ -43387,7 +43390,7 @@ index 51a40bfd2..05409d61c 100644
  #include <cstring>
  
  MIDICable* midiDisplayCable = nullptr;
-@@ -17,6 +80,6066 @@ int32_t midiDisplayUntil = 0;
+@@ -17,6 +83,6074 @@ int32_t midiDisplayUntil = 0;
  uint8_t* oledDeltaImage = nullptr;
  bool oledDeltaForce = true;
  
@@ -47701,6 +47704,14 @@ index 51a40bfd2..05409d61c 100644
 +	}
 +}
 +
++/// True where SHIFT + a shortcut pad goes to the sound editor on the Deluge itself: the clip views, the keyboard,
++/// performance view, the waveform marker editor and the sound editor
++bool shortcutPadsReachSoundEditor() {
++	UI* const ui = getCurrentUI();
++	return ui == &soundEditor || ui == &instrumentClipView || ui == &automationView || ui == &audioClipView
++	       || ui == &keyboardScreen || ui == &performanceView || ui == &sampleMarkerEditor;
++}
++
 +/// Open a setting on the Deluge, as its shortcut would: the sound editor on it, for the sound being played
 +void runPendingOpenSetting() {
 +	const int32_t which = pendingOpenSetting;
@@ -49454,7 +49465,7 @@ index 51a40bfd2..05409d61c 100644
  void HIDSysex::sysexReceived(MIDICable& cable, uint8_t* data, int32_t len) {
  	if (len < 3) {
  		return;
-@@ -35,6 +6158,10 @@ void HIDSysex::sysexReceived(MIDICable& cable, uint8_t* data, int32_t len) {
+@@ -35,6 +6169,10 @@ void HIDSysex::sysexReceived(MIDICable& cable, uint8_t* data, int32_t len) {
  		readBlock(cable);
  		break;
  
@@ -49465,7 +49476,7 @@ index 51a40bfd2..05409d61c 100644
  	default:
  		break;
  	}
-@@ -79,6 +6206,8 @@ void HIDSysex::sendDisplayIfChanged() {
+@@ -79,6 +6217,8 @@ void HIDSysex::sendDisplayIfChanged() {
  	// NB: timer is only used for throttling, under good conditions sending
  	// is driven by the display subsystem only
  	uiTimerManager.unsetTimer(TimerName::SYSEX_DISPLAY);
@@ -49474,7 +49485,7 @@ index 51a40bfd2..05409d61c 100644
  	if (midiDisplayCable == nullptr || AudioEngine::audioSampleTimer > midiDisplayUntil) {
  		return;
  	}
-@@ -236,3 +6365,493 @@ void HIDSysex::readBlock(MIDICable& cable) {
+@@ -236,3 +6376,499 @@ void HIDSysex::readBlock(MIDICable& cable) {
  	                                     // 		device->sendSysex(reply, packed + 7); //
  	cable.sendSysex(reply, packed + 10); //
  }
@@ -49861,6 +49872,12 @@ index 51a40bfd2..05409d61c 100644
 +			}
 +		}
 +		pendingKitRow = -1;
++	}
++	if (pendingKnobX >= 0 && !shortcutPadsReachSoundEditor()) {
++		// A browser, the waveform editor's file view, a picker...: there SHIFT + pad isn't the sound editor's, so the
++		// tablet's shortcut does nothing (it used to open the sound editor on top, changing the sound or oscillator
++		// a sample browser underneath would then load into)
++		pendingKnobX = -1;
 +	}
 +	if (pendingKnobX >= 0) {
 +		// As holding SHIFT and pressing the shortcut pad
