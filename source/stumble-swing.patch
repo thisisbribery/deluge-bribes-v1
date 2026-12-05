@@ -2134,6 +2134,639 @@ index 1cbefef8a..d7d8211c5 100644
  target_include_directories(deluge_dsp PRIVATE
    ${CMAKE_CURRENT_LIST_DIR}/..
    ${SHARED_INCLUDE}
+diff --git a/src/deluge/dsp/compressor/br_ott.cpp b/src/deluge/dsp/compressor/br_ott.cpp
+new file mode 100644
+index 000000000..806ca8a88
+--- /dev/null
++++ b/src/deluge/dsp/compressor/br_ott.cpp
+@@ -0,0 +1,305 @@
++/*
++ * Copyright (c) 2026 thisisbribery
++ *
++ * This file is part of The Synthstrom Audible Deluge Firmware.
++ *
++ * The Synthstrom Audible Deluge Firmware is free software: you can redistribute it and/or modify it under the
++ * terms of the GNU General Public License as published by the Free Software Foundation,
++ * either version 3 of the License, or (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY;
++ * without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
++ * See the GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License along with this program.
++ * If not, see <https://www.gnu.org/licenses/>.
++ */
++
++#include "dsp/compressor/br_ott.h"
++#include <arm_neon.h>
++
++namespace deluge::dsp {
++
++namespace {
++// Linkwitz-Riley crossovers (2nd order: two Butterworth halves at Q 0.5, made as one topology-preserving state variable
++// filter each, k = 2). Taking each lowpass with the highpass turned over keeps the two sides of a crossover in phase at
++// every frequency, so bands given different gains never cancel each other, and with equal gains they add up to an
++// allpass: the level is untouched, only the phase turns. At 44.1 kHz: g = tan(pi fc / fs), a1 = 1 / (1 + g (g + k)),
++// a2 = g a1, a3 = g a2
++constexpr float kK = 2.f;
++struct Svf {
++	float a1, a2, a3;
++};
++constexpr Svf kLp1{0.9875788843f, 0.0061911516f, 0.0000388125f}; // 88 Hz
++constexpr Svf kLp2{0.7181820629f, 0.1292741678f, 0.0232696016f}; // 2.5 kHz
++
++// The filter written out so every output is (something known from the state) + c * (in - lpB): each sample then waits
++// on one multiply-add, not a chain of them. With v3 = in - lpB, v1 = a1 lpA + a2 v3, v2 = lpB + a2 lpA + a3 v3:
++//   lpA' = 2 v1 - lpA          = (2 a1 - 1) lpA + 2 a2 v3
++//   lpB' = 2 v2 - lpB          = lpB + 2 a2 lpA + 2 a3 v3
++//   low  = v2                  = lpB + a2 lpA + a3 v3
++//   high = v2 + k v1 - in      = (a2 + k a1) lpA + (a3 + k a2 - 1) v3   (the highpass, turned over)
++struct SvfTerms {
++	float aA, aV, bA, bV, lA, lV, hA, hV;
++};
++constexpr SvfTerms terms(Svf f) {
++	return {2.f * f.a1 - 1.f, 2.f * f.a2, 2.f * f.a2, 2.f * f.a3, f.a2, f.a3, f.a2 + kK * f.a1, f.a3 + kK * f.a2 - 1.f};
++}
++constexpr SvfTerms kT1 = terms(kLp1);
++constexpr SvfTerms kT2 = terms(kLp2);
++
++[[gnu::always_inline]] inline float32x4_t lanes2(float lo, float hi) {
++	return vcombine_f32(vdup_n_f32(lo), vdup_n_f32(hi));
++}
++
++constexpr float kDbPerOctave = 6.0205999f;
++constexpr float kSamplesPerMs = 44.1f;
++
++/// log2 and 2^x on four lanes, the same fits as BrOtt::fastLog2 / fastPow2, never leaving NEON
++[[gnu::always_inline]] inline float32x4_t log2q(float32x4_t x) {
++	const uint32x4_t bits = vreinterpretq_u32_f32(x);
++	const float32x4_t exponent =
++	    vcvtq_f32_s32(vsubq_s32(vreinterpretq_s32_u32(vshrq_n_u32(bits, 23)), vdupq_n_s32(127)));
++	const float32x4_t m =
++	    vreinterpretq_f32_u32(vorrq_u32(vandq_u32(bits, vdupq_n_u32(0x007FFFFFu)), vdupq_n_u32(0x3F800000u)));
++	float32x4_t poly = vmlaq_f32(vdupq_n_f32(-1.029558393f), m, vdupq_n_f32(0.153924649f));
++	poly = vmlaq_f32(vdupq_n_f32(3.010850996f), poly, m);
++	poly = vmlaq_f32(vdupq_n_f32(-2.133886631f), poly, m);
++	return vaddq_f32(exponent, poly);
++}
++[[gnu::always_inline]] inline float32x4_t pow2q(float32x4_t p) {
++	p = vmaxq_f32(p, vdupq_n_f32(-126.f));
++	int32x4_t whole = vcvtq_s32_f32(p); // towards zero
++	// floor: one less where that went up (negative fractions); the compare's true is -1
++	whole = vaddq_s32(whole, vreinterpretq_s32_u32(vcltq_f32(p, vcvtq_f32_s32(whole))));
++	const float32x4_t f = vsubq_f32(p, vcvtq_f32_s32(whole)); // 0 to 1
++	const float32x4_t scale = vreinterpretq_f32_s32(vshlq_n_s32(vaddq_s32(whole, vdupq_n_s32(127)), 23));
++	float32x4_t poly = vmlaq_f32(vdupq_n_f32(0.2241283727f), f, vdupq_n_f32(0.0790204128f));
++	poly = vmlaq_f32(vdupq_n_f32(0.6968362422f), poly, f);
++	poly = vmlaq_f32(vdupq_n_f32(0.9998124567f), poly, f);
++	return vmulq_f32(scale, poly);
++}
++
++/// Soft clip into full scale, in the buffer's units: straight to 0.7, then a cubic knee (t - 4/27 t^3, flat at t =
++/// 1.5) that lands on full scale and stays there. No divide, no branch
++[[gnu::always_inline]] inline float32x4_t softClipQ(float32x4_t u) {
++	constexpr float kKnee = 0.7f * BrOtt::kUnit;
++	constexpr float kRoom = 0.3f * BrOtt::kUnit;
++	const float32x4_t a = vabsq_f32(u);
++	float32x4_t t = vmlaq_f32(vdupq_n_f32(-kKnee / kRoom), a, vdupq_n_f32(1.f / kRoom)); // (a - knee) / room
++	t = vminq_f32(vmaxq_f32(t, vdupq_n_f32(0.f)), vdupq_n_f32(1.5f));
++	const float32x4_t w = vmlsq_f32(vdupq_n_f32(kRoom), vmulq_f32(t, t), vdupq_n_f32(kRoom * 4.f / 27.f));
++	const float32x4_t shaped = vmlaq_f32(vminq_f32(a, vdupq_n_f32(kKnee)), t, w); // room (t - 4/27 t^3)
++	return vbslq_f32(vdupq_n_u32(0x80000000u), u, shaped);                        // the sign back
++}
++
++/// A value sliding sample by sample, two stereo samples at a time: v holds {s, s, s + 1, s + 1} for the next pair
++struct Ramp {
++	float32x4_t v;
++	float32x4_t step2;
++	/// For a pair of samples (left and right) starting from start and moving by step per sample
++	static Ramp make(float32x2_t start, float32x2_t step) {
++		const float32x2_t first = vadd_f32(start, step);
++		return {vcombine_f32(first, vadd_f32(first, step)), vcombine_f32(vadd_f32(step, step), vadd_f32(step, step))};
++	}
++	[[gnu::always_inline]] float32x4_t next() {
++		const float32x4_t now = v;
++		v = vaddq_f32(v, step2);
++		return now;
++	}
++};
++
++using Bands = float[4][BrOtt::kSubSamples * 2]; // low, mid, high, input; each a run of left, right
++
++/// One pair of samples out: each band at its gain, the fade in, the volume, the soft clip
++template <bool kFade>
++[[gnu::always_inline]] inline int32x4_t pairOut(const Bands& bands, int32_t i, Ramp& g0, Ramp& g1, Ramp& g2,
++                                                Ramp& volume, Ramp& fade) {
++	float32x4_t y = vmulq_f32(vld1q_f32(&bands[0][2 * i]), g0.next());
++	y = vmlaq_f32(y, vld1q_f32(&bands[1][2 * i]), g1.next());
++	y = vmlaq_f32(y, vld1q_f32(&bands[2][2 * i]), g2.next());
++	if constexpr (kFade) {
++		const float32x4_t dry = vld1q_f32(&bands[3][2 * i]);
++		y = vmlaq_f32(dry, fade.next(), vsubq_f32(y, dry));
++	}
++	return vcvtq_s32_f32(softClipQ(vmulq_f32(y, volume.next())));
++}
++
++/// A step of count samples out. Pairs of pairs, so two independent chains share the waiting
++template <bool kFade>
++[[gnu::always_inline]] inline void stepOut(StereoSample* samples, int32_t count, const Bands& bands, Ramp g0, Ramp g1,
++                                           Ramp g2, Ramp& volume, Ramp& fade) {
++	int32_t i = 0;
++	for (; i + 4 <= count; i += 4) {
++		const int32x4_t a = pairOut<kFade>(bands, i, g0, g1, g2, volume, fade);
++		const int32x4_t b = pairOut<kFade>(bands, i + 2, g0, g1, g2, volume, fade);
++		vst1q_s32(&samples[i].l, a);
++		vst1q_s32(&samples[i + 2].l, b);
++	}
++	if (i + 2 <= count) {
++		vst1q_s32(&samples[i].l, pairOut<kFade>(bands, i, g0, g1, g2, volume, fade));
++		i += 2;
++	}
++	if (i < count) {
++		// the last odd sample: its pair partner is the zeros written after the step's bands
++		vst1_s32(&samples[i].l, vget_low_s32(pairOut<kFade>(bands, i, g0, g1, g2, volume, fade)));
++	}
++}
++} // namespace
++
++float BrOtt::process(std::span<StereoSample> buffer, const Settings& settings) {
++	// The followers' coefficients for one step of kSub samples
++	const Tuning& tune = tuning;
++	if (settings.attackMs != coefAttackMs_ || settings.releaseMs != coefReleaseMs_) {
++		coefAttackMs_ = settings.attackMs;
++		coefReleaseMs_ = settings.releaseMs;
++		// the knobs scale the tuning's times, which are as written at their defaults
++		const float attackScale = settings.attackMs / kDefaultAttackMs;
++		const float releaseScale = settings.releaseMs / kDefaultReleaseMs;
++		for (int32_t b = 0; b < 4; b++) {
++			attack_[b] = 1.f - std::exp(-kSub / (std::max(tune.attackMs[b] * attackScale, 0.05f) * kSamplesPerMs));
++			release_[b] = 1.f - std::exp(-kSub / (std::max(tune.releaseMs[b] * releaseScale, 0.05f) * kSamplesPerMs));
++		}
++	}
++	const float32x4_t wet = vdupq_n_f32(std::clamp(settings.blend, 0.f, 1.f));
++	const float32x4_t amount = vdupq_n_f32(settings.amount);
++	const float32x4_t upward = vdupq_n_f32(settings.upward);
++	const float32x4_t attack = vld1q_f32(attack_);
++	const float32x4_t release = vld1q_f32(release_);
++
++	// The output volume slides across the whole buffer
++	const float perSample = 1.f / static_cast<float>(std::max<size_t>(buffer.size(), 1));
++	const float drive = fastPow2(tune.drive * settings.amount * (1.f / kDbPerOctave)); // dB into the soft clip
++	const float32x2_t volumeStart = {settings.volumeStartL * drive, settings.volumeStartR * drive};
++	const float32x2_t volumeEnd = {settings.volumeEndL * drive, settings.volumeEndR * drive};
++	Ramp volume = Ramp::make(volumeStart, vmul_n_f32(vsub_f32(volumeEnd, volumeStart), perSample));
++
++	// Coming on (amount up from 0, or the mode picked): fade in from the untouched input over this block, so the
++	// crossovers' phase turn doesn't click
++	const bool fadeIn = !running_;
++	running_ = true;
++	Ramp fade = Ramp::make(vdup_n_f32(0.f), vdup_n_f32(perSample));
++
++	// Lanes 0 and 1 the 88 Hz filter, 2 and 3 the 2.5 kHz one
++	const float32x4_t aA = lanes2(kT1.aA, kT2.aA);
++	const float32x4_t aV = lanes2(kT1.aV, kT2.aV);
++	const float32x4_t bA = lanes2(kT1.bA, kT2.bA);
++	const float32x4_t bV = lanes2(kT1.bV, kT2.bV);
++	const float32x4_t lA = lanes2(kT1.lA, kT2.lA);
++	const float32x4_t lV = lanes2(kT1.lV, kT2.lV);
++	const float32x4_t hA = lanes2(kT1.hA, kT2.hA);
++	const float32x4_t hV = lanes2(kT1.hV, kT2.hV);
++	float32x4_t lpA = vld1q_f32(lpA_);
++	float32x4_t lpB = vld1q_f32(lpB_);
++	float32x2_t upperLast = vld1_f32(upperLast_);
++	float32x2_t lowLast = vld1_f32(lowLast_);
++	float32x2_t inLast = vld1_f32(inLast_);
++
++	float32x4_t envelope = vld1q_f32(envelope_);
++	float32x4_t gain = vld1q_f32(gain_);
++	float32x4_t deepestDown = vdupq_n_f32(0.f);
++	alignas(16) Bands bands;
++
++	size_t done = 0;
++	while (done < buffer.size()) {
++		const int32_t count = static_cast<int32_t>(std::min<size_t>(kSub, buffer.size() - done));
++		StereoSample* samples = &buffer[done];
++
++		// Split, and find each band's peak over the step
++		float32x2_t peakLow = vdup_n_f32(0.f);
++		float32x2_t peakMid = vdup_n_f32(0.f);
++		float32x2_t peakHigh = vdup_n_f32(0.f);
++		for (int32_t i = 0; i < count; i++) {
++			const float32x2_t x = vcvt_f32_s32(vld1_s32(&samples[i].l));
++			const float32x4_t in = vcombine_f32(x, upperLast);
++			const float32x4_t v3 = vsubq_f32(in, lpB);
++			const float32x4_t low = vmlaq_f32(vmlaq_f32(lpB, lA, lpA), lV, v3);
++			const float32x4_t high = vmlaq_f32(vmulq_f32(hA, lpA), hV, v3);
++			lpB = vmlaq_f32(vmlaq_f32(lpB, bA, lpA), bV, v3);
++			lpA = vmlaq_f32(vmulq_f32(aA, lpA), aV, v3);
++
++			// This sample's low and upper bands; the last sample's mid and high
++			const float32x2_t mid = vget_high_f32(low);
++			const float32x2_t top = vget_high_f32(high);
++			upperLast = vget_low_f32(high);
++			vst1_f32(&bands[0][2 * i], lowLast);
++			vst1_f32(&bands[1][2 * i], mid);
++			vst1_f32(&bands[2][2 * i], top);
++			vst1_f32(&bands[3][2 * i], inLast);
++			peakLow = vmax_f32(peakLow, vabs_f32(lowLast));
++			peakMid = vmax_f32(peakMid, vabs_f32(mid));
++			peakHigh = vmax_f32(peakHigh, vabs_f32(top));
++			lowLast = vget_low_f32(low);
++			inLast = x;
++		}
++		if (count & 1) {
++			// the odd last sample goes out in a pair: give its partner zeros
++			for (auto& band : bands) {
++				vst1_f32(&band[2 * count], vdup_n_f32(0.f));
++			}
++		}
++
++		// Follow (lanes: low, mid, high, high), in units of full scale
++		const float32x4_t peak =
++		    vmulq_n_f32(vcombine_f32(vpmax_f32(peakLow, peakMid), vpmax_f32(peakHigh, peakHigh)), 1.f / kUnit);
++		const float32x4_t rate = vbslq_f32(vcgtq_f32(peak, envelope), attack, release);
++		envelope = vmlaq_f32(envelope, rate, vsubq_f32(peak, envelope));
++		// keeps the follower out of denormals in silence
++		envelope =
++		    vreinterpretq_f32_u32(vandq_u32(vreinterpretq_u32_f32(envelope), vcgeq_f32(envelope, vdupq_n_f32(1e-9f))));
++		const float32x4_t levelDb = vmulq_n_f32(log2q(vmaxq_f32(envelope, vdupq_n_f32(1e-9f))), kDbPerOctave);
++
++		// Each band's gain, as BrOtt::bandGainDb works it out
++		const float32x4_t down = vmulq_f32(
++		    vminq_f32(vmulq_n_f32(vsubq_f32(vld1q_f32(tune.downThreshold), levelDb), tune.downSlope), vdupq_n_f32(0.f)),
++		    amount);
++		float32x4_t up = vmulq_n_f32(vsubq_f32(vld1q_f32(tune.upThreshold), levelDb), tune.upSlope);
++		up = vminq_f32(vmaxq_f32(up, vdupq_n_f32(0.f)), vdupq_n_f32(tune.maxLift));
++		// the gate: the lift fades out over the 10 dB under it
++		float32x4_t gate = vmlaq_n_f32(vdupq_n_f32(1.f - tune.gate * 0.1f), levelDb, 0.1f);
++		gate = vminq_f32(vmaxq_f32(gate, vdupq_n_f32(0.f)), vdupq_n_f32(1.f));
++		up = vmulq_f32(up, gate);
++		const float32x4_t gainDb = vmlaq_f32(down, amount, vmlaq_f32(vld1q_f32(tune.makeup), upward, up));
++		deepestDown = vminq_f32(deepestDown, vmulq_f32(down, wet));
++
++		// BLEND mixed into the gain (which stays in phase), slid to across the step
++		const float32x4_t target = vmlaq_f32(
++		    vdupq_n_f32(1.f), wet, vsubq_f32(pow2q(vmulq_n_f32(gainDb, 1.f / kDbPerOctave)), vdupq_n_f32(1.f)));
++		const float perStep = (count == kSub) ? (1.f / kSub) : 1.f / static_cast<float>(count);
++		const float32x4_t step = vmulq_n_f32(vsubq_f32(target, gain), perStep);
++		const float32x2_t gainLo = vget_low_f32(gain);
++		const float32x2_t gainHi = vget_high_f32(gain);
++		const float32x2_t stepLo = vget_low_f32(step);
++		const float32x2_t stepHi = vget_high_f32(step);
++		const Ramp g0 = Ramp::make(vdup_lane_f32(gainLo, 0), vdup_lane_f32(stepLo, 0));
++		const Ramp g1 = Ramp::make(vdup_lane_f32(gainLo, 1), vdup_lane_f32(stepLo, 1));
++		const Ramp g2 = Ramp::make(vdup_lane_f32(gainHi, 0), vdup_lane_f32(stepHi, 0));
++
++		if (fadeIn) {
++			stepOut<true>(samples, count, bands, g0, g1, g2, volume, fade);
++		}
++		else {
++			stepOut<false>(samples, count, bands, g0, g1, g2, volume, fade);
++		}
++		if (count & 1) {
++			// the pair took the volume one sample too far
++			volume.v = vsubq_f32(volume.v, vmulq_n_f32(volume.step2, 0.5f));
++			fade.v = vsubq_f32(fade.v, vmulq_n_f32(fade.step2, 0.5f));
++		}
++		// land exactly on the targets, so rounding doesn't build up
++		gain = target;
++		done += count;
++	}
++
++	vst1q_f32(lpA_, lpA);
++	vst1q_f32(lpB_, lpB);
++	vst1_f32(upperLast_, upperLast);
++	vst1_f32(lowLast_, lowLast);
++	vst1_f32(inLast_, inLast);
++	vst1q_f32(envelope_, envelope);
++	vst1q_f32(gain_, gain);
++	const float32x2_t deepest = vpmin_f32(vget_low_f32(deepestDown), vget_high_f32(deepestDown));
++	return -std::min(vget_lane_f32(deepest, 0), vget_lane_f32(deepest, 1));
++}
++
++} // namespace deluge::dsp
+diff --git a/src/deluge/dsp/compressor/br_ott.h b/src/deluge/dsp/compressor/br_ott.h
+new file mode 100644
+index 000000000..c4f0613eb
+--- /dev/null
++++ b/src/deluge/dsp/compressor/br_ott.h
+@@ -0,0 +1,152 @@
++/*
++ * Copyright (c) 2026 thisisbribery
++ *
++ * This file is part of The Synthstrom Audible Deluge Firmware.
++ *
++ * The Synthstrom Audible Deluge Firmware is free software: you can redistribute it and/or modify it under the
++ * terms of the GNU General Public License as published by the Free Software Foundation,
++ * either version 3 of the License, or (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY;
++ * without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
++ * See the GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License along with this program.
++ * If not, see <https://www.gnu.org/licenses/>.
++ */
++
++// BR-OTT: a three band upward + downward compressor that smashes on purpose, as a MODE of the stock compressor.
++//
++// The signal is split at 88 Hz and 2.5 kHz by Linkwitz-Riley crossovers, whose bands stay in phase with each other, so
++// giving them different gains never makes them cancel, and with no compression they add back to the input's level
++// (only its phase turns). Each band has a fast peak follower and its own gain: infinite ratio downward over one
++// threshold, hard upward under a higher one (so between the two, louder in comes out quieter: the pump), a gate far
++// down so true silence stays silent, and a big makeup. Gains are worked out every 16 samples and slid across them. The
++// output volume goes on last, driven into a soft clip at full scale for grit. The output is one sample late (the two
++// crossovers run side by side, see below).
++//
++// The compressor's own controls drive it: THRESHOLD is the amount (every band's gains and the drive scale with it, 0 is
++// off), RATIO the upward lift (the middle of the knob is the tuning below, the top doubles it), ATTACK and RELEASE
++// scale the tuning's times (as written at the knobs' defaults), BLEND the wet / dry mix (mixed into each band's gain,
++// so a dry signal and a phase-turned wet one never comb against each other).
++
++#pragma once
++
++#include "dsp/stereo_sample.h"
++#include <algorithm>
++#include <bit>
++#include <cmath>
++#include <cstdint>
++#include <span>
++
++namespace deluge::dsp {
++
++/// What the compressor does. CLASSIC is the stock RMS feedback compressor
++enum class CompMode : uint8_t { CLASSIC, BR_OTT, NUM_MODES };
++
++inline const char* compModeToString(CompMode mode) {
++	return mode == CompMode::BR_OTT ? "brott" : "classic";
++}
++
++inline CompMode stringToCompMode(const char* string) {
++	return (string[0] == 'b') ? CompMode::BR_OTT : CompMode::CLASSIC;
++}
++
++/// The tuning, set by ear on hardware. Per band arrays are low, mid, high, and a copy of high (so all four NEON lanes
++/// stay sane). Levels in dB relative to full scale (kUnit): sounds reach the compressor before their volume, often
++/// 10 dB or more over it. Times in ms at the compressor's default ATTACK and RELEASE
++struct BrOttTuning {
++	float downThreshold[4] = {-16.f, -13.f, -18.f, -18.f};
++	float upThreshold[4] = {-11.f, -12.f, -11.f, -11.f};
++	float makeup[4] = {22.f, 18.f, 22.f, 22.f};
++	float attackMs[4] = {3.f, 1.f, 0.5f, 0.5f};
++	float releaseMs[4] = {25.f, 20.f, 15.f, 15.f};
++	float downSlope = 1.f; ///< 1 = infinite ratio
++	float upSlope = 0.85f; ///< about 1:6.7 upward
++	float maxLift = 30.f;  ///< at upward 1
++	float gate = -75.f;    ///< the lift fades out over the 10 dB under this
++	float drive = 18.f;    ///< dB into the soft clip, after the volume, at full amount
++};
++
++class BrOtt {
++public:
++	struct Settings {
++		float amount;    ///< 0 to 1: how far every band's gains go (THRESHOLD)
++		float upward;    ///< 0 to 2: the upward lift, 1 = the tuning below (RATIO)
++		float attackMs;  ///< the compressor's attack
++		float releaseMs; ///< the compressor's release
++		float blend;     ///< 0 to 1: wet
++		/// The output volume (linear, per channel) at the start and end of the buffer: it slides between them
++		float volumeStartL;
++		float volumeStartR;
++		float volumeEndL;
++		float volumeEndR;
++	};
++
++	/// Full scale in the buffers the compressor runs on
++	static constexpr float kUnit = 16777216.f;
++
++	/// Gains are worked out once per this many samples and slid across them
++	static constexpr int32_t kSubSamples = 16;
++
++	void reset() { *this = BrOtt{}; }
++
++	/// Process the buffer in place, the volume included, soft clipped at full scale after it. Returns the deepest
++	/// downward gain reduction in the block, in dB (0 or more)
++	float process(std::span<StereoSample> buffer, const Settings& settings);
++
++	using Tuning = BrOttTuning;
++	static constexpr Tuning tuning{};
++
++	/// The compressor's default ATTACK and RELEASE, where the tuning's times are as written
++	static constexpr float kDefaultAttackMs = 1.3108f;
++	static constexpr float kDefaultReleaseMs = 54.06f;
++
++	/// The gain for a band at level levelDb, in dB. down gets the downward part (0 or less)
++	static float bandGainDb(int32_t band, float levelDb, const Settings& settings, float& down) {
++		const Tuning& t = tuning;
++		down = std::min(0.f, (t.downThreshold[band] - levelDb) * t.downSlope) * settings.amount;
++		float up = std::clamp((t.upThreshold[band] - levelDb) * t.upSlope, 0.f, t.maxLift);
++		up *= std::clamp(1.f - (t.gate - levelDb) * 0.1f, 0.f, 1.f);
++		return down + settings.amount * (settings.upward * up + t.makeup[band]);
++	}
++
++	// log2 and 2^x without a divide (cubic fits: log2 within 0.0014, 2^x within 0.02%, well under 0.01 dB)
++	static float fastLog2(float x) {
++		const uint32_t bits = std::bit_cast<uint32_t>(x);
++		const float exponent = static_cast<float>(static_cast<int32_t>(bits >> 23) - 127);
++		const float m = std::bit_cast<float>((bits & 0x007FFFFFu) | 0x3F800000u); // 1 to 2
++		return exponent + (((0.153924649f * m - 1.029558393f) * m + 3.010850996f) * m - 2.133886631f);
++	}
++	static float fastPow2(float p) {
++		p = std::max(p, -126.f);
++		int32_t whole = static_cast<int32_t>(p);
++		whole -= (p < static_cast<float>(whole)) ? 1 : 0; // floor
++		const float f = p - static_cast<float>(whole);    // 0 to 1
++		const float scale = std::bit_cast<float>(static_cast<uint32_t>(whole + 127) << 23);
++		return scale * (((0.0790204128f * f + 0.2241283727f) * f + 0.6968362422f) * f + 0.9998124567f);
++	}
++
++private:
++	static constexpr int32_t kSub = kSubSamples;
++
++	// Both crossovers' state variable filters run as one 4 lane NEON filter: lanes 0 and 1 are the 88 Hz split of
++	// this sample (left, right), lanes 2 and 3 the 2.5 kHz split of the last sample's upper band. So they don't wait on
++	// each other, and the output is one sample late. The filters run in the buffer's own units (full scale = kUnit)
++	float lpA_[4] = {0.f, 0.f, 0.f, 0.f};
++	float lpB_[4] = {0.f, 0.f, 0.f, 0.f};
++	float upperLast_[2] = {0.f, 0.f}; ///< the last sample's upper band, into the 2.5 kHz split
++	float lowLast_[2] = {0.f, 0.f};   ///< the last sample's low band, to line up with its mid and high
++	float inLast_[2] = {0.f, 0.f};    ///< the last sample's input, for the fade in
++	// Per band (low, mid, high, and lane 3 a copy of high so all four lanes stay sane)
++	float envelope_[4] = {0.f, 0.f, 0.f, 0.f}; ///< linear, in units of full scale
++	float gain_[4] = {1.f, 1.f, 1.f, 1.f};     ///< linear, where the last block left it
++	// The followers' coefficients, worked out again only when ATTACK or RELEASE move
++	float coefAttackMs_ = -1.f;
++	float coefReleaseMs_ = -1.f;
++	float attack_[4] = {0.f, 0.f, 0.f, 0.f};
++	float release_[4] = {0.f, 0.f, 0.f, 0.f};
++	bool running_ = false; ///< false until the first block after a reset: that one fades in
++};
++
++} // namespace deluge::dsp
+diff --git a/src/deluge/dsp/compressor/rms_feedback.cpp b/src/deluge/dsp/compressor/rms_feedback.cpp
+index 0f535e94a..1d2dc3475 100644
+--- a/src/deluge/dsp/compressor/rms_feedback.cpp
++++ b/src/deluge/dsp/compressor/rms_feedback.cpp
+@@ -49,17 +49,29 @@ void RMSFeedbackCompressor::updateER(float numSamples, q31_t finalVolume) {
+ 	er = runEnvelope(lastER, er, numSamples);
+ }
+ /// This renders at a 'neutral' volume, so that at threshold zero the volume in unchanged
+-void RMSFeedbackCompressor::renderVolNeutral(std::span<StereoSample> buffer, q31_t finalVolume) {
++void RMSFeedbackCompressor::renderVolNeutral(std::span<StereoSample> buffer, q31_t finalVolume,
++                                             deluge::dsp::BrOtt* ott) {
+ 	// this is a bit gross - the compressor can inherently apply volume changes, but in the case of the per clip
+ 	// compressor that's already been handled by the reverb send, and the logic there is tightly coupled such that
+ 	// I couldn't extract correct volume levels from it.
+-	render(buffer, 1 << 27, 1 << 27, finalVolume >> 3);
++	render(buffer, 1 << 27, 1 << 27, finalVolume >> 3, ott);
+ }
+ constexpr uint8_t saturationAmount = 3;
+ void RMSFeedbackCompressor::render(std::span<StereoSample> buffer, q31_t volAdjustL, q31_t volAdjustR,
+-                                   q31_t finalVolume) {
++                                   q31_t finalVolume, deluge::dsp::BrOtt* ott) {
++	// BR-OTT: its three bands replace everything below (BLEND mixed into them, the volume CLASSIC would put on with no
++	// compression, and its own soft clip in place of the tanh), so levels match CLASSIC with no compression
++	if (mode_ != deluge::dsp::CompMode::BR_OTT || thresholdKnobPos <= 0) {
++		ott = nullptr;
++	}
++	if (ott != nullptr && !ottRanLastTime_) {
++		ott->reset();
++	}
++	ottRanLastTime_ = (ott != nullptr);
++	const bool blending = (wet != ONE_Q31) && (ott == nullptr);
++
+ 	// make a copy for blending if we need to
+-	if (wet != ONE_Q31) {
++	if (blending) {
+ 		memcpy(dryBuffer.data(), buffer.data(), buffer.size_bytes());
+ 	}
+ 
+@@ -71,6 +83,35 @@ void RMSFeedbackCompressor::render(std::span<StereoSample> buffer, q31_t volAdju
+ 		    (uint32_t)lshiftAndSaturateUnknown(buffer[0].r, saturationAmount) + 2147483648u;
+ 		onLastTime = true;
+ 	}
++	if (ott != nullptr) {
++		// The same volume CLASSIC would put on with no compression (currentVolume is 5.26, the step below turns it
++		// into a multiplier of gain * volAdjust / 2^29), slid across the buffer and applied inside BR-OTT, which soft
++		// clips after it. So this skips the per-sample loop below altogether
++		const float gain = std::min<float>(std::exp(baseGain_), 31);
++		constexpr float kFromVolume = 1.f / 268435456.f; // 2^28
++		const float endL = gain * float(volAdjustL) * (1.f / 536870912.f);
++		const float endR = gain * float(volAdjustR) * (1.f / 536870912.f);
++		const float ottDown = ott->process(buffer, {
++		                                               .amount = float(thresholdKnobPos) / ONE_Q31f,
++		                                               .upward = getUpwardForDisplay(),
++		                                               .attackMs = attackMS,
++		                                               .releaseMs = releaseMS,
++		                                               .blend = float(wet) / ONE_Q31f,
++		                                               .volumeStartL = float(currentVolumeL) * kFromVolume,
++		                                               .volumeStartR = float(currentVolumeR) * kFromVolume,
++		                                               .volumeEndL = endL,
++		                                               .volumeEndR = endR,
++		                                           });
++		currentVolumeL = static_cast<q31_t>(std::clamp(endL * 268435456.f, -2147483648.f, 2147483520.f));
++		currentVolumeR = static_cast<q31_t>(std::clamp(endR * 268435456.f, -2147483648.f, 2147483520.f));
++		// CLASSIC picks up from nothing if it's switched back to
++		state = 0;
++		er = 0;
++		// for LEDs, as below: dB to nepers, then the same scaling
++		gainReduction = std::clamp<int32_t>(ottDown * (1.f / 8.6858896f) * 4 * 4, 0, 127);
++		return;
++	}
++
+ 	// we update this every time since we won't know if the song volume changed
+ 	updateER(buffer.size(), finalVolume);
+ 
+@@ -108,7 +149,7 @@ void RMSFeedbackCompressor::render(std::span<StereoSample> buffer, q31_t volAdju
+ 		sample.r = multiply_32x32_rshift32(sample.r, currentVolumeR) << 4;
+ 		sample.r = getTanHAntialiased(sample.r, &lastSaturationTanHWorkingValue[1], saturationAmount);
+ 		// wet/dry blend
+-		if (wet != ONE_Q31) {
++		if (blending) {
+ 			sample.l = multiply_32x32_rshift32(sample.l, wet);
+ 			sample.l = multiply_accumulate_32x32_rshift32_rounded(sample.l, dry_it->l, dry);
+ 			sample.l <<= 1; // correct for the two multiplications
+diff --git a/src/deluge/dsp/compressor/rms_feedback.h b/src/deluge/dsp/compressor/rms_feedback.h
+index 86a27eb51..0499d8f2f 100644
+--- a/src/deluge/dsp/compressor/rms_feedback.h
++++ b/src/deluge/dsp/compressor/rms_feedback.h
+@@ -18,6 +18,7 @@
+ #pragma once
+ 
+ #include "definitions_cxx.hpp"
++#include "dsp/compressor/br_ott.h"
+ #include "dsp/filter/ladder_components.h"
+ #include "dsp/stereo_sample.h"
+ #include <cmath>
+@@ -44,8 +45,23 @@ public:
+ 		er = 0;
+ 		mean = 0;
+ 		onLastTime = false;
++		ottRanLastTime_ = false;
+ 	}
+ 
++	/// CLASSIC, or BR-OTT (Bribeluge): three bands, upward and downward, on the same controls. BR-OTT's state lives
++	/// with the owner's other optional effect state (ModControllableAudio::getBrOtt()) and is handed to render(), so
++	/// the compressor itself doesn't grow: every kit row carries one
++	[[nodiscard]] deluge::dsp::CompMode getMode() const { return mode_; }
++	void setMode(deluge::dsp::CompMode mode) {
++		if (mode == mode_) {
++			return;
++		}
++		mode_ = mode;
++		reset();
++	}
++	/// BR-OTT's upward lift, from RATIO: 0 to 2, 1 in the middle of the knob
++	[[nodiscard]] float getUpwardForDisplay() const { return 2.f * float(ratioKnobPos) / ONE_Q31f; }
++
+ 	/// Render the compressor in-place using the provided buffer.
+ 	///
+ 	/// Assumes the input is 24-bit peak-to-peak (-2^23 to 2^23), and keeps the output in that range.
+@@ -55,12 +71,14 @@ public:
+ 	/// @param volAdjustL Linear gain to apply to the left channel as a 4.27 signed fixed point number.
+ 	/// @param volAdjustL Linear gain to apply to the right channel as a 4.27 signed fixed point number.
+ 	/// @param finalVolume Linear peak-to-peak volume scale, as a 3.29 fixed-point integer.
+-	void render(std::span<StereoSample> buffer, q31_t volAdjustL, q31_t volAdjustR, q31_t finalVolume);
++	/// @param ott BR-OTT's state, needed when the mode is BR-OTT (without it, it renders as CLASSIC)
++	void render(std::span<StereoSample> buffer, q31_t volAdjustL, q31_t volAdjustR, q31_t finalVolume,
++	            deluge::dsp::BrOtt* ott = nullptr);
+ 
+ 	/// Render the compressor with neutral left/right gain and with the finalVolume tweaked so the compressor applies
+ 	/// 0db gain change at theshold zero. Used by the per-clip compressors because the clip volume is applied without
+ 	/// the compressor being involved.
+-	void renderVolNeutral(std::span<StereoSample> buffer, q31_t finalVolume);
++	void renderVolNeutral(std::span<StereoSample> buffer, q31_t finalVolume, deluge::dsp::BrOtt* ott = nullptr);
+ 
+ 	/// Compute an updated envelope value, using the attack time constant if desired > current and the release time
+ 	/// constant otherwise.
+@@ -127,7 +145,7 @@ public:
+ 	}
+ 
+ 	/// Get the current sidechain cutoff frequency as a full-scale (0 to 2^31) integer
+-	q31_t getSidechain() { return sideChainKnobPos; }
++	[[nodiscard]] q31_t getSidechain() const { return sideChainKnobPos; }
+ 
+ 	/// Get the current sidechain cutoff frequency in hertz.
+ 	[[nodiscard]] inline constexpr float getSidechainForDisplay() const { return fc_hz; }
+@@ -147,7 +165,7 @@ public:
+ 	}
+ 
+ 	/// returns blend in q31
+-	constexpr q31_t getBlend() { return wet; }
++	[[nodiscard]] constexpr q31_t getBlend() const { return wet; }
+ 	/// returns blend as an integer percentage
+ 	constexpr int32_t getBlendForDisplay() { return wet > (127 << 24) ? 100 : 100 * (wet >> 24) >> 7; }
+ 
+@@ -209,6 +227,9 @@ private:
+ 	/// tanh working values for output saturation
+ 	uint32_t lastSaturationTanHWorkingValue[2] = {0};
+ 	bool onLastTime = false;
++	// These two sit in the padding after onLastTime, so they cost no room
++	deluge::dsp::CompMode mode_ = deluge::dsp::CompMode::CLASSIC;
++	bool ottRanLastTime_ = false; ///< false: BR-OTT's next block starts from a reset (and fades in)
+ 
+ 	// sidechain filter
+ 	deluge::dsp::filter::BasicFilterComponent hpfL;
 diff --git a/src/deluge/dsp/crusher.h b/src/deluge/dsp/crusher.h
 new file mode 100644
 index 000000000..3dc0c110b
@@ -26913,7 +27546,7 @@ index 000000000..2ddbac357
 +extern SynthCategoryMenu synthCategoryMenu;
 +} // namespace deluge::gui::context_menu
 diff --git a/src/deluge/gui/l10n/english.json b/src/deluge/gui/l10n/english.json
-index 683a26648..9ca1287ad 100644
+index 683a26648..4eaccba0f 100644
 --- a/src/deluge/gui/l10n/english.json
 +++ b/src/deluge/gui/l10n/english.json
 @@ -47,6 +47,8 @@
@@ -27250,7 +27883,7 @@ index 683a26648..9ca1287ad 100644
      "STRING_FOR_MOD_MATRIX": "Mod matrix",
      "STRING_FOR_CHECKSUM_FAIL": "Checksum fail",
      "STRING_FOR_WRONG_SIZE": "Wrong size?",
-@@ -997,9 +1261,214 @@
+@@ -997,9 +1261,218 @@
      "STRING_FOR_DEFAULT_CLIP_TYPE": "Clip Type",
      "STRING_FOR_DEFAULT_NEW_CLIP_TYPE": "New Clip Type",
      "STRING_FOR_DEFAULT_USE_LAST_CLIP_TYPE": "Use Last Clip Type",
@@ -27463,7 +28096,11 @@ index 683a26648..9ca1287ad 100644
 +    "STRING_FOR_VARIATION": "Variation",
 +    "STRING_FOR_STUTTER_VARIATION": "Stutter variation",
 +    "STRING_FOR_MIX": "Mix",
-+    "STRING_FOR_STUTTER_MIX": "Stutter mix"
++    "STRING_FOR_STUTTER_MIX": "Stutter mix",
++    "STRING_FOR_COMP_MODE": "Mode",
++    "STRING_FOR_COMP_MODE_MENU_TITLE": "Comp mode",
++    "STRING_FOR_COMP_CLASSIC": "Classic",
++    "STRING_FOR_COMP_BR_OTT": "BR-OTT"
    }
  }
 diff --git a/src/deluge/gui/l10n/full_text.h b/src/deluge/gui/l10n/full_text.h
@@ -27530,7 +28167,7 @@ index 000000000..87187d520
 +
 +} // namespace deluge::l10n
 diff --git a/src/deluge/gui/l10n/g_english.cpp b/src/deluge/gui/l10n/g_english.cpp
-index 0032e81ac..43f13b2ac 100644
+index 0032e81ac..79b84bf1d 100644
 --- a/src/deluge/gui/l10n/g_english.cpp
 +++ b/src/deluge/gui/l10n/g_english.cpp
 @@ -60,6 +60,8 @@ PLACE_SDRAM_DATA Language english{
@@ -27867,7 +28504,7 @@ index 0032e81ac..43f13b2ac 100644
          {STRING_FOR_MOD_MATRIX, "Mod matrix"},
          {STRING_FOR_CHECKSUM_FAIL, "Checksum fail"},
          {STRING_FOR_WRONG_SIZE, "Wrong size?"},
-@@ -1010,10 +1274,215 @@ PLACE_SDRAM_DATA Language english{
+@@ -1010,10 +1274,219 @@ PLACE_SDRAM_DATA Language english{
          {STRING_FOR_DEFAULT_CLIP_TYPE, "Clip Type"},
          {STRING_FOR_DEFAULT_NEW_CLIP_TYPE, "New Clip Type"},
          {STRING_FOR_DEFAULT_USE_LAST_CLIP_TYPE, "Use Last Clip Type"},
@@ -28080,11 +28717,15 @@ index 0032e81ac..43f13b2ac 100644
 +        {STRING_FOR_STUTTER_VARIATION, "Stutter variation"},
 +        {STRING_FOR_MIX, "Mix"},
 +        {STRING_FOR_STUTTER_MIX, "Stutter mix"},
++        {STRING_FOR_COMP_MODE, "Mode"},
++        {STRING_FOR_COMP_MODE_MENU_TITLE, "Comp mode"},
++        {STRING_FOR_COMP_CLASSIC, "Classic"},
++        {STRING_FOR_COMP_BR_OTT, "BR-OTT"},
      },
  };
  } // namespace deluge::l10n::built_in
 diff --git a/src/deluge/gui/l10n/g_seven_segment.cpp b/src/deluge/gui/l10n/g_seven_segment.cpp
-index 2024bd2f7..cfe2a28fa 100644
+index 2024bd2f7..2d652baa9 100644
 --- a/src/deluge/gui/l10n/g_seven_segment.cpp
 +++ b/src/deluge/gui/l10n/g_seven_segment.cpp
 @@ -67,6 +67,30 @@ PLACE_SDRAM_DATA Language seven_segment{
@@ -28390,7 +29031,7 @@ index 2024bd2f7..cfe2a28fa 100644
          {STRING_FOR_LOOP_TOO_SHORT, "CANT"},
          {STRING_FOR_LOOP_HALVED, "HALF"},
          {STRING_FOR_LOOP_TOO_LONG, "CANT"},
-@@ -563,8 +824,216 @@ PLACE_SDRAM_DATA Language seven_segment{
+@@ -563,8 +824,220 @@ PLACE_SDRAM_DATA Language seven_segment{
          {STRING_FOR_NOTE_ROW_EDITOR_FILL, "FILL"},
          {STRING_FOR_DEFAULT_NEW_CLIP_TYPE, "TYPE"},
          {STRING_FOR_DEFAULT_USE_LAST_CLIP_TYPE, "LAST"},
@@ -28604,6 +29245,10 @@ index 2024bd2f7..cfe2a28fa 100644
 +        {STRING_FOR_STUTTER_VARIATION, "VARI"},
 +        {STRING_FOR_MIX, "MIX"},
 +        {STRING_FOR_STUTTER_MIX, "MIX"},
++        {STRING_FOR_COMP_MODE, "MODE"},
++        {STRING_FOR_COMP_MODE_MENU_TITLE, "MODE"},
++        {STRING_FOR_COMP_CLASSIC, "CLAS"},
++        {STRING_FOR_COMP_BR_OTT, "BOTT"},
      },
      &built_in::english,
  };
@@ -28703,7 +29348,7 @@ index 63586cdc2..9963afd88 100644
 +int32_t recentLookupByContent(std::string_view text, size_t depth = 16);
  } // namespace deluge::l10n
 diff --git a/src/deluge/gui/l10n/seven_segment.json b/src/deluge/gui/l10n/seven_segment.json
-index bc5dd6c8c..74fa6ec46 100644
+index bc5dd6c8c..ac438acb4 100644
 --- a/src/deluge/gui/l10n/seven_segment.json
 +++ b/src/deluge/gui/l10n/seven_segment.json
 @@ -59,6 +59,30 @@
@@ -29022,7 +29667,7 @@ index bc5dd6c8c..74fa6ec46 100644
  
          "STRING_FOR_LOOP_TOO_SHORT": "CANT",
          "STRING_FOR_LOOP_HALVED": "HALF",
-@@ -605,9 +879,217 @@
+@@ -605,9 +879,221 @@
  
          "STRING_FOR_DEFAULT_NEW_CLIP_TYPE": "TYPE",
          "STRING_FOR_DEFAULT_USE_LAST_CLIP_TYPE": "LAST",
@@ -29238,11 +29883,15 @@ index bc5dd6c8c..74fa6ec46 100644
 +        "STRING_FOR_VARIATION": "VARI",
 +        "STRING_FOR_STUTTER_VARIATION": "VARI",
 +        "STRING_FOR_MIX": "MIX",
-+        "STRING_FOR_STUTTER_MIX": "MIX"
++        "STRING_FOR_STUTTER_MIX": "MIX",
++        "STRING_FOR_COMP_MODE": "MODE",
++        "STRING_FOR_COMP_MODE_MENU_TITLE": "MODE",
++        "STRING_FOR_COMP_CLASSIC": "CLAS",
++        "STRING_FOR_COMP_BR_OTT": "BOTT"
      }
  }
 diff --git a/src/deluge/gui/l10n/strings.h b/src/deluge/gui/l10n/strings.h
-index 2039f041f..45fb6424d 100644
+index 2039f041f..b597975d6 100644
 --- a/src/deluge/gui/l10n/strings.h
 +++ b/src/deluge/gui/l10n/strings.h
 @@ -64,6 +64,8 @@ enum class String : size_t {
@@ -29588,7 +30237,7 @@ index 2039f041f..45fb6424d 100644
  
  	// string for favourites feature
  	STRING_FOR_FAVOURITES_EMPTY,
-@@ -1145,6 +1411,212 @@ enum class String : size_t {
+@@ -1145,6 +1411,216 @@ enum class String : size_t {
  
  	STRING_FOR_CHORD_KEYBOARD_MODE_ROW,
  	STRING_FOR_CHORD_KEYBOARD_MODE_COLUMN,
@@ -29798,9 +30447,101 @@ index 2039f041f..45fb6424d 100644
 +	STRING_FOR_STUTTER_VARIATION,
 +	STRING_FOR_MIX,
 +	STRING_FOR_STUTTER_MIX,
++	STRING_FOR_COMP_MODE,
++	STRING_FOR_COMP_MODE_MENU_TITLE,
++	STRING_FOR_COMP_CLASSIC,
++	STRING_FOR_COMP_BR_OTT,
  
  	STRING_LAST
  };
+diff --git a/src/deluge/gui/menu_item/audio_compressor/compressor_mode.h b/src/deluge/gui/menu_item/audio_compressor/compressor_mode.h
+new file mode 100644
+index 000000000..c4e631e35
+--- /dev/null
++++ b/src/deluge/gui/menu_item/audio_compressor/compressor_mode.h
+@@ -0,0 +1,60 @@
++/*
++ * Copyright (c) 2026 thisisbribery
++ *
++ * This file is part of The Synthstrom Audible Deluge Firmware.
++ *
++ * The Synthstrom Audible Deluge Firmware is free software: you can redistribute it and/or modify it under the
++ * terms of the GNU General Public License as published by the Free Software Foundation,
++ * either version 3 of the License, or (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY;
++ * without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
++ * See the GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License along with this program.
++ * If not, see <https://www.gnu.org/licenses/>.
++ */
++#pragma once
++#include "dsp/compressor/br_ott.h"
++#include "gui/menu_item/selection.h"
++#include "gui/ui/sound_editor.h"
++#include "model/instrument/kit.h"
++#include "model/mod_controllable/mod_controllable_audio.h"
++#include "model/song/song.h"
++#include "processing/sound/sound_drum.h"
++#include <cstdint>
++
++namespace deluge::gui::menu_item::audio_compressor {
++
++/// What the compressor is: CLASSIC (stock) or BR-OTT. Sets the sound being edited, or every sound in the kit if
++/// affect-entire is held.
++class Mode final : public Selection {
++public:
++	using Selection::Selection;
++
++	void readCurrentValue() override {
++		this->setValue<dsp::CompMode>(soundEditor.currentModControllable->compressor.getMode());
++	}
++	bool usesAffectEntire() override { return true; }
++	void writeCurrentValue() override {
++		auto mode = this->getValue<dsp::CompMode>();
++		if (currentUIMode == UI_MODE_HOLDING_AFFECT_ENTIRE_IN_SOUND_EDITOR && soundEditor.editingKitRow()) {
++			Kit* kit = getCurrentKit();
++			for (Drum* thisDrum = kit->firstDrum; thisDrum != nullptr; thisDrum = thisDrum->next) {
++				if (thisDrum->type == DrumType::SOUND) {
++					static_cast<SoundDrum*>(thisDrum)->compressor.setMode(mode);
++				}
++			}
++		}
++		else {
++			soundEditor.currentModControllable->compressor.setMode(mode);
++		}
++	}
++
++	deluge::vector<std::string_view> getOptions(OptType optType) override {
++		using enum l10n::String;
++		return {l10n::getView(STRING_FOR_COMP_CLASSIC), l10n::getView(STRING_FOR_COMP_BR_OTT)};
++	}
++};
++
++} // namespace deluge::gui::menu_item::audio_compressor
+diff --git a/src/deluge/gui/menu_item/audio_compressor/compressor_values.h b/src/deluge/gui/menu_item/audio_compressor/compressor_values.h
+index 8a413a63b..5a92bc82d 100644
+--- a/src/deluge/gui/menu_item/audio_compressor/compressor_values.h
++++ b/src/deluge/gui/menu_item/audio_compressor/compressor_values.h
+@@ -85,8 +85,15 @@ public:
+ 		return (uint64_t)soundEditor.currentModControllable->compressor.getRatio();
+ 	}
+ 	void setCompressorValue(q31_t value, RMSFeedbackCompressor* compressor) override { compressor->setRatio(value); }
+-	float getDisplayValue() override { return soundEditor.currentModControllable->compressor.getRatioForDisplay(); }
+-	const char* getUnit() override { return " : 1"; }
++	// In BR-OTT, RATIO is the upward lift: 1.00 in the middle, 2.00 at the top
++	float getDisplayValue() override {
++		auto& compressor = soundEditor.currentModControllable->compressor;
++		return (compressor.getMode() == dsp::CompMode::BR_OTT) ? compressor.getUpwardForDisplay()
++		                                                       : compressor.getRatioForDisplay();
++	}
++	const char* getUnit() override {
++		return (soundEditor.currentModControllable->compressor.getMode() == dsp::CompMode::BR_OTT) ? " UP" : " : 1";
++	}
+ };
+ class SideHPF final : public CompressorValue {
+ public:
 diff --git a/src/deluge/gui/menu_item/cpu/load.h b/src/deluge/gui/menu_item/cpu/load.h
 new file mode 100644
 index 000000000..6d686b098
@@ -32184,6 +32925,33 @@ index 000000000..32a60912f
 +};
 +
 +} // namespace deluge::gui::menu_item::fx
+diff --git a/src/deluge/gui/menu_item/generate/dmenus/compressor.py b/src/deluge/gui/menu_item/generate/dmenus/compressor.py
+index 1344e436b..9ca26f12a 100644
+--- a/src/deluge/gui/menu_item/generate/dmenus/compressor.py
++++ b/src/deluge/gui/menu_item/generate/dmenus/compressor.py
+@@ -1,5 +1,14 @@
+ from dmui.dsl import Menu, Submenu
+ 
++mode = Menu(
++    "audio_compressor::Mode",
++    "compModeMenu",
++    ["{name}", "{title}"],
++    "compressor/mode.md",
++    name="STRING_FOR_COMP_MODE",
++    title="STRING_FOR_COMP_MODE_MENU_TITLE",
++)
++
+ threshold = Menu(
+     "audio_compressor::CompParam",
+     "threshold",
+@@ -54,6 +63,6 @@ menu = Submenu(
+     "audioCompMenu",
+     ["{name}", "%%CHILDREN%%"],
+     "compressor/index.md",
+-    [threshold, ratio, blend, attack, release, hpf],
++    [mode, threshold, ratio, blend, attack, release, hpf],
+     name="STRING_FOR_COMMUNITY_FEATURE_MASTER_COMPRESSOR",
+ )
 diff --git a/src/deluge/gui/menu_item/generate/dmenus/oscillator/source.py b/src/deluge/gui/menu_item/generate/dmenus/oscillator/source.py
 index 36d668b3c..8785cb5b1 100644
 --- a/src/deluge/gui/menu_item/generate/dmenus/oscillator/source.py
@@ -32212,10 +32980,27 @@ index 36d668b3c..8785cb5b1 100644
  
      volumes.append(
 diff --git a/src/deluge/gui/menu_item/generate/g_menus.inc b/src/deluge/gui/menu_item/generate/g_menus.inc
-index 54cac5678..454dc0fcf 100644
+index 54cac5678..d78fc5bb3 100644
 --- a/src/deluge/gui/menu_item/generate/g_menus.inc
 +++ b/src/deluge/gui/menu_item/generate/g_menus.inc
-@@ -73,7 +73,9 @@ sample::PitchSpeed sample0PitchSpeedMenu{STRING_FOR_PITCH_SPEED, 0};
+@@ -28,13 +28,15 @@ std::array<MenuItem*, 3> child2 = {
+     &filterRoutingMenu,
+ };
+ Submenu soundFiltersMenu{STRING_FOR_FILTERS, child2};
++audio_compressor::Mode compModeMenu{STRING_FOR_COMP_MODE, STRING_FOR_COMP_MODE_MENU_TITLE};
+ audio_compressor::CompParam threshold{STRING_FOR_THRESHOLD, STRING_FOR_COMP_THRESHOLD_MENU_TITLE, params::UNPATCHED_COMPRESSOR_THRESHOLD, BAR};
+ audio_compressor::Ratio compRatio{STRING_FOR_RATIO, STRING_FOR_RATIO};
+ audio_compressor::Blend compBlend{STRING_FOR_BLEND, STRING_FOR_BLEND};
+ audio_compressor::Attack compAttack{STRING_FOR_ATTACK, STRING_FOR_ATTACK};
+ audio_compressor::Release compRelease{STRING_FOR_RELEASE, STRING_FOR_RELEASE};
+ audio_compressor::SideHPF compHPF{STRING_FOR_HPF, STRING_FOR_HPF};
+-std::array<MenuItem*, 6> child3 = {
++std::array<MenuItem*, 7> child3 = {
++    &compModeMenu,
+     &threshold,
+     &compRatio,
+     &compBlend,
+@@ -73,7 +75,9 @@ sample::PitchSpeed sample0PitchSpeedMenu{STRING_FOR_PITCH_SPEED, 0};
  sample::Interpolation sample0InterpolationMenu{STRING_FOR_INTERPOLATION, STRING_FOR_SAMP_INTERP_MENU_TITLE, 0};
  sample::Start sample0StartMenu{STRING_FOR_START_POINT, 0};
  sample::End sample0EndMenu{STRING_FOR_END_POINT, 0};
@@ -32226,7 +33011,7 @@ index 54cac5678..454dc0fcf 100644
      &osc0TypeMenu,
      &deluge::gui::menu_item::file0SelectorMenu,
      &source0TransposeMenu,
-@@ -88,6 +90,8 @@ std::array<MenuItem*, 14> child6 = {
+@@ -88,6 +92,8 @@ std::array<MenuItem*, 14> child6 = {
      &sample0InterpolationMenu,
      &sample0StartMenu,
      &sample0EndMenu,
@@ -32235,7 +33020,7 @@ index 54cac5678..454dc0fcf 100644
  };
  submenu::ActualSource source0Menu{STRING_FOR_OSCILLATOR_1, child6, 0};
  osc::Type osc1TypeMenu{STRING_FOR_TYPE, STRING_FOR_OSC_TYPE_MENU_TITLE, 1};
-@@ -104,7 +108,9 @@ sample::PitchSpeed sample1PitchSpeedMenu{STRING_FOR_PITCH_SPEED, 1};
+@@ -104,7 +110,9 @@ sample::PitchSpeed sample1PitchSpeedMenu{STRING_FOR_PITCH_SPEED, 1};
  sample::Interpolation sample1InterpolationMenu{STRING_FOR_INTERPOLATION, STRING_FOR_SAMP_INTERP_MENU_TITLE, 1};
  sample::Start sample1StartMenu{STRING_FOR_START_POINT, 1};
  sample::End sample1EndMenu{STRING_FOR_END_POINT, 1};
@@ -32246,7 +33031,7 @@ index 54cac5678..454dc0fcf 100644
      &osc1TypeMenu,
      &deluge::gui::menu_item::file1SelectorMenu,
      &source1TransposeMenu,
-@@ -119,6 +125,8 @@ std::array<MenuItem*, 14> child7 = {
+@@ -119,6 +127,8 @@ std::array<MenuItem*, 14> child7 = {
      &sample1InterpolationMenu,
      &sample1StartMenu,
      &sample1EndMenu,
@@ -35335,10 +36120,18 @@ index f4e341a9b..383284e56 100644
  
  extern LoadInstrumentPresetUI loadInstrumentPresetUI;
 diff --git a/src/deluge/gui/ui/menus.cpp b/src/deluge/gui/ui/menus.cpp
-index 7bbd559f6..bf31f0580 100644
+index 7bbd559f6..772c324d4 100644
 --- a/src/deluge/gui/ui/menus.cpp
 +++ b/src/deluge/gui/ui/menus.cpp
-@@ -33,8 +33,10 @@
+@@ -26,6 +26,7 @@
+ #include "gui/menu_item/audio_clip/sample_marker_editor.h"
+ #include "gui/menu_item/audio_clip/set_clip_length_equal_to_sample_length.h"
+ #include "gui/menu_item/audio_clip/transpose.h"
++#include "gui/menu_item/audio_compressor/compressor_mode.h"
+ #include "gui/menu_item/audio_compressor/compressor_params.h"
+ #include "gui/menu_item/audio_compressor/compressor_values.h"
+ #include "gui/menu_item/audio_interpolation.h"
+@@ -33,8 +34,10 @@
  #include "gui/menu_item/bend_range/main.h"
  #include "gui/menu_item/bend_range/per_finger.h"
  #include "gui/menu_item/colour.h"
@@ -35349,7 +36142,7 @@ index 7bbd559f6..bf31f0580 100644
  #include "gui/menu_item/cv/selection.h"
  #include "gui/menu_item/cv/submenu.h"
  #include "gui/menu_item/cv/transpose.h"
-@@ -55,13 +57,18 @@
+@@ -55,13 +58,18 @@
  #include "gui/menu_item/defaults/slice_mode.h"
  #include "gui/menu_item/defaults/startup_song_mode.h"
  #include "gui/menu_item/defaults/swing_interval.h"
@@ -35368,7 +36161,7 @@ index 7bbd559f6..bf31f0580 100644
  #include "gui/menu_item/dx/browse.h"
  #include "gui/menu_item/dx/engine_select.h"
  #include "gui/menu_item/dx/global_params.h"
-@@ -77,7 +84,8 @@
+@@ -77,7 +85,8 @@
  #include "gui/menu_item/filter_route.h"
  #include "gui/menu_item/firmware/version.h"
  #include "gui/menu_item/flash/status.h"
@@ -35378,7 +36171,7 @@ index 7bbd559f6..bf31f0580 100644
  #include "gui/menu_item/gate/mode.h"
  #include "gui/menu_item/gate/off_time.h"
  #include "gui/menu_item/gate/selection.h"
-@@ -87,8 +95,10 @@
+@@ -87,8 +96,10 @@
  #include "gui/menu_item/integer_range.h"
  #include "gui/menu_item/key_range.h"
  #include "gui/menu_item/keyboard/layout.h"
@@ -35389,7 +36182,7 @@ index 7bbd559f6..bf31f0580 100644
  #include "gui/menu_item/master_transpose.h"
  #include "gui/menu_item/menu_item.h"
  #include "gui/menu_item/midi/after_touch_to_mono.h"
-@@ -104,6 +114,7 @@
+@@ -104,6 +115,7 @@
  #include "gui/menu_item/midi/device_send_clock.h"
  #include "gui/menu_item/midi/device_send_thru.h"
  #include "gui/menu_item/midi/devices.h"
@@ -35397,7 +36190,7 @@ index 7bbd559f6..bf31f0580 100644
  #include "gui/menu_item/midi/follow/follow_channel.h"
  #include "gui/menu_item/midi/follow/follow_feedback_automation.h"
  #include "gui/menu_item/midi/follow/follow_feedback_channel_type.h"
-@@ -118,6 +129,7 @@
+@@ -118,6 +130,7 @@
  #include "gui/menu_item/midi/sub.h"
  #include "gui/menu_item/midi/takeover.h"
  #include "gui/menu_item/midi/transpose.h"
@@ -35405,7 +36198,7 @@ index 7bbd559f6..bf31f0580 100644
  #include "gui/menu_item/mod_fx/depth_patched.h"
  #include "gui/menu_item/mod_fx/depth_unpatched.h"
  #include "gui/menu_item/mod_fx/feedback.h"
-@@ -175,6 +187,7 @@
+@@ -175,6 +188,7 @@
  #include "gui/menu_item/reverb/damping.h"
  #include "gui/menu_item/reverb/hpf.h"
  #include "gui/menu_item/reverb/lpf.h"
@@ -35413,7 +36206,7 @@ index 7bbd559f6..bf31f0580 100644
  #include "gui/menu_item/reverb/model.h"
  #include "gui/menu_item/reverb/pan.h"
  #include "gui/menu_item/reverb/room_size.h"
-@@ -189,6 +202,7 @@
+@@ -189,6 +203,7 @@
  #include "gui/menu_item/sample/repeat.h"
  #include "gui/menu_item/sample/reverse.h"
  #include "gui/menu_item/sample/start.h"
@@ -35421,7 +36214,7 @@ index 7bbd559f6..bf31f0580 100644
  #include "gui/menu_item/sample/time_stretch.h"
  #include "gui/menu_item/sample/transpose.h"
  #include "gui/menu_item/sequence/direction.h"
-@@ -201,11 +215,13 @@
+@@ -201,11 +216,13 @@
  #include "gui/menu_item/sidechain/volume.h"
  #include "gui/menu_item/sidechain/volume_global.h"
  #include "gui/menu_item/song/configure_macros.h"
@@ -35435,7 +36228,7 @@ index 7bbd559f6..bf31f0580 100644
  #include "gui/menu_item/stutter/quantized.h"
  #include "gui/menu_item/stutter/rate.h"
  #include "gui/menu_item/submenu.h"
-@@ -216,7 +232,10 @@
+@@ -216,7 +233,10 @@
  #include "gui/menu_item/submenu/mod_fx.h"
  #include "gui/menu_item/submenu/modulator.h"
  #include "gui/menu_item/swing/interval.h"
@@ -35446,7 +36239,7 @@ index 7bbd559f6..bf31f0580 100644
  #include "gui/menu_item/trigger/in/ppqn.h"
  #include "gui/menu_item/trigger/out/ppqn.h"
  #include "gui/menu_item/unison/count.h"
-@@ -224,6 +243,9 @@
+@@ -224,6 +244,9 @@
  #include "gui/menu_item/unison/stereoSpread.h"
  #include "gui/menu_item/unpatched_param.h"
  #include "gui/menu_item/unpatched_param/pan.h"
@@ -35456,7 +36249,7 @@ index 7bbd559f6..bf31f0580 100644
  #include "gui/menu_item/voice/polyphony.h"
  #include "gui/menu_item/voice/portamento.h"
  #include "gui/menu_item/voice/priority.h"
-@@ -243,6 +265,7 @@ namespace params = deluge::modulation::params;
+@@ -243,6 +266,7 @@ namespace params = deluge::modulation::params;
  // Include the autogenerated menu structures
  #include "gui/menu_item/audio_clip/specific_output_source_selector.h"
  #include "gui/menu_item/generate/g_menus.inc"
@@ -35464,7 +36257,7 @@ index 7bbd559f6..bf31f0580 100644
  #include "gui/menu_item/midi/y_axis_to_cc1.h"
  
  // Arp --------------------------------------------------------------------------------------
-@@ -453,15 +476,17 @@ PLACE_SDRAM_BSS voice::PolyphonyType polyphonyMenu{STRING_FOR_POLYPHONY};
+@@ -453,15 +477,17 @@ PLACE_SDRAM_BSS voice::PolyphonyType polyphonyMenu{STRING_FOR_POLYPHONY};
  PLACE_SDRAM_BSS voice::VoiceCount voice::polyphonicVoiceCountMenu{STRING_FOR_MAX_VOICES};
  PLACE_SDRAM_BSS voice::Portamento portaMenu{STRING_FOR_PORTAMENTO};
  PLACE_SDRAM_BSS voice::Priority priorityMenu{STRING_FOR_PRIORITY};
@@ -35491,7 +36284,7 @@ index 7bbd559f6..bf31f0580 100644
  PLACE_SDRAM_BSS HorizontalMenuGroup voiceMenuGroup{{&unisonMenu, &voiceMenuWithoutUnison}};
  
  // Envelope 1-4 menu -----------------------------------------------------------------------------
-@@ -472,6 +497,8 @@ PLACE_SDRAM_BSS HorizontalMenuGroup lfoMenuGroup{{&lfo1Menu, &lfo2Menu, &lfo3Men
+@@ -472,6 +498,8 @@ PLACE_SDRAM_BSS HorizontalMenuGroup lfoMenuGroup{{&lfo1Menu, &lfo2Menu, &lfo3Men
  
  // Mod FX ----------------------------------------------------------------------------------
  PLACE_SDRAM_BSS mod_fx::Type modFXTypeMenu{STRING_FOR_TYPE, STRING_FOR_MODFX_TYPE};
@@ -35500,7 +36293,7 @@ index 7bbd559f6..bf31f0580 100644
  PLACE_SDRAM_BSS mod_fx::Rate modFXRateMenu{STRING_FOR_RATE, STRING_FOR_MODFX_RATE, params::GLOBAL_MOD_FX_RATE};
  PLACE_SDRAM_BSS mod_fx::Feedback modFXFeedbackMenu{STRING_FOR_FEEDBACK, STRING_FOR_MODFX_FEEDBACK,
                                                     params::UNPATCHED_MOD_FX_FEEDBACK};
-@@ -484,6 +511,7 @@ PLACE_SDRAM_BSS submenu::ModFxHorizontalMenu modFXMenu{
+@@ -484,6 +512,7 @@ PLACE_SDRAM_BSS submenu::ModFxHorizontalMenu modFXMenu{
      STRING_FOR_MOD_FX,
      {
          &modFXTypeMenu,
@@ -35508,7 +36301,7 @@ index 7bbd559f6..bf31f0580 100644
          &modFXDepthMenu,
          &modFXRateMenu,
          &modFXFeedbackMenu,
-@@ -512,6 +540,10 @@ PLACE_SDRAM_BSS eq::EqMenu eqMenu{
+@@ -512,6 +541,10 @@ PLACE_SDRAM_BSS eq::EqMenu eqMenu{
  // Delay ---------------------------------------------------------------------------------
  PLACE_SDRAM_BSS delay::Amount delayFeedbackMenu{STRING_FOR_AMOUNT, STRING_FOR_DELAY_AMOUNT,
                                                  params::GLOBAL_DELAY_FEEDBACK};
@@ -35519,7 +36312,7 @@ index 7bbd559f6..bf31f0580 100644
  PLACE_SDRAM_BSS patched_param::Integer delayRateMenu{STRING_FOR_RATE, STRING_FOR_DELAY_RATE, params::GLOBAL_DELAY_RATE};
  PLACE_SDRAM_BSS delay::PingPong delayPingPongMenu{STRING_FOR_PINGPONG, STRING_FOR_DELAY_PINGPONG};
  PLACE_SDRAM_BSS delay::Analog delayAnalogMenu{STRING_FOR_TYPE, STRING_FOR_DELAY_TYPE};
-@@ -521,6 +553,8 @@ PLACE_SDRAM_BSS HorizontalMenu delayMenu{
+@@ -521,6 +554,8 @@ PLACE_SDRAM_BSS HorizontalMenu delayMenu{
      STRING_FOR_DELAY,
      {
          &delayFeedbackMenu,
@@ -35528,7 +36321,7 @@ index 7bbd559f6..bf31f0580 100644
          &delayPingPongMenu,
          &delaySyncMenu,
          &delayRateMenu,
-@@ -532,9 +566,13 @@ PLACE_SDRAM_BSS HorizontalMenu delayMenu{
+@@ -532,9 +567,13 @@ PLACE_SDRAM_BSS HorizontalMenu delayMenu{
  PLACE_SDRAM_BSS stutter::StutterDirection stutterDirectionMenu{STRING_FOR_DIRECTION, STRING_FOR_DIRECTION};
  PLACE_SDRAM_BSS stutter::QuantizedStutter stutterQuantizedMenu{STRING_FOR_QUANTIZE, STRING_FOR_QUANTIZE};
  PLACE_SDRAM_BSS stutter::Rate stutterRateMenu{STRING_FOR_RATE, STRING_FOR_STUTTER_RATE};
@@ -35543,7 +36336,7 @@ index 7bbd559f6..bf31f0580 100644
                                             HorizontalMenu::Layout::FIXED};
  
  // Bend Ranges -------------------------------------------------------------------------------
-@@ -603,6 +641,17 @@ PLACE_SDRAM_BSS reverb::Pan reverbPanMenu{STRING_FOR_PAN, STRING_FOR_REVERB_PAN}
+@@ -603,6 +642,17 @@ PLACE_SDRAM_BSS reverb::Pan reverbPanMenu{STRING_FOR_PAN, STRING_FOR_REVERB_PAN}
  PLACE_SDRAM_BSS reverb::Model reverbModelMenu{STRING_FOR_MODEL};
  PLACE_SDRAM_BSS reverb::HPF reverbHPFMenu{STRING_FOR_HPF};
  PLACE_SDRAM_BSS reverb::LPF reverbLPFMenu{STRING_FOR_LPF};
@@ -35561,7 +36354,7 @@ index 7bbd559f6..bf31f0580 100644
  
  PLACE_SDRAM_BSS HorizontalMenu reverbMenu{
      STRING_FOR_REVERB,
-@@ -615,13 +664,19 @@ PLACE_SDRAM_BSS HorizontalMenu reverbMenu{
+@@ -615,13 +665,19 @@ PLACE_SDRAM_BSS HorizontalMenu reverbMenu{
          &reverbPanMenu,
          &reverbHPFMenu,
          &reverbLPFMenu,
@@ -35582,7 +36375,7 @@ index 7bbd559f6..bf31f0580 100644
  };
  PLACE_SDRAM_BSS HorizontalMenuGroup reverbMenuGroup{{&reverbMenuWithoutSidechain, &reverbSidechainMenu}};
  
-@@ -630,20 +685,27 @@ PLACE_SDRAM_BSS HorizontalMenu routingHorizontal{STRING_FOR_FILTER_ROUTE, {&filt
+@@ -630,20 +686,27 @@ PLACE_SDRAM_BSS HorizontalMenu routingHorizontal{STRING_FOR_FILTER_ROUTE, {&filt
  PLACE_SDRAM_BSS HorizontalMenuGroup filtersMenuGroup{{&lpfMenu, &hpfMenu, &routingHorizontal}};
  
  // FX ----------------------------------------------------------------------------------------
@@ -35611,7 +36404,7 @@ index 7bbd559f6..bf31f0580 100644
      },
  };
  
-@@ -674,6 +736,7 @@ PLACE_SDRAM_BSS midi::Bank midiBankMenu{STRING_FOR_BANK, STRING_FOR_MIDI_BANK};
+@@ -674,6 +737,7 @@ PLACE_SDRAM_BSS midi::Bank midiBankMenu{STRING_FOR_BANK, STRING_FOR_MIDI_BANK};
  PLACE_SDRAM_BSS midi::Sub midiSubMenu{STRING_FOR_SUB_BANK_SHORT, STRING_FOR_MIDI_SUB_BANK};
  PLACE_SDRAM_BSS midi::PGM midiPGMMenu{STRING_FOR_PGM, STRING_FOR_MIDI_PGM_NUMB_MENU_TITLE};
  PLACE_SDRAM_BSS midi::MPEYToModWheel mpeyToModWheelMenu{STRING_FOR_Y_AXIS_CONVERSION, STRING_FOR_Y_AXIS_CONVERSION};
@@ -35619,7 +36412,7 @@ index 7bbd559f6..bf31f0580 100644
  PLACE_SDRAM_BSS cv::DualCVSelection cv2SourceMenu{STRING_FOR_CV2_SOURCE};
  PLACE_SDRAM_BSS midi::AftertouchToMono midiAftertouchCollapseMenu{STRING_FOR_PATCH_SOURCE_AFTERTOUCH,
                                                                    STRING_FOR_PATCH_SOURCE_AFTERTOUCH};
-@@ -695,11 +758,19 @@ PLACE_SDRAM_BSS UnpatchedParam globalPitchMenu{STRING_FOR_PITCH, params::UNPATCH
+@@ -695,11 +759,19 @@ PLACE_SDRAM_BSS UnpatchedParam globalPitchMenu{STRING_FOR_PITCH, params::UNPATCH
  // Pan
  PLACE_SDRAM_BSS unpatched_param::Pan globalPanMenu{STRING_FOR_PAN, params::UNPATCHED_PAN};
  
@@ -35639,7 +36432,7 @@ index 7bbd559f6..bf31f0580 100644
      },
  };
  
-@@ -772,6 +843,8 @@ PLACE_SDRAM_BSS HorizontalMenu globalDelayMenu{
+@@ -772,6 +844,8 @@ PLACE_SDRAM_BSS HorizontalMenu globalDelayMenu{
      STRING_FOR_DELAY,
      {
          &globalDelayFeedbackMenu,
@@ -35648,7 +36441,7 @@ index 7bbd559f6..bf31f0580 100644
          &delayPingPongMenu,
          &delaySyncMenu,
          &globalDelayRateMenu,
-@@ -798,6 +871,11 @@ PLACE_SDRAM_BSS HorizontalMenu globalReverbMenu{
+@@ -798,6 +872,11 @@ PLACE_SDRAM_BSS HorizontalMenu globalReverbMenu{
          &reverbPanMenu,
          &reverbHPFMenu,
          &reverbLPFMenu,
@@ -35660,7 +36453,7 @@ index 7bbd559f6..bf31f0580 100644
          &reverbSidechainMenu,
      },
  };
-@@ -840,6 +918,7 @@ PLACE_SDRAM_BSS HorizontalMenu globalDistortionMenu{
+@@ -840,6 +919,7 @@ PLACE_SDRAM_BSS HorizontalMenu globalDistortionMenu{
      {
          &srrMenu,
          &bitcrushMenu,
@@ -35668,7 +36461,7 @@ index 7bbd559f6..bf31f0580 100644
      },
  };
  
-@@ -855,6 +934,30 @@ PLACE_SDRAM_BSS Submenu globalFXMenu{
+@@ -855,6 +935,30 @@ PLACE_SDRAM_BSS Submenu globalFXMenu{
      },
  };
  
@@ -35699,7 +36492,7 @@ index 7bbd559f6..bf31f0580 100644
  // Sidechain menu
  PLACE_SDRAM_BSS sidechain::GlobalVolume globalSidechainVolumeMenu{STRING_FOR_VOLUME_DUCKING,
                                                                    params::UNPATCHED_SIDECHAIN_VOLUME};
-@@ -910,8 +1013,10 @@ PLACE_SDRAM_BSS HorizontalMenu audioClipDistortionMenu{
+@@ -910,8 +1014,10 @@ PLACE_SDRAM_BSS HorizontalMenu audioClipDistortionMenu{
      STRING_FOR_DISTORTION,
      {
          &clippingMenu,
@@ -35710,7 +36503,7 @@ index 7bbd559f6..bf31f0580 100644
      },
  };
  
-@@ -985,6 +1090,11 @@ PLACE_SDRAM_BSS cv::Selection cvSelectionMenu{STRING_FOR_CV, STRING_FOR_CV_OUTPU
+@@ -985,6 +1091,11 @@ PLACE_SDRAM_BSS cv::Selection cvSelectionMenu{STRING_FOR_CV, STRING_FOR_CV_OUTPU
  PLACE_SDRAM_BSS gate::Selection gateSelectionMenu{STRING_FOR_GATE, STRING_FOR_GATE_OUTPUTS};
  
  PLACE_SDRAM_BSS swing::Interval swingIntervalMenu{STRING_FOR_SWING_INTERVAL};
@@ -35722,7 +36515,7 @@ index 7bbd559f6..bf31f0580 100644
  
  // Pads menu
  PLACE_SDRAM_BSS shortcuts::Version shortcutsVersionMenu{STRING_FOR_SHORTCUTS_VERSION,
-@@ -1044,11 +1154,25 @@ PLACE_SDRAM_BSS Submenu recordSubmenu{
+@@ -1044,11 +1155,25 @@ PLACE_SDRAM_BSS Submenu recordSubmenu{
  PLACE_SDRAM_BSS sample::browser_preview::Mode sampleBrowserPreviewModeMenu{STRING_FOR_SAMPLE_PREVIEW};
  
  PLACE_SDRAM_BSS flash::Status flashStatusMenu{STRING_FOR_PLAY_CURSOR};
@@ -35748,7 +36541,7 @@ index 7bbd559f6..bf31f0580 100644
  
  PLACE_SDRAM_BSS runtime_feature::Settings runtimeFeatureSettingsMenu{STRING_FOR_COMMUNITY_FTS,
                                                                       STRING_FOR_COMMUNITY_FTS_MENU_TITLE};
-@@ -1349,10 +1473,17 @@ PLACE_SDRAM_BSS defaults::ui::clip_type::DefaultNewClipType defaultNewClipTypeMe
+@@ -1349,10 +1474,17 @@ PLACE_SDRAM_BSS defaults::ui::clip_type::DefaultNewClipType defaultNewClipTypeMe
  PLACE_SDRAM_BSS ToggleBool defaultUseLastClipTypeMenu{
      STRING_FOR_DEFAULT_USE_LAST_CLIP_TYPE, STRING_FOR_DEFAULT_USE_LAST_CLIP_TYPE, FlashStorage::defaultUseLastClipType};
  
@@ -35766,7 +36559,7 @@ index 7bbd559f6..bf31f0580 100644
                                              }};
  
  PLACE_SDRAM_BSS ToggleBool defaultUseSharps{STRING_FOR_DEFAULT_UI_SHARPS, STRING_FOR_DEFAULT_UI_SHARPS,
-@@ -1469,14 +1600,1009 @@ PLACE_SDRAM_DATA std::array<MenuItem*, 3> dxMenuItems = {
+@@ -1469,14 +1601,1009 @@ PLACE_SDRAM_DATA std::array<MenuItem*, 3> dxMenuItems = {
  };
  PLACE_SDRAM_BSS menu_item::Submenu dxMenu{STRING_FOR_DX_1, dxMenuItems};
  
@@ -36776,7 +37569,7 @@ index 7bbd559f6..bf31f0580 100644
  PLACE_SDRAM_BSS bend_range::PerFinger drumBendRangeMenu{STRING_FOR_BEND_RANGE}; // The single option available for Drums
  PLACE_SDRAM_BSS patched_param::Integer volumeMenu{STRING_FOR_VOLUME_LEVEL, STRING_FOR_MASTER_LEVEL,
                                                    params::GLOBAL_VOLUME_POST_FX, BAR};
-@@ -1510,6 +2636,18 @@ PLACE_SDRAM_BSS Submenu soundEditorRootActionsMenu{
+@@ -1510,6 +2637,18 @@ PLACE_SDRAM_BSS Submenu soundEditorRootActionsMenu{
      {&editNameMenu, &sample0RecorderMenu, &sample1RecorderMenu},
  };
  
@@ -36795,7 +37588,7 @@ index 7bbd559f6..bf31f0580 100644
  PLACE_SDRAM_BSS Submenu soundEditorRootDrumActionsMenu{
      STRING_FOR_ACTIONS,
      {&drumNameEditMenu, &sample0RecorderMenu, &sample1RecorderMenu},
-@@ -1518,8 +2656,11 @@ PLACE_SDRAM_BSS Submenu soundEditorRootDrumActionsMenu{
+@@ -1518,8 +2657,11 @@ PLACE_SDRAM_BSS Submenu soundEditorRootDrumActionsMenu{
  PLACE_SDRAM_BSS Submenu soundEditorRootMenu{
      STRING_FOR_SOUND,
      {
@@ -36807,7 +37600,7 @@ index 7bbd559f6..bf31f0580 100644
          &arpMenu,
          &randomizerMenu,
          &audioCompMenu,
-@@ -1544,13 +2685,21 @@ PLACE_SDRAM_BSS Submenu soundEditorRootMenu{
+@@ -1544,13 +2686,21 @@ PLACE_SDRAM_BSS Submenu soundEditorRootMenu{
          &drumBendRangeMenu,
          &patchCablesMenu,
          &sequenceDirectionMenu,
@@ -36829,7 +37622,7 @@ index 7bbd559f6..bf31f0580 100644
          &soundEditorRootDrumActionsMenu,
          &soundMasterMenu,
          &arpMenu,
-@@ -1577,7 +2726,7 @@ PLACE_SDRAM_BSS Submenu soundEditorRootMenuDrum{
+@@ -1577,7 +2727,7 @@ PLACE_SDRAM_BSS Submenu soundEditorRootMenuDrum{
          &drumBendRangeMenu,
          &patchCablesMenu,
          &sequenceDirectionMenu,
@@ -36838,7 +37631,7 @@ index 7bbd559f6..bf31f0580 100644
      },
  };
  
-@@ -1668,8 +2817,13 @@ PLACE_SDRAM_BSS note_row::IterancePreset noteRowIteranceMenu{STRING_FOR_NOTE_ROW
+@@ -1668,8 +2818,13 @@ PLACE_SDRAM_BSS note_row::IterancePreset noteRowIteranceMenu{STRING_FOR_NOTE_ROW
  PLACE_SDRAM_BSS note_row::Fill noteRowFillMenu{STRING_FOR_NOTE_ROW_EDITOR_FILL};
  
  // Root menu for Note Row Editor
@@ -36852,7 +37645,7 @@ index 7bbd559f6..bf31f0580 100644
                                                           &sequenceDirectionMenu,
                                                           &noteRowProbabilityMenu,
                                                           &noteRowIteranceMenu,
-@@ -1697,15 +2851,20 @@ PLACE_SDRAM_BSS menu_item::Submenu soundEditorRootMenuMIDIOrCV{
+@@ -1697,15 +2852,20 @@ PLACE_SDRAM_BSS menu_item::Submenu soundEditorRootMenuMIDIOrCV{
      STRING_FOR_MIDI_INST_MENU_TITLE,
      {
          &soundEditorRootActionsMenuMIDIOrCV,
@@ -36873,7 +37666,7 @@ index 7bbd559f6..bf31f0580 100644
      },
  };
  
-@@ -1713,6 +2872,8 @@ PLACE_SDRAM_BSS menu_item::Submenu soundEditorRootMenuMIDIOrCV{
+@@ -1713,6 +2873,8 @@ PLACE_SDRAM_BSS menu_item::Submenu soundEditorRootMenuMIDIOrCV{
  PLACE_SDRAM_BSS menu_item::Submenu soundEditorRootMenuMidiDrum{
      STRING_FOR_MIDI,
      {
@@ -36882,7 +37675,7 @@ index 7bbd559f6..bf31f0580 100644
          &soundEditorRootDrumActionsMenu,
          &arpMenuMIDIOrCV,
          &randomizerMenu,
-@@ -1742,6 +2903,8 @@ PLACE_SDRAM_BSS menu_item::Submenu soundEditorRootMenuAudioClip{
+@@ -1742,6 +2904,8 @@ PLACE_SDRAM_BSS menu_item::Submenu soundEditorRootMenuAudioClip{
          &audioClipSampleMenu,
          &audioClipAttackMenu,
          &priorityMenu,
@@ -36891,7 +37684,7 @@ index 7bbd559f6..bf31f0580 100644
      },
  };
  
-@@ -1833,6 +2996,8 @@ PLACE_SDRAM_BSS menu_item::Submenu soundEditorRootMenuSongView{
+@@ -1833,6 +2997,8 @@ PLACE_SDRAM_BSS menu_item::Submenu soundEditorRootMenuSongView{
          &globalFiltersMenu,
          &globalFXMenu,
          &swingIntervalMenu,
@@ -36900,7 +37693,7 @@ index 7bbd559f6..bf31f0580 100644
          &activeScaleMenu,
          &songThresholdRecordingSubmenu,
          &configureSongMacrosMenu,
-@@ -1882,13 +3047,16 @@ PLACE_SDRAM_BSS Submenu settingsActionsSubmenu{
+@@ -1882,13 +3048,16 @@ PLACE_SDRAM_BSS Submenu settingsActionsSubmenu{
  PLACE_SDRAM_BSS menu_item::Submenu soundEditorRootMenuKitGlobalFX{
      STRING_FOR_KIT_GLOBAL_FX,
      {
@@ -36918,7 +37711,7 @@ index 7bbd559f6..bf31f0580 100644
      },
  };
  
-@@ -1901,6 +3069,7 @@ PLACE_SDRAM_BSS Submenu settingsRootMenu{
+@@ -1901,6 +3070,7 @@ PLACE_SDRAM_BSS Submenu settingsRootMenu{
          &gateSelectionMenu,
          &triggerClockMenu,
          &midiMenu,
@@ -36926,7 +37719,7 @@ index 7bbd559f6..bf31f0580 100644
          &defaultsSubmenu,
          &padsSubmenu,
          &sampleBrowserPreviewModeMenu,
-@@ -1909,6 +3078,7 @@ PLACE_SDRAM_BSS Submenu settingsRootMenu{
+@@ -1909,6 +3079,7 @@ PLACE_SDRAM_BSS Submenu settingsRootMenu{
          &runtimeFeatureSettingsMenu,
          &batteryLevelMenu,
          &voiceUsageMenu,
@@ -36934,7 +37727,7 @@ index 7bbd559f6..bf31f0580 100644
          &firmwareVersionMenu,
      },
  };
-@@ -1925,7 +3095,7 @@ PLACE_SDRAM_DATA MenuItem* paramShortcutsForSounds[][kDisplayHeight] = {
+@@ -1925,7 +3096,7 @@ PLACE_SDRAM_DATA MenuItem* paramShortcutsForSounds[][kDisplayHeight] = {
      {&modulator0Volume,		&modulator0TransposeMenu,	comingSoonMenu,                 comingSoonMenu,                 &modulator0PhaseMenu,	&modulator0FeedbackMenu,	comingSoonMenu,					&sequenceDirectionMenu             },
      {&modulator1Volume,		&modulator1TransposeMenu,	comingSoonMenu,                 comingSoonMenu,                 &modulator1PhaseMenu,	&modulator1FeedbackMenu,	&modulatorDestMenu,				&stutterRateMenu                   },
      {&volumeMenu,			&masterTransposeMenu,		&vibratoMenu,                   &panMenu,                       &synthModeMenu,			&srrMenu,					&bitcrushMenu,					&clippingMenu                      },
@@ -36943,7 +37736,7 @@ index 7bbd559f6..bf31f0580 100644
      {&env1ReleaseMenu,		&env1SustainMenu,			&env1DecayMenu,                 &env1AttackMenu,                &lpfMorphMenu,			&lpfModeMenu,				&lpfResMenu,					&lpfFreqMenu                       },
      {&env2ReleaseMenu,		&env2SustainMenu,			&env2DecayMenu,                 &env2AttackMenu,                &hpfMorphMenu,			&hpfModeMenu,				&hpfResMenu,					&hpfFreqMenu                       },
      {&sidechainReleaseMenu,	&sidechainSyncMenu,			&sidechainVolumeShortcutMenu,   &sidechainAttackMenu,           &sidechainShapeMenu,	&sidechainSendMenu,			&bassMenu,						&bassFreqMenu                      },
-@@ -1943,7 +3113,7 @@ PLACE_SDRAM_DATA MenuItem* paramShortcutsForSoundsSecondLayer[][kDisplayHeight]
+@@ -1943,7 +3114,7 @@ PLACE_SDRAM_DATA MenuItem* paramShortcutsForSoundsSecondLayer[][kDisplayHeight]
      {nullptr,	        nullptr,	            nullptr,	        nullptr,	        nullptr,	                nullptr,	nullptr,	nullptr              },
      {nullptr,	        nullptr,	            nullptr,	        nullptr,	        nullptr,	                nullptr,	nullptr,	nullptr              },
      {nullptr,	        nullptr,	            nullptr,	        nullptr,	        nullptr,	                nullptr,	nullptr,	&stutterDirectionMenu},
@@ -36952,7 +37745,7 @@ index 7bbd559f6..bf31f0580 100644
      {nullptr,	        &voice::polyphonicVoiceCountMenu, nullptr,  nullptr,	        &unison::stereoSpreadMenu,  &compRatio,	nullptr,	nullptr              },
      {&env3ReleaseMenu,	&env3SustainMenu,	    &env3DecayMenu,	    &env3AttackMenu,	nullptr,	                nullptr,	nullptr,	nullptr              },
      {&env4ReleaseMenu,	&env4SustainMenu,	    &env4DecayMenu,	    &env4AttackMenu,	nullptr,	                nullptr,	nullptr,	nullptr              },
-@@ -1951,10 +3121,32 @@ PLACE_SDRAM_DATA MenuItem* paramShortcutsForSoundsSecondLayer[][kDisplayHeight]
+@@ -1951,10 +3122,32 @@ PLACE_SDRAM_DATA MenuItem* paramShortcutsForSoundsSecondLayer[][kDisplayHeight]
      {nullptr,	        nullptr,	            nullptr,	        nullptr,	        nullptr,					nullptr,	nullptr,	nullptr              },
      {&lfo3RateMenu,	    &lfo3SyncMenu,	        &lfo3TypeMenu,	    nullptr,	        nullptr,	                nullptr,	nullptr,	nullptr              },
      {&lfo4RateMenu,	    &lfo4SyncMenu,	        &lfo4TypeMenu,	    nullptr,	        nullptr,	                nullptr,	nullptr,	nullptr              },
@@ -36986,7 +37779,7 @@ index 7bbd559f6..bf31f0580 100644
  PLACE_SDRAM_DATA MenuItem* paramShortcutsForAudioClips[kDisplayWidth][kDisplayHeight] = {
      {nullptr,                 &audioClipReverseMenu,   nullptr,                    &sample0PitchSpeedMenu,       nullptr,             &file0SelectorMenu,  &audioClipInterpolationMenu,&audioClipSampleMarkerEditorMenuEnd},
      {nullptr,                 &audioClipReverseMenu,   nullptr,                    &sample0PitchSpeedMenu,       nullptr,             &file0SelectorMenu,  &audioClipInterpolationMenu,&audioClipSampleMarkerEditorMenuEnd},
-@@ -2000,7 +3192,7 @@ PLACE_SDRAM_DATA MenuItem* paramShortcutsForKitGlobalFX[][kDisplayHeight] = {
+@@ -2000,7 +3193,7 @@ PLACE_SDRAM_DATA MenuItem* paramShortcutsForKitGlobalFX[][kDisplayHeight] = {
      {nullptr,                 nullptr,                 nullptr,                        nullptr,                        nullptr,                     nullptr,                nullptr,                  nullptr                            },
      {nullptr,                 nullptr,                 nullptr,                        nullptr,                        nullptr,                     nullptr,                nullptr,                  nullptr                            },
      {nullptr,                 nullptr,                 nullptr,                        nullptr,                        nullptr,                     nullptr,                nullptr,                  nullptr             				 },
@@ -36995,7 +37788,7 @@ index 7bbd559f6..bf31f0580 100644
      {nullptr,              	 nullptr,                 nullptr,                        nullptr,                        nullptr,                     &threshold,             nullptr,                  nullptr                            },
      {nullptr,                 nullptr,                 nullptr,                        nullptr,                        &globalLPFMorphMenu,         &lpfModeMenu,           &globalLPFResMenu,        &globalLPFFreqMenu                 },
      {nullptr,                 nullptr,                 nullptr,                        nullptr,                        &globalHPFMorphMenu,         &hpfModeMenu,           &globalHPFResMenu,        &globalHPFFreqMenu                 },
-@@ -2024,7 +3216,7 @@ PLACE_SDRAM_BSS deluge::vector<HorizontalMenu*> horizontalMenusChainForSound = {
+@@ -2024,7 +3217,7 @@ PLACE_SDRAM_BSS deluge::vector<HorizontalMenu*> horizontalMenusChainForSound = {
  PLACE_SDRAM_BSS deluge::vector<HorizontalMenu*> horizontalMenusChainForKit = {
  	&kitClipMasterMenu,
  	&globalFiltersMenuGroup, &globalEQMenu, &globalModFXMenu,
@@ -43305,7 +44098,7 @@ index 8ba4446a9..b40f41e82 100644
  	NumericLayer* topLayer = nullptr;
  	int8_t nextTransitionDirection = 0;
 diff --git a/src/deluge/hid/hid_sysex.cpp b/src/deluge/hid/hid_sysex.cpp
-index 51a40bfd2..234715893 100644
+index 51a40bfd2..2429c9f90 100644
 --- a/src/deluge/hid/hid_sysex.cpp
 +++ b/src/deluge/hid/hid_sysex.cpp
 @@ -1,15 +1,81 @@
@@ -43390,7 +44183,7 @@ index 51a40bfd2..234715893 100644
  #include <cstring>
  
  MIDICable* midiDisplayCable = nullptr;
-@@ -17,6 +83,6074 @@ int32_t midiDisplayUntil = 0;
+@@ -17,6 +83,6131 @@ int32_t midiDisplayUntil = 0;
  uint8_t* oledDeltaImage = nullptr;
  bool oledDeltaForce = true;
  
@@ -45733,6 +46526,8 @@ index 51a40bfd2..234715893 100644
 +	STUTTER_QUANTIZE,  ///< That stutter's quantize, 0 / 1
 +	STUTTER_DIRECTION, ///< The sound's stutter direction, as STUTTER > DIRECTION: 0 use song, 1 forward, 2 reversed,
 +	                   ///< 3 ping pong, 4 reversed ping pong
++	COMP_MODE,         ///< The compressor's mode (dsp::CompMode)
++	COMP_VALUE, ///< A compressor setting (param: 0 ratio, 1 attack, 2 release, 3 blend, 4 HPF), as its menu's 0 to 128
 +};
 +struct DrumPanelControl {
 +	DKind kind;
@@ -46364,6 +47159,11 @@ index 51a40bfd2..234715893 100644
 +			pos = panelFromStandard(patched->getValue(c.param));
 +			break;
 +		case DKind::UNPATCHED:
++			if (c.param == P::UNPATCHED_COMPRESSOR_THRESHOLD) {
++				// 0 (off) to full: the whole knob, where the standard mapping put off at its middle
++				pos = unpatched != nullptr ? std::clamp<int32_t>(unpatched->getValue(c.param) >> 17, 0, kPanelMax) : 0;
++				break;
++			}
 +			pos = unpatched != nullptr ? panelFromStandard(unpatched->getValue(c.param)) : 0;
 +			break;
 +		case DKind::MOD_TRANSPOSE:
@@ -46520,6 +47320,20 @@ index 51a40bfd2..234715893 100644
 +		case DKind::STUTTER_QUANTIZE:
 +			pos = stutterConfigOf(sound).quantized ? 1 : 0;
 +			break;
++		case DKind::COMP_MODE:
++			pos = std::min<int32_t>(util::to_underlying(sound->compressor.getMode()), c.max);
++			break;
++		case DKind::COMP_VALUE: {
++			const RMSFeedbackCompressor& comp = sound->compressor;
++			const q31_t knob = c.param == 0   ? comp.getRatio()
++			                   : c.param == 1 ? comp.getAttack()
++			                   : c.param == 2 ? comp.getRelease()
++			                   : c.param == 3 ? comp.getBlend()
++			                                  : comp.getSidechain();
++			pos = panelFromSteps(std::clamp<int32_t>((knob == ONE_Q31) ? kMaxKnobPos : (knob >> 24), 0, kMaxKnobPos),
++			                     kMaxKnobPos);
++			break;
++		}
 +		case DKind::STUTTER_DIRECTION: {
 +			const StutterConfig& st = sound->stutterConfig;
 +			pos = st.useSongStutter ? 0 : st.reversed ? (st.pingPong ? 4 : 2) : (st.pingPong ? 3 : 1);
@@ -46692,7 +47506,10 @@ index 51a40bfd2..234715893 100644
 +		setPatched(modelStack, c.param, standardFromPanel(pos));
 +		break;
 +	case DKind::UNPATCHED:
-+		setUnpatched(modelStack, c.param, standardFromPanel(pos));
++		setUnpatched(modelStack, c.param,
++		             (c.param == P::UNPATCHED_COMPRESSOR_THRESHOLD)
++		                 ? (pos >= kPanelMax ? INT32_MAX : static_cast<int32_t>(pos) << 17)
++		                 : standardFromPanel(pos));
 +		break;
 +	case DKind::MOD_TRANSPOSE: {
 +		const int32_t transpose = transposeFromPanel(pos);
@@ -46972,6 +47789,32 @@ index 51a40bfd2..234715893 100644
 +	case DKind::STUTTER_QUANTIZE:
 +		stutterConfigOf(sound).quantized = pos != 0;
 +		break;
++	case DKind::COMP_MODE:
++		sound->compressor.setMode(static_cast<deluge::dsp::CompMode>(std::min<int32_t>(pos, c.max)));
++		break;
++	case DKind::COMP_VALUE: {
++		// As the compressor's menus: blend reaches full wet at the top, the rest stop a step short
++		const int32_t v = stepsFromPanel(pos, kMaxKnobPos);
++		RMSFeedbackCompressor& comp = sound->compressor;
++		if (c.param == 3) {
++			comp.setBlend(v >= kMaxKnobPos ? ONE_Q31 : lshiftAndSaturate<24>(v));
++			break;
++		}
++		const q31_t knob = lshiftAndSaturate<24>(std::min<int32_t>(v, kMaxKnobPos - 1));
++		if (c.param == 0) {
++			comp.setRatio(knob);
++		}
++		else if (c.param == 1) {
++			comp.setAttack(knob);
++		}
++		else if (c.param == 2) {
++			comp.setRelease(knob);
++		}
++		else {
++			comp.setSidechain(knob);
++		}
++		break;
++	}
 +	case DKind::STUTTER_DIRECTION: {
 +		// As STUTTER > DIRECTION: following the song again takes the song's settings
 +		StutterConfig& st = sound->stutterConfig;
@@ -47556,6 +48399,13 @@ index 51a40bfd2..234715893 100644
 +    {{DKind::STUTTER_MIX}, S_STUTMICRO},
 +    {{DKind::STUTTER_DIRECTION, 0, 4}, S_FX},
 +    {{DKind::STUTTER_QUANTIZE, 0, 1}, S_FX},
++    // 118 compressor: mode, then ratio, attack, release, blend, HPF (its threshold is 98)
++    {{DKind::COMP_MODE, 0, util::to_underlying(deluge::dsp::CompMode::NUM_MODES) - 1}, S_FX},
++    {{DKind::COMP_VALUE, 0}, S_FX},
++    {{DKind::COMP_VALUE, 1}, S_FX},
++    {{DKind::COMP_VALUE, 2}, S_FX},
++    {{DKind::COMP_VALUE, 3}, S_FX},
++    {{DKind::COMP_VALUE, 4}, S_FX},
 +};
 +#undef SOUND_ENV
 +constexpr int32_t kNumSound = sizeof(kSoundTable) / sizeof(kSoundTable[0]);
@@ -49465,7 +50315,7 @@ index 51a40bfd2..234715893 100644
  void HIDSysex::sysexReceived(MIDICable& cable, uint8_t* data, int32_t len) {
  	if (len < 3) {
  		return;
-@@ -35,6 +6169,10 @@ void HIDSysex::sysexReceived(MIDICable& cable, uint8_t* data, int32_t len) {
+@@ -35,6 +6226,10 @@ void HIDSysex::sysexReceived(MIDICable& cable, uint8_t* data, int32_t len) {
  		readBlock(cable);
  		break;
  
@@ -49476,7 +50326,7 @@ index 51a40bfd2..234715893 100644
  	default:
  		break;
  	}
-@@ -79,6 +6217,8 @@ void HIDSysex::sendDisplayIfChanged() {
+@@ -79,6 +6274,8 @@ void HIDSysex::sendDisplayIfChanged() {
  	// NB: timer is only used for throttling, under good conditions sending
  	// is driven by the display subsystem only
  	uiTimerManager.unsetTimer(TimerName::SYSEX_DISPLAY);
@@ -49485,7 +50335,7 @@ index 51a40bfd2..234715893 100644
  	if (midiDisplayCable == nullptr || AudioEngine::audioSampleTimer > midiDisplayUntil) {
  		return;
  	}
-@@ -236,3 +6376,499 @@ void HIDSysex::readBlock(MIDICable& cable) {
+@@ -236,3 +6433,499 @@ void HIDSysex::readBlock(MIDICable& cable) {
  	                                     // 		device->sendSysex(reply, packed + 7); //
  	cable.sendSysex(reply, packed + 10); //
  }
@@ -52541,7 +53391,7 @@ index 24472813b..808b95c86 100644
  	int maxCompParam = 0;
  	virtual int32_t getParameterFromKnob(int32_t whichModEncoder);
 diff --git a/src/deluge/model/global_effectable/global_effectable_for_clip.cpp b/src/deluge/model/global_effectable/global_effectable_for_clip.cpp
-index 5eb1c06d8..d129de7cf 100644
+index 5eb1c06d8..41c194f19 100644
 --- a/src/deluge/model/global_effectable/global_effectable_for_clip.cpp
 +++ b/src/deluge/model/global_effectable/global_effectable_for_clip.cpp
 @@ -54,6 +54,7 @@ GlobalEffectableForClip::GlobalEffectableForClip() {
@@ -52592,6 +53442,15 @@ index 5eb1c06d8..d129de7cf 100644
  	// record before pan/compression/volume to keep volumes consistent
  	if (recorder != nullptr && recorder->status < RecorderStatus::FINISHED_CAPTURING_BUT_STILL_WRITING) {
  		// Self-overdubs compensate for sample playback's 1/8 scaling. Standalone sampling retains its existing gain.
+@@ -148,7 +157,7 @@ GlobalEffectableForClip::GlobalEffectableForClip() {
+ 	                           pan, true);
+ 
+ 	if (compThreshold > 0) {
+-		compressor.renderVolNeutral(global_effectable_audio, volumePostFX);
++		compressor.renderVolNeutral(global_effectable_audio, volumePostFX, getBrOtt());
+ 	}
+ 	else {
+ 		compressor.reset();
 diff --git a/src/deluge/model/global_effectable/global_effectable_for_clip.h b/src/deluge/model/global_effectable/global_effectable_for_clip.h
 index dd1533d47..3daa319bc 100644
 --- a/src/deluge/model/global_effectable/global_effectable_for_clip.h
@@ -54470,7 +55329,7 @@ index 701919156..3e77d5371 100644
  	}
  
 diff --git a/src/deluge/model/mod_controllable/mod_controllable_audio.cpp b/src/deluge/model/mod_controllable/mod_controllable_audio.cpp
-index fd80ba04f..a7489c79f 100644
+index fd80ba04f..29c4e665a 100644
 --- a/src/deluge/model/mod_controllable/mod_controllable_audio.cpp
 +++ b/src/deluge/model/mod_controllable/mod_controllable_audio.cpp
 @@ -65,9 +65,6 @@ ModControllableAudio::ModControllableAudio() {
@@ -54546,7 +55405,7 @@ index fd80ba04f..a7489c79f 100644
 +	}
 +	crushTypeInFile = true;
 +}
- 
++
 +const deluge::dsp::Saturator& ModControllableAudio::configureSaturator(float unit) {
 +	FxState* fx = fxState_.getOrMake();
 +	if (fx == nullptr) [[unlikely]] {
@@ -54560,7 +55419,7 @@ index fd80ba04f..a7489c79f 100644
 +	fx->saturatorConfiguredUnit = unit;
 +	return fx->saturator;
 +}
-+
+ 
 +void ModControllableAudio::processSRRAndBitcrushing(std::span<StereoSample> buffer, int32_t* postFXVolume,
 +                                                    ParamManager* paramManager, float unit) {
  	bool srrEnabled = isSRREnabled(paramManager);
@@ -54614,17 +55473,28 @@ index fd80ba04f..a7489c79f 100644
 +		if (modfx.brunoChorusDepth != 64) {
 +			writer.writeAttribute("brunoChorusDepth", modfx.brunoChorusDepth);
 +		}
-+	}
+ 	}
 +	// The drive is a param now, written with the others
 +	if (saturation.type != deluge::dsp::SaturationSettings{}.type) {
 +		writer.writeAttribute("satType", deluge::dsp::saturationTypeToString(saturation.type));
- 	}
++	}
 +	// Always written: a file without it is from before the crush types and loads as classic
 +	writer.writeAttribute("crushType", deluge::dsp::crushTypeToString(crushType));
  }
  
  void ModControllableAudio::writeTagsToFile(Serializer& writer) {
-@@ -483,6 +576,11 @@ void ModControllableAudio::writeTagsToFile(Serializer& writer) {
+@@ -476,6 +569,10 @@ void ModControllableAudio::writeTagsToFile(Serializer& writer) {
+ 	writer.writeAttribute("ratio", compressor.getRatio());
+ 	writer.writeAttribute("compHPF", compressor.getSidechain());
+ 	writer.writeAttribute("compBlend", compressor.getBlend());
++	if (compressor.getMode() != deluge::dsp::CompMode::CLASSIC) {
++		// Only when it isn't CLASSIC, so files stay as they were for older firmware
++		writer.writeAttribute("mode", deluge::dsp::compModeToString(compressor.getMode()));
++	}
+ 	writer.closeTag();
+ 
+ 	// Stutter
+@@ -483,6 +580,11 @@ void ModControllableAudio::writeTagsToFile(Serializer& writer) {
  	writer.writeAttribute("quantized", stutterConfig.quantized);
  	writer.writeAttribute("reverse", stutterConfig.reversed);
  	writer.writeAttribute("pingPong", stutterConfig.pingPong);
@@ -54636,7 +55506,7 @@ index fd80ba04f..a7489c79f 100644
  	writer.closeTag();
  }
  
-@@ -503,6 +601,8 @@ void ModControllableAudio::writeParamAttributesToFile(Serializer& writer, ParamM
+@@ -503,6 +605,8 @@ void ModControllableAudio::writeParamAttributesToFile(Serializer& writer, ParamM
  	// Community Firmware parameters (always write them after the official ones, just before closing the parent tag)
  	unpatchedParams->writeParamAsAttribute(writer, "compressorThreshold", params::UNPATCHED_COMPRESSOR_THRESHOLD,
  	                                       writeAutomation, false, valuesForOverride);
@@ -54645,7 +55515,7 @@ index fd80ba04f..a7489c79f 100644
  
  	unpatchedParams->writeParamAsAttribute(writer, "arpeggiatorGate", params::UNPATCHED_ARP_GATE, writeAutomation);
  	unpatchedParams->writeParamAsAttribute(writer, "noteProbability", params::UNPATCHED_NOTE_PROBABILITY,
-@@ -615,6 +715,10 @@ bool ModControllableAudio::readParamTagFromFile(Deserializer& reader, char const
+@@ -615,6 +719,10 @@ bool ModControllableAudio::readParamTagFromFile(Deserializer& reader, char const
  		                           readAutomationUpToPos);
  		reader.exitTag("compressorThreshold");
  	}
@@ -54656,7 +55526,7 @@ index fd80ba04f..a7489c79f 100644
  
  	// Arpeggiator stuff
  
-@@ -724,6 +828,18 @@ Error ModControllableAudio::readTagFromFile(Deserializer& reader, char const* ta
+@@ -724,6 +832,18 @@ Error ModControllableAudio::readTagFromFile(Deserializer& reader, char const* ta
  		lpfMode = stringToLPFType(reader.readTagOrAttributeValue());
  		reader.exitTag("lpfMode");
  	}
@@ -54675,7 +55545,7 @@ index fd80ba04f..a7489c79f 100644
  	else if (!strcmp(tagName, "hpfMode")) {
  		hpfMode = stringToLPFType(reader.readTagOrAttributeValue());
  		reader.exitTag("hpfMode");
-@@ -734,9 +850,27 @@ Error ModControllableAudio::readTagFromFile(Deserializer& reader, char const* ta
+@@ -734,9 +854,27 @@ Error ModControllableAudio::readTagFromFile(Deserializer& reader, char const* ta
  	}
  
  	else if (!strcmp(tagName, "clippingAmount")) {
@@ -54704,7 +55574,7 @@ index fd80ba04f..a7489c79f 100644
  
  	// Arpeggiator
  
-@@ -763,6 +897,9 @@ Error ModControllableAudio::readTagFromFile(Deserializer& reader, char const* ta
+@@ -763,6 +901,9 @@ Error ModControllableAudio::readTagFromFile(Deserializer& reader, char const* ta
  		stutterConfig.quantized = true;
  		stutterConfig.reversed = false;
  		stutterConfig.pingPong = false;
@@ -54714,7 +55584,7 @@ index fd80ba04f..a7489c79f 100644
  		reader.match('{');
  		while (*(tagName = reader.readNextTagOrAttributeName())) {
  			if (!strcmp(tagName, "quantized")) {
-@@ -780,6 +917,24 @@ Error ModControllableAudio::readTagFromFile(Deserializer& reader, char const* ta
+@@ -780,6 +921,24 @@ Error ModControllableAudio::readTagFromFile(Deserializer& reader, char const* ta
  				stutterConfig.pingPong = static_cast<bool>(std::clamp(contents, 0_i32, 1_i32));
  				reader.exitTag("pingPong");
  			}
@@ -54739,7 +55609,7 @@ index fd80ba04f..a7489c79f 100644
  		}
  		reader.exitTag("stutter", true);
  	}
-@@ -806,6 +961,7 @@ doReadPatchedParam:
+@@ -806,6 +965,7 @@ doReadPatchedParam:
  					PatchedParamSet* patchedParams = (PatchedParamSet*)patchedParamsSummary->paramCollection;
  					patchedParams->readParam(reader, patchedParamsSummary, params::GLOBAL_DELAY_FEEDBACK,
  					                         readAutomationUpToPos);
@@ -54747,7 +55617,18 @@ index fd80ba04f..a7489c79f 100644
  				}
  				reader.exitTag();
  			}
-@@ -1311,10 +1467,10 @@ void ModControllableAudio::beginStutter(ParamManagerForTimeline* paramManager) {
+@@ -873,6 +1033,10 @@ doReadPatchedParam:
+ 				compressor.setBlend(masterCompressorBlend);
+ 				reader.exitTag("compBlend");
+ 			}
++			else if (!strcmp(tagName, "mode")) {
++				compressor.setMode(deluge::dsp::stringToCompMode(reader.readTagOrAttributeValue()));
++				reader.exitTag("mode");
++			}
+ 			else {
+ 				reader.exitTag(tagName);
+ 			}
+@@ -1311,10 +1475,10 @@ void ModControllableAudio::beginStutter(ParamManagerForTimeline* paramManager) {
  	}
  }
  
@@ -54760,7 +55641,7 @@ index fd80ba04f..a7489c79f 100644
  	}
  }
  
-@@ -1439,6 +1595,12 @@ char const* ModControllableAudio::getLPFModeDisplayName() {
+@@ -1439,6 +1603,12 @@ char const* ModControllableAudio::getLPFModeDisplayName() {
  		return l10n::get(STRING_FOR_24DB_LADDER);
  	case FilterMode::TRANSISTOR_24DB_DRIVE:
  		return l10n::get(STRING_FOR_DRIVE);
@@ -54774,7 +55655,7 @@ index fd80ba04f..a7489c79f 100644
  		return l10n::get(STRING_FOR_SVF_BAND);
  	case FilterMode::SVF_NOTCH:
 diff --git a/src/deluge/model/mod_controllable/mod_controllable_audio.h b/src/deluge/model/mod_controllable/mod_controllable_audio.h
-index 64f25db18..05d28a69a 100644
+index 64f25db18..08fd38ebc 100644
 --- a/src/deluge/model/mod_controllable/mod_controllable_audio.h
 +++ b/src/deluge/model/mod_controllable/mod_controllable_audio.h
 @@ -20,9 +20,12 @@
@@ -54835,7 +55716,7 @@ index 64f25db18..05d28a69a 100644
  	virtual bool setModFXType(ModFXType newType);
  	bool offerReceivedCCToLearnedParamsForClip(MIDICable& cable, uint8_t channel, uint8_t ccNumber, uint8_t value,
  	                                           ModelStackWithTimelineCounter* modelStack, int32_t noteRowIndex = -1);
-@@ -104,7 +123,43 @@ public:
+@@ -104,7 +123,52 @@ public:
  	StutterConfig stutterConfig;
  
  	bool sampleRateReductionOnLastTime;
@@ -54868,15 +55749,24 @@ index 64f25db18..05d28a69a 100644
 +	}
 +	/// getSaturator() when the settings changed or it hasn't been made yet
 +	const deluge::dsp::Saturator& configureSaturator(float unit);
-+	/// The new crush types' state and the configured saturator: made the first time either is used, so a sound
-+	/// without them doesn't carry them (keeping a kit row's Sound inside a 2 KB allocation)
++	/// The new crush types' state, the configured saturator and the compressor's BR-OTT: made the first time one is
++	/// used, so a sound without them doesn't carry them (keeping a kit row's Sound inside a 2 KB allocation)
 +	struct FxState {
 +		deluge::dsp::Crusher::State crusher;
 +		deluge::dsp::Saturator saturator;
 +		deluge::dsp::SaturationSettings saturatorConfiguredFor{.drive = -1.f}; // forces the first configure
 +		float saturatorConfiguredUnit = 0.f;
++		deluge::dsp::BrOtt brOtt; ///< the compressor's BR-OTT mode
 +	};
 +	deluge::memory::LazyBlock<FxState> fxState_;
++	/// The state the compressor needs in BR-OTT mode (made now if needed), or nullptr in CLASSIC
++	deluge::dsp::BrOtt* getBrOtt() {
++		if (compressor.getMode() != deluge::dsp::CompMode::BR_OTT) {
++			return nullptr;
++		}
++		FxState* fx = fxState_.getOrMake();
++		return (fx != nullptr) ? &fx->brOtt : nullptr;
++	}
  	FilterMode lpfMode;
  	FilterMode hpfMode;
  	FilterRoute filterRoute;
@@ -59248,7 +60138,7 @@ index 7da62587f..6b2083e8e 100644
  			}
  		}
 diff --git a/src/deluge/processing/engines/audio_engine.cpp b/src/deluge/processing/engines/audio_engine.cpp
-index 818e72233..68c2b9396 100644
+index 818e72233..351999251 100644
 --- a/src/deluge/processing/engines/audio_engine.cpp
 +++ b/src/deluge/processing/engines/audio_engine.cpp
 @@ -20,6 +20,7 @@
@@ -59448,7 +60338,13 @@ index 818e72233..68c2b9396 100644
  
  		// And we do panning for song here too - must be post reverb, and we had to do a volume adjustment below
  		// anyway
-@@ -1122,10 +1174,22 @@ void renderSongFX(size_t numSamples) { // LPF and stutter for song (must happen
+@@ -1118,14 +1170,27 @@ void renderSongFX(size_t numSamples) { // LPF and stutter for song (must happen
+ 		// there used to be a static subtraction of 2 nepers (natural log based dB), this is the multiplicative
+ 		// equivalent
+ 		currentSong->globalEffectable.compressor.render(renderingBuffer, masterVolumeAdjustmentL >> 1,
+-		                                                masterVolumeAdjustmentR >> 1, songVolume >> 3);
++		                                                masterVolumeAdjustmentR >> 1, songVolume >> 3,
++		                                                currentSong->globalEffectable.getBrOtt());
  		masterVolumeAdjustmentL = ONE_Q31;
  		masterVolumeAdjustmentR = ONE_Q31;
  		logAction("mastercomp end");
@@ -59471,7 +60367,7 @@ index 818e72233..68c2b9396 100644
  	if (audioRecorder.recordingSource == AudioInputChannel::STEREO
  	    || audioRecorder.recordingSource == AudioInputChannel::LEFT) {
  		if (inputMonitoringMode == InputMonitoringMode::SMART) {
-@@ -1306,7 +1370,31 @@ bool doSomeOutputting() {
+@@ -1306,7 +1371,31 @@ bool doSomeOutputting() {
  	std::span<StereoSample> outputBufferForResampling{reinterpret_cast<StereoSample*>(spareRenderingBuffer), 128 * 2};
  	StereoSample* __restrict__ renderingBufferOutputPosNow = renderingBufferOutputPos;
  	int32_t* __restrict__ i2sTXBufferPosNow = (int32_t*)i2sTXBufferPos;
@@ -59504,7 +60400,7 @@ index 818e72233..68c2b9396 100644
  
  	while (renderingBufferOutputPosNow != renderingBufferOutputEnd) {
  
-@@ -1356,11 +1444,35 @@ bool doSomeOutputting() {
+@@ -1356,11 +1445,35 @@ bool doSomeOutputting() {
  			}
  
  			inputReadPos += NUM_MONO_INPUT_CHANNELS;
@@ -59541,7 +60437,7 @@ index 818e72233..68c2b9396 100644
  		outputBufferForResampling[numSamplesOutputted].l = lshiftAndSaturate<AUDIO_OUTPUT_GAIN_DOUBLINGS>(lAdjusted);
  		outputBufferForResampling[numSamplesOutputted].r = lshiftAndSaturate<AUDIO_OUTPUT_GAIN_DOUBLINGS>(rAdjusted);
  		if (!stemExport.processStarted || (stemExport.processStarted && !stemExport.renderOffline)) {
-@@ -1387,6 +1499,13 @@ bool doSomeOutputting() {
+@@ -1387,6 +1500,13 @@ bool doSomeOutputting() {
  
  	if (numSamplesOutputted) {
  
@@ -59555,7 +60451,7 @@ index 818e72233..68c2b9396 100644
  		i2sRXBufferPos += (numSamplesOutputted << (NUM_MONO_INPUT_CHANNELS_MAGNITUDE + 2));
  		if (i2sRXBufferPos >= (uint32_t)getRxBufferEnd()) {
  			i2sRXBufferPos -= (SSI_RX_BUFFER_NUM_SAMPLES << (NUM_MONO_INPUT_CHANNELS_MAGNITUDE + 2));
-@@ -1410,8 +1529,9 @@ bool doSomeOutputting() {
+@@ -1410,8 +1530,9 @@ bool doSomeOutputting() {
  				// We'll feed a bunch of samples to the SampleRecorder - normally all of what we just advanced, but
  				// if the buffer wrapped around, we'll just go to the end of the buffer, and not worry about the
  				// extra bit at the start - that'll get done next time.
@@ -59566,7 +60462,7 @@ index 818e72233..68c2b9396 100644
  
  				size_t numSamplesFeedingNow =
  				    (stopPos - (uint32_t)recorder->sourcePos) >> (2 + NUM_MONO_INPUT_CHANNELS_MAGNITUDE);
-@@ -1430,7 +1550,7 @@ bool doSomeOutputting() {
+@@ -1430,7 +1551,7 @@ bool doSomeOutputting() {
  				recorder->feedAudio(streamToRecord);
  
  				recorder->sourcePos += numSamplesFeedingNow << NUM_MONO_INPUT_CHANNELS_MAGNITUDE;
@@ -59575,7 +60471,7 @@ index 818e72233..68c2b9396 100644
  					recorder->sourcePos -= SSI_RX_BUFFER_NUM_SAMPLES << NUM_MONO_INPUT_CHANNELS_MAGNITUDE;
  				}
  			}
-@@ -1607,6 +1727,7 @@ void stopAnyPreviewing() {
+@@ -1607,6 +1728,7 @@ void stopAnyPreviewing() {
  }
  
  void getReverbParamsFromSong(Song* song) {
@@ -60184,7 +61080,7 @@ index 000000000..830e7bb92
 +
 +} // namespace deluge::dsp::drum_synth
 diff --git a/src/deluge/processing/sound/sound.cpp b/src/deluge/processing/sound/sound.cpp
-index 5f4a82450..4ecc8befc 100644
+index 5f4a82450..ae3656326 100644
 --- a/src/deluge/processing/sound/sound.cpp
 +++ b/src/deluge/processing/sound/sound.cpp
 @@ -32,6 +32,7 @@
@@ -61123,6 +62019,15 @@ index 5f4a82450..4ecc8befc 100644
  	processStutter(sound_stereo, paramManager);
  
  	processReverbSendAndVolume(sound_stereo, reverbBuffer, postFXVolume, postReverbVolume, reverbSendAmount, 0, true);
+@@ -2615,7 +3273,7 @@ void Sound::render(ModelStackWithThreeMainThings* modelStack, std::span<StereoSa
+ 	q31_t compThreshold = paramManager->getUnpatchedParamSet()->getValue(params::UNPATCHED_COMPRESSOR_THRESHOLD);
+ 	compressor.setThreshold(compThreshold);
+ 	if (compThreshold > 0) {
+-		compressor.renderVolNeutral(sound_stereo, postFXVolume);
++		compressor.renderVolNeutral(sound_stereo, postFXVolume, getBrOtt());
+ 	}
+ 	else {
+ 		compressor.reset();
 @@ -2893,21 +3551,35 @@ const uint8_t patchedParamsWhichShouldBeZeroIfNoKnobAssigned[] = {
      params::LOCAL_PITCH_ADJUST, params::LOCAL_OSC_A_PITCH_ADJUST, params::LOCAL_OSC_B_PITCH_ADJUST,
      params::LOCAL_MODULATOR_0_PITCH_ADJUST, params::LOCAL_MODULATOR_1_PITCH_ADJUST};
