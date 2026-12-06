@@ -1,6 +1,6 @@
 <a id="readme-top"></a>
 
-# BRIBELUGE: Deluge Bribes FW v1.60
+# BRIBELUGE: Deluge Bribes FW v1.61
 
 > **Contributing and beta testing:** anyone is welcome to contribute and beta test. Please send bug reports and feature requests through the [Issues](https://github.com/thisisbribery/deluge-bribes-v1/issues) tab, and code changes through [Pull requests](https://github.com/thisisbribery/deluge-bribes-v1/pulls). Fair warning: I'm not overly responsive, and this won't turn into a wild free-for-all feature set. It's designed to be a contained set of instruments. Open to input though! This repo is for Bribeluge only: to contribute to the Deluge firmware itself, go to the [community firmware](https://github.com/SynthstromAudible/DelugeFirmware) ([delugecommunity.com](https://delugecommunity.com/)).
 
@@ -10,7 +10,7 @@ I build Bribeluge for those who want more wonk, more destruction options, more s
 
 **Built on the community firmware:** Bribeluge is a set of additions. The firmware underneath is the work of Rohan Hill and Synthstrom Audible, who made the Deluge and open sourced its firmware, and of the volunteers who have built the [Deluge Community Firmware](https://delugecommunity.com/) since. Anything Bribeluge does that isn't in the numbered list below is theirs, not mine: see the community firmware's own [feature list](https://github.com/SynthstromAudible/DelugeFirmware/blob/v1.3.0/docs/community_features.md). More in [Design and credit](#design-and-credit).
 
-**Source code (GPL-3.0):** the complete source, with the community firmware's full history and contributors, is at [thisisbribery/DelugeFirmware](https://github.com/thisisbribery/DelugeFirmware), a fork of the community firmware. This release is tag [`bribes-v1.60`](https://github.com/thisisbribery/DelugeFirmware/tree/bribes-v1.60), the exact commit the bin was built from, and a full source download on the [v1.60 release](https://github.com/thisisbribery/deluge-bribes-v1/releases/tag/v1.60). See [Source code](#source-code).
+**Source code (GPL-3.0):** the complete source, with the community firmware's full history and contributors, is at [thisisbribery/DelugeFirmware](https://github.com/thisisbribery/DelugeFirmware), a fork of the community firmware. This release is tag [`bribes-v1.61`](https://github.com/thisisbribery/DelugeFirmware/tree/bribes-v1.61), the exact commit the bin was built from, and a full source download on the [v1.61 release](https://github.com/thisisbribery/deluge-bribes-v1/releases/tag/v1.61). See [Source code](#source-code).
 
 What Bribeluge adds:
 
@@ -55,6 +55,7 @@ What Bribeluge adds:
 39. **[LINK](#39-link):** A track's clips share one sound. Turn a knob or change a setting in one clip and every other clip of the track moves with it, automation included. AFFECT ENTIRE + CLIP links a track or a whole kit, and kit rows can be linked or left out one by one.
 40. **[BR-OTT](#40-br-ott):** A compressor mode that smashes on purpose: three bands crushed flat on the hits and dragged back up between them, so everything pumps hard and tails, room and noise come right up. On every compressor, from a single kit row to the whole song.
 41. **[BRIBERSAW](#41-bribersaw):** A hypersaw oscillator: up to nine detuned saws in one oscillator, from a gentle chorus to an octave wide wall, squared up by SHAPE and synced by SHIFT, with stereo WIDTH and a sub. About the CPU of a BRUNO106 voice. A BRIBERSAW synth type with 32 trance and rave presets and a Glass panel.
+42. **[Scenes](#42-scenes):** Eight scenes per song, after the Octatrack's. A scene locks whatever you change, on any track, and two scenes sit on a fader: slide it and every locked setting moves between them. AFFECT ENTIRE + SONG turns scene mode on, and from then on every edit goes into the scene and the track stays as it was.
 
 **On the web:** [feature overview](https://www.thisisbribery.com/bribeluge/) and this [manual](https://www.thisisbribery.com/bribeluge/manual/) at thisisbribery.com.
 
@@ -68,9 +69,9 @@ Names in **bold capitals** in brackets are what the 7-segment display shows.
 
 **Everything in one zip:** the firmware, every preset below and the steps for putting them on the SD card download together from [thisisbribery.com/bribeluge](https://www.thisisbribery.com/bribeluge/#download). The files here are the same ones, piece by piece.
 
-[`firmware/deluge-bribes-v1.60.bin`](firmware/deluge-bribes-v1.60.bin)
+[`firmware/deluge-bribes-v1.61.bin`](firmware/deluge-bribes-v1.61.bin)
 
-SHA-256: `fa2b23b9df9795add1a3a79ddd8c57093bb0abe27b1c68c07bcd2824ce099bc2`
+SHA-256: `441ab04eaeb9ff47b1db945835bb4c6a8b1d055d1d75005b482b9439f2ee8e2b`
 
 Presets (optional), copied to the same place on the SD card:
 
@@ -102,7 +103,7 @@ Presets (optional), copied to the same place on the SD card:
 
 ## Install
 
-1. Copy `deluge-bribes-v1.60.bin` to the top level of the Deluge's SD card. Remove any other `.bin` files from the top level.
+1. Copy `deluge-bribes-v1.61.bin` to the top level of the Deluge's SD card. Remove any other `.bin` files from the top level.
 2. Turn the Deluge off.
 3. Hold **SHIFT** and switch the Deluge on. Let go once it starts loading the new firmware.
 
@@ -769,6 +770,7 @@ The four knobs are Deluge parameters, so they can be parameter locked and automa
 <details>
 <summary>Changelog</summary>
 
+- **v1.61:** a held note follows a tuning change, at the slide's speed.
 - **v1.53.1:** about 12% less CPU, the same sound.
 - **v1.53:** Oversampling, 2x or 1x, instead of Open303's 4x: a 303 costs about two thirds of the CPU it did.
 - **v1.51:** Shikaka Piranha. Filter FM took Accent's place on the CUSTOM 2 gold knob.
@@ -868,6 +870,8 @@ Everything goes back where a launch would land, before that moment's first notes
 - **In a kit,** every sound row moves: drum synths, samples and synths. A drum engine's own controls (a decay, a sweep) move on the other drum synth rows only, each on its own engine's control for that knob or pad; settings every sound has, like the filters and envelopes, move on every row. MIDI and gate rows are left alone. Patch cable amounts stay on the one row. A kit with no sound rows gets a snapshot of its FX.
 - **MIDI and CV tracks** go back by sending the old values again, for the controls you touched only.
 - Choices (waves, modes, filter type) and transpose are not part of the snapshot.
+- **With [scenes](#42-scenes):** a snapshot comes first. While it's on, the knobs are the snapshot's and nothing is locked into a scene. What it moves is heard on top of the scenes, and comes back off them.
+- **AFFECT ENTIRE on a kit, with no snapshot:** the attack and release knobs, which the kit's FX have nothing on, move every sound row's own control on that knob: decay and drive on drum engines, attack and release on sample rows.
 - In song view, the knobs with no song setting behind them (attack and release) do nothing, as before.
 - Saving while a snapshot is on saves the song as it was before it. The snapshot itself is held in memory only, and loading another song drops it.
 - Deleting a track or clip while a snapshot is on is fine: the rest still goes back.
@@ -875,6 +879,7 @@ Everything goes back where a launch would land, before that moment's first notes
 <details>
 <summary>Changelog</summary>
 
+- **v1.61:** a snapshot is heard on top of [scenes](#42-scenes). With AFFECT ENTIRE on in a kit, the attack and release knobs move every sound row (they did nothing).
 - **v1.60:** every clip type, and the whole song from song view. Goes back at the launch point (a kit's used to go back on the next bar). Saving during a snapshot saves the values from before it.
 - **v1.32:** works on any kit, samples and synth rows included.
 - **v1.15:** affect all, on LXR, Cycles and GIN kits.
@@ -2035,7 +2040,7 @@ An audio clip can record or play the computer's audio: **AUDIO SOURCE > USB INPU
 - Bribeluge keeps its USB AUDIO settings in a different place in the Deluge's memory from the community firmware's, so they don't carry over if you go back and forth.
 - Kits are routed as a whole, not row by row.
 - **Windows:** since v1.56 MULTITRACK describes its channels the way Windows 11's built-in driver expects (eight out as 7.1, four in as quad); before, it could fail to load the device in that mode. The Windows side hasn't been confirmed on a Windows machine yet: reports welcome in [Issues](https://github.com/thisisbribery/deluge-bribes-v1/issues).
-- The full details, including sending a track out through an effect on the computer and back, are on the [USB audio page](https://github.com/thisisbribery/DelugeFirmware/blob/bribes-v1.60/website/src/content/docs/features/usb_audio.mdx) in the source.
+- The full details, including sending a track out through an effect on the computer and back, are on the [USB audio page](https://github.com/thisisbribery/DelugeFirmware/blob/bribes-v1.61/website/src/content/docs/features/usb_audio.mdx) in the source.
 
 USB audio is the community firmware's, by m-m-adams, merged after v1.3.0 and in Bribeluge ahead of a community release. The multitrack mode is sticknobills' [USB Multitrack Audio 2.0](https://github.com/sticknobills/DelugeFirmware/releases/tag/USB-Multitrack-Audio). See [Design and credit](#design-and-credit).
 
@@ -2180,6 +2185,87 @@ It shows on a SUBTRACTIVE synth with BRIBERSAW on oscillator 1. Every control wo
 
 [Back to top](#readme-top)
 
+## 42. Scenes
+
+Eight scenes per song, after the Octatrack's. A scene is a set of locks: settings held at a value. Two scenes sit on a fader, **A** on the left and **B** on the right. Slide the fader and every locked setting slides between the two.
+
+### How it works
+
+- With the fader on A, every lock in scene A is in force. On B, every lock in scene B. In between, each setting sits part way.
+- A setting only one of the two scenes has locked slides to where the track itself has it. A setting neither has locked is never touched.
+- A lock belongs to the **track**, not to a clip. It holds in whichever of the track's clips is playing, and each clip keeps its own value underneath. A lock can also sit on one sound row of a kit, or on the song's own master FX.
+- While a scene holds a setting, it beats that setting's automation.
+
+### Turning it on
+
+Hold **AFFECT ENTIRE** and press **SONG**, in song view or in a clip (**SCEN**). The same again turns it off (**OFF**). While scene mode is on:
+
+- **SONG** blinks briefly every couple of seconds, in every view.
+- In song view the audition column is the eight scene pads, and the top gold knob is the fader.
+- Song view's **AFFECT ENTIRE** is turned on if it was off, and put back after.
+
+### Making a scene
+
+1. Turn scene mode on.
+2. In song view, tap a scene pad. It goes on **A** (yellow) and becomes the **focus scene** (**A 1**). **SHIFT** + tap puts a pad on **B** (red).
+3. Change things, in song view or inside any clip: gold knobs, menus, settings on the shortcut pads, learned MIDI knobs, [Glass](#27-bribeluge-glass). Every change is locked into the focus scene, and the track itself stays as it was.
+4. Tap the other A or B pad to make it the focus, and build that one.
+5. Turn the fader.
+
+The focus scene is the A or B scene you pressed last, wherever the fader is. So you can build B with the fader on A: nothing is heard until you slide across, and the gold knob's lights show the lock you're turning.
+
+Turn scene mode off and everything edits the tracks as usual. The scenes keep sounding, and the fader stays where you left it.
+
+### The scene pads
+
+| In song view | |
+|---|---|
+| **Tap a pad** | An A or B pad: makes it the focus. Any other: puts it on A (yellow) and makes it the focus |
+| **SHIFT + tap a pad** | Puts it on B (red) and makes it the focus |
+| **Turn the top gold knob** | The fader |
+| **Hold a pad + turn a knob or change a setting** | Lock into that scene, whichever it is, on the fader or not |
+| **Hold a pad + push a gold knob** | Take that lock out (**FREE**) |
+| **Hold a pad + a track's mute pad** | Lock that track silent in the scene (**OUT**), so it fades out as the fader comes over. Again lets it back in (**IN**) |
+| **Hold a pad + tap another** | Copy the scene there (**COPY**) |
+| **Hold a pad + SAVE/DELETE** | Clear the scene (**CLR**). Again brings it back (**UNDO**) |
+| **Hold an A or B pad + AFFECT ENTIRE** | Mute that end of the fader (**MUTE** / **UNMU**) |
+
+- The A and B pads show where the fader is: each brightens as the fader comes its way, and is full at its end.
+- The focus pad flashes twice every second.
+- Scenes with locks that aren't on the fader pulse blue. Empty ones sit dim.
+- One scene on both ends shows orange.
+
+### In a clip
+
+- With scene mode on, every edit locks into the focus scene, as in song view.
+- **Take a lock out:** hold **AFFECT ENTIRE** and push the gold knob (**FREE**). In a menu, hold **AFFECT ENTIRE** and press **SAVE/DELETE** for the setting on screen.
+- Let **AFFECT ENTIRE** go without touching anything and it does its usual job.
+
+### Tuning
+
+Transpose locks too. Open it from its shortcut pad and turn **SELECT**: with scene mode on, that scene gets the transpose and the track's own stays put. The fader glides the pitch between them.
+
+- It works on master transpose, each oscillator's transpose and the FM modulators'.
+- A scene can move the pitch up to 48 semitones either side of the track's own.
+- The [303](#9-303-synth) follows a lock on master transpose.
+
+### With snapshots
+
+An [affect all](#11-affect-all) snapshot (**SHIFT + AFFECT ENTIRE**) comes first. While one is on, the gold knobs are the snapshot's, the fader's knob included, and nothing is locked into a scene. What the snapshot moves is heard on top of the scenes, and comes back off them when it goes back. Holding a scene pad still locks into that scene.
+
+### Good to know
+
+- **Not locked:** the arranger, performance view and the automation editor, the stutter knob, MPE, and a knob turned while a step is held (a parameter lock, as ever).
+- **Choices** (waves, modes, types) can't be locked. With scene mode on they still change the track.
+- A scene holds up to 128 locks (**FULL**). **CANT** means the setting can't be locked, and **NONE** that there's no scene on the fader to lock into.
+- The fader is on the top gold knob in song view only.
+- Loading another preset of the same kind onto a track keeps the track's locks. A kit's row locks go with the old kit.
+- Deleting a track or a kit row drops its locks.
+- [LINK](#39-link) leaves a lock alone: it already holds in every clip of the track.
+- Saved in the song: the scenes, which two are on the fader, the fader's position and scene mode. Saving writes each held setting as the track has it, not as the fader has it now. Other firmware ignores the scenes and plays the tracks as they were.
+
+[Back to top](#readme-top)
+
 ## Quick reference
 
 | Control | What it does |
@@ -2266,6 +2352,14 @@ It shows on a SUBTRACTIVE synth with BRIBERSAW on oscillator 1. Every control wo
 | **AFFECT ENTIRE during a kit's snapshot** | Swap between All voices (ALL) and the kit's FX (FX), keeping the snapshot (Affect all) |
 | **SHIFT + AFFECT ENTIRE again** | Put the snapshot back where a launch would land, or straight away when stopped. AFFECT ENTIRE flashes twice as fast until then (Affect all) |
 | **Hold AFFECT ENTIRE + press CLIP** | LINK on or off for the track's clips (**LINK** / **UNLK**). On a kit: with AFFECT ENTIRE on, the whole kit; with it off, the selected row, **LINK** / **EXCL** on a linked kit, **LINK** / **UNLK** otherwise (LINK) |
+| **Hold AFFECT ENTIRE + press SONG** | Scene mode on or off (**SCEN** / **OFF**). On: every edit locks into the focus scene, and SONG blinks (Scenes) |
+| **Tap a scene pad** (song view, scene mode) | Puts the scene on A and makes it the focus. **SHIFT** + tap: on B. An A or B pad: just the focus (Scenes) |
+| **Top gold knob** (song view, scene mode) | The fader between scene A and scene B (Scenes) |
+| **Hold a scene pad + push a gold knob** | Take that lock out of the scene (**FREE**). In a clip: hold AFFECT ENTIRE + push the knob (Scenes) |
+| **Hold a scene pad + a track's mute pad** | Lock that track silent in the scene (**OUT** / **IN**) (Scenes) |
+| **Hold a scene pad + tap another** | Copy the scene (**COPY**) (Scenes) |
+| **Hold a scene pad + SAVE/DELETE** | Clear the scene (**CLR**); again brings it back (**UNDO**) (Scenes) |
+| **Hold an A or B pad + AFFECT ENTIRE** | Mute that end of the fader (**MUTE** / **UNMU**) (Scenes) |
 | **SHIFT + SYNTH > BRIBERSAW** | The BRIBERSAW synth type and its presets (BRIBERSAW) |
 | **Oscillator > Type > BSAW** | The hypersaw: DETUNE on WAVE INDEX, SHAPE on PULSE WIDTH, SHIFT on FEEDBACK; DENSITY, WIDTH, SUB and SUB SHAPE in its menu (BRIBERSAW) |
 | **Compressor > MODE** | **CLAS** the stock compressor, **BOTT** [BR-OTT](#40-br-ott): Threshold is the amount, Ratio the upward lift |
@@ -2291,6 +2385,7 @@ My approach to Bribeluge isn't to stack features on top of the Deluge's existing
 
 Newest first: what changed in each release, why, and what it taught me.
 
+- **v1.61: Scenes.** Eight [scenes](#42-scenes) per song, after the Octatrack's. A scene locks whatever you change, on any track, a kit row or the master FX, and two scenes sit on a fader on song view's top gold knob: slide it and every locked setting moves between them. **AFFECT ENTIRE + SONG** turns scene mode on, and from then on every edit, in song view or inside a clip, goes into the focus scene while the track stays as it was. Locks come from gold knobs, menus, shortcut pads, learned MIDI knobs and Glass, and transpose locks too. A track can be locked silent in a scene, and scenes copy, clear, undo and mute. A snapshot still comes first and is heard on top of the scenes. Also: with AFFECT ENTIRE on in a kit, the attack and release knobs now move every sound row (they did nothing), and a held 303 note follows a tuning change. *Why:* snapshots are for wrecking a song and dropping back. I wanted the other half: two states of the whole song that I set up ahead of time and morph between by hand, which is the thing I've always missed from the Octatrack. *What it taught me:* the first build made you hold a pad or AFFECT ENTIRE to lock, as the Octatrack does, and on the Deluge that felt like nothing was happening. Scene mode on now means armed. And a lock into the scene you can't hear looks broken, so the knob lights show the lock and the focus pad flashes wherever the fader is. Transpose took three goes: it isn't a setting like the others, it's written straight into the sound, and the pad marked transpose is the oscillator's, not the master's. A scene now holds it on the pitch setting next to it.
 - **v1.60: Snapshots everywhere.** [Affect all](#11-affect-all) used to be a kit trick. Now **SHIFT + AFFECT ENTIRE** takes a snapshot in any clip (synth, MIDI, CV and audio as well as kits), and in song view it takes one of the whole song: turn a gold knob and that control moves on every track together, each from where it was, while the master stays put. **SHIFT + AFFECT ENTIRE** again and it all drops back where a launch would land. A clip's snapshot can be widened to the song, changes made inside clips during a song snapshot go back too, and saving in the middle of one saves the song as it was before. A kit's snapshot now goes back at the launch point, not the next bar. *Why:* the kit snapshot is the thing I reach for most when playing live: wreck it, then drop back on the one. It stopped at kits, and the best use of it is the whole song at once. *What it taught me:* "the same knob on every track" isn't one setting. A song view knob turns the song's master FX, a synth keeps its own version of that control somewhere else, and a MIDI track has whatever CC you put on that knob. So each kind of track is asked what that knob means to it. And the kit version only watched the gold knobs and the menu. To cover a song, the snapshot now listens at the one place every hand-made change passes through, so Glass and learned MIDI knobs are caught too.
 - **v1.59: BRIBERSAW.** A hypersaw oscillator, [BRIBERSAW](#41-bribersaw): up to nine detuned saws in one oscillator, with SHAPE to square them, SHIFT to sync the whole stack up to three octaves, WIDTH to spread it in stereo and a sub. A BRIBERSAW synth type with 32 presets, its extra settings on pads with Pad Guides, and a rave flyer panel on [Glass](#27-bribeluge-glass), which also gets it in the oscillator picker. *Why:* the Deluge has every classic wave but not the one trance and rave are built on, and stacking unison saws for it costs a voice per saw. I wanted the whole stack in one oscillator, for about the CPU of one. *What it taught me:* the first full build was twice as slow on the Deluge as the test that came before it, though it checked out on the Mac. The code was written to keep three saws at a time in the processor's registers, and on the Mac it did, but the firmware's compiler settings left those loops rolled up, so every saw went out to memory and back, every four samples. Telling the compiler to unroll them fixed most of it. The rest was setup: the Deluge renders a voice a few samples at a time, often under ten, and working out the saws' pitches and gains every time cost as much as the saws themselves. Now that work only happens when a knob moves. The lesson: look at what the compiler actually built, not what I meant it to build.
 - **v1.58: BR-OTT.** A second compressor mode that smashes on purpose ([BR-OTT](#40-br-ott)): three bands, each crushed at an infinite ratio on the hits and dragged hard back up between them, with a big makeup and a drive into a soft clip. On every compressor, from a kit row to the song. Threshold is the amount (0 off), Ratio the upward lift, Attack and Release scale its fast times. [Glass](#27-bribeluge-glass) gets a compressor block, and its threshold knob now works across its whole turn. *Why:* the Deluge's compressor is clean and polite, and I wanted one that destroys things. *What it taught me:* the first version sounded weak, because I'd tuned it for sound at full scale, and sounds reach the compressor before their volume, often 10 dB or more hotter. So all it did was turn everything down. The second time I tuned it by ear on the Deluge, live, while the beat played, until it smashed.
