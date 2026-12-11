@@ -3044,10 +3044,10 @@ index ec9d95782..0397f9c8a 100644
  			int32_t r = 0;
 diff --git a/src/deluge/dsp/crusher.h b/src/deluge/dsp/crusher.h
 new file mode 100644
-index 000000000..3dc0c110b
+index 000000000..363d70663
 --- /dev/null
 +++ b/src/deluge/dsp/crusher.h
-@@ -0,0 +1,428 @@
+@@ -0,0 +1,627 @@
 +/*
 + * Copyright © 2026 thisisbribery
 + *
@@ -3073,6 +3073,10 @@ index 000000000..3dc0c110b
 +#include <cstdint>
 +#include <cstring>
 +#include <iterator>
++#if defined(__ARM_NEON) || defined(__ARM_NEON__)
++#include <arm_neon.h>
++#define DELUGE_CRUSHER_NEON 1
++#endif
 +
 +namespace deluge::dsp {
 +
@@ -3225,15 +3229,15 @@ index 000000000..3dc0c110b
 +		}
 +		switch (c.type) {
 +		case CrushType::VINTAGE:
-+			return run<CrushType::VINTAGE>(c, interleaved, numFrames, s);
++			return dispatch<CrushType::VINTAGE>(c, interleaved, numFrames, s);
 +		case CrushType::ULAW:
-+			return run<CrushType::ULAW>(c, interleaved, numFrames, s);
++			return dispatch<CrushType::ULAW>(c, interleaved, numFrames, s);
 +		case CrushType::JITTER:
-+			return run<CrushType::JITTER>(c, interleaved, numFrames, s);
++			return dispatch<CrushType::JITTER>(c, interleaved, numFrames, s);
 +		case CrushType::DECAY:
 +			return runDecay(c, interleaved, numFrames, s);
 +		default:
-+			return run<CrushType::HARD>(c, interleaved, numFrames, s);
++			return dispatch<CrushType::HARD>(c, interleaved, numFrames, s);
 +		}
 +	}
 +
@@ -3422,6 +3426,201 @@ index 000000000..3dc0c110b
 +			buf[2 * i + 1] = toQ31(x[1] * c.outScale);
 +		}
 +	}
++
++	template <CrushType T>
++	static void dispatch(const Config& c, int32_t* buf, size_t numFrames, State& s) {
++#ifdef DELUGE_CRUSHER_NEON
++		if (c.decimate) {
++			return runHeld<T>(c, buf, numFrames, s);
++		}
++		if (c.crush) {
++			return runEvery<T>(c, buf, numFrames, s);
++		}
++#endif
++		run<T>(c, buf, numFrames, s);
++	}
++
++#ifdef DELUGE_CRUSHER_NEON
++	// --- NEON versions of run(): the same sums in the same order, so the same output (bit for bit). Float compares
++	// are lane masks (no FPSCR waits). Without decimation every frame is quantised, 4 frames a pass. With it, the
++	// clock is worked out a hold at a time: between grabs the countdown only steps down by whole samples, which is
++	// exact in float, so the frames to the next grab are ceil(countdown), and only the grab's own step rounds. The
++	// held frames in between are then just stores (or VINTAGE's one pole). ---
++
++	using V = float32x4_t;
++
++	/// A float's bits as a signed int: they order the same way as the floats do, as long as one isn't negative, so
++	/// compares against a positive constant (or the sign) need no FPSCR wait
++	static int32_t bits(float f) { return std::bit_cast<int32_t>(f); }
++
++	/// Stops -ffast-math from merging the countdown's steps into one sum (the scalar code's branches keep them apart,
++	/// and the rounding of each step decides which sample is grabbed)
++	static float step(float f) {
++#if defined(__arm__)
++		asm("" : "+t"(f));
++#else
++		asm("" : "+w"(f));
++#endif
++		return f;
++	}
++
++	static V shapeInV(V x) { // VINTAGE: the scalar shapeIn()
++		x = vminq_f32(vmaxq_f32(vmulq_n_f32(x, 0.5f), vdupq_n_f32(-1.f)), vdupq_n_f32(1.f));
++		return vmulq_n_f32(vsubq_f32(x, vmulq_n_f32(vmulq_f32(vmulq_f32(x, x), x), 1.f / 3.f)), 2.f);
++	}
++
++	static V fastFloorV(V v) {
++		int32x4_t i = vcvtq_s32_f32(v);
++		return vcvtq_f32_s32(vaddq_s32(i, vreinterpretq_s32_u32(vcltq_f32(v, vcvtq_f32_s32(i)))));
++	}
++
++	/// quantise() on 4 lanes. d is the JITTER dither, per lane.
++	template <CrushType T>
++	static V quantiseV(const Config& c, V x, V d) {
++		if constexpr (T == CrushType::ULAW) {
++			constexpr float kScale = 8159.f;
++			const V bias = vdupq_n_f32(c.muBias);
++			V a = vaddq_f32(vmulq_n_f32(vminq_f32(vabsq_f32(x), vdupq_n_f32(8.f)), kScale), bias);
++			uint32x4_t e = vandq_u32(vshrq_n_u32(vreinterpretq_u32_f32(a), 23), vdupq_n_u32(0xFF));
++			V segment = vreinterpretq_f32_u32(vshlq_n_u32(e, 23));
++			V invSegment = vreinterpretq_f32_u32(vshlq_n_u32(vsubq_u32(vdupq_n_u32(254), e), 23));
++			V step = vmulq_n_f32(segment, c.muStep);
++			V q = vmulq_f32(
++			    vaddq_f32(fastFloorV(vmulq_n_f32(vmulq_f32(a, invSegment), c.invMuStep)), vdupq_n_f32(0.5f)), step);
++			q = vmulq_n_f32(vmaxq_f32(vsubq_f32(q, bias), vdupq_n_f32(0.f)), 1.f / kScale);
++			uint32x4_t signBit = vdupq_n_u32(0x80000000u);
++			q = vreinterpretq_f32_u32(vorrq_u32(vbicq_u32(vreinterpretq_u32_f32(q), signBit),
++			                                    vandq_u32(vreinterpretq_u32_f32(x), signBit))); // copysign
++			return vbslq_f32(vceqq_f32(x, vdupq_n_f32(0.f)), vdupq_n_f32(0.f), q);
++		}
++		else {
++			V v = vmulq_n_f32(vminq_f32(vmaxq_f32(x, vdupq_n_f32(-64.f)), vdupq_n_f32(64.f)), c.invStep);
++			v = vaddq_f32(v, vdupq_n_f32(0.5f));
++			if constexpr (T == CrushType::JITTER) {
++				v = vaddq_f32(v, d);
++			}
++			return vmulq_n_f32(fastFloorV(v), c.step);
++		}
++	}
++
++	static int32x4_t toQ31V(V v) {
++		return vcvtq_s32_f32(vminq_f32(vmaxq_f32(v, vdupq_n_f32(-2147483520.f)), vdupq_n_f32(2147483520.f)));
++	}
++
++	/// No decimation, crush on: every frame quantised
++	template <CrushType T>
++	[[gnu::noinline]] static void runEvery(const Config& c, int32_t* buf, size_t numFrames, State& s) {
++		const size_t numVector = numFrames & ~size_t{3};
++		V lastB = vdupq_n_f32(0.f);
++		for (size_t i = 0; i < numVector; i += 4) {
++			int32_t* p = buf + 2 * i;
++			V a = vmulq_n_f32(vcvtq_f32_s32(vld1q_s32(p)), c.inScale);
++			V b = vmulq_n_f32(vcvtq_f32_s32(vld1q_s32(p + 4)), c.inScale);
++			if constexpr (T == CrushType::VINTAGE) {
++				a = shapeInV(a);
++				b = shapeInV(b);
++			}
++			V da = vdupq_n_f32(0.f), db = da;
++			if constexpr (T == CrushType::JITTER) {
++				// One dither value a frame, in order: noise() four times
++				const float d0 = c.dither * noise(s.rng);
++				const float d1 = c.dither * noise(s.rng);
++				const float d2 = c.dither * noise(s.rng);
++				const float d3 = c.dither * noise(s.rng);
++				da = vcombine_f32(vdup_n_f32(d0), vdup_n_f32(d1));
++				db = vcombine_f32(vdup_n_f32(d2), vdup_n_f32(d3));
++			}
++			a = quantiseV<T>(c, a, da);
++			b = quantiseV<T>(c, b, db);
++			lastB = b;
++			vst1q_s32(p, toQ31V(vmulq_n_f32(a, c.outScale)));
++			vst1q_s32(p + 4, toQ31V(vmulq_n_f32(b, c.outScale)));
++		}
++		if (numVector != 0) {
++			s.heldL = vgetq_lane_f32(lastB, 2);
++			s.heldR = vgetq_lane_f32(lastB, 3);
++		}
++		if (numVector < numFrames) {
++			run<T>(c, buf + 2 * numVector, numFrames - numVector, s);
++		}
++	}
++
++	/// Decimation on: a hold at a time
++	template <CrushType T>
++	[[gnu::noinline]] static void runHeld(const Config& c, int32_t* buf, size_t numFrames, State& s) {
++		float countdown = s.countdown;
++		float32x2_t held = vset_lane_f32(s.heldL, vdup_n_f32(s.heldR), 0);
++		float32x2_t lp = vset_lane_f32(s.lpL, vdup_n_f32(s.lpR), 0); // VINTAGE
++		int32_t* p = buf;
++		int32_t* const end = buf + 2 * numFrames;
++
++		auto toQ31Pair = [&](float32x2_t v) {
++			v = vmul_n_f32(v, c.outScale);
++			return vcvt_s32_f32(vmin_f32(vmax_f32(v, vdup_n_f32(-2147483520.f)), vdup_n_f32(2147483520.f)));
++		};
++		// n frames of the held value
++		auto hold = [&](size_t n) {
++			if constexpr (T == CrushType::VINTAGE) {
++				for (; n != 0; n--, p += 2) {
++					lp = vmla_n_f32(lp, vsub_f32(held, lp), c.lpCoef);
++					vst1_s32(p, toQ31Pair(lp));
++				}
++			}
++			else {
++				const int32x2_t q = toQ31Pair(held);
++				for (; n != 0; n--, p += 2) {
++					vst1_s32(p, q);
++				}
++			}
++		};
++
++		while (p != end) {
++			const size_t left = (end - p) / 2;
++			// Frames to the next grab, counting it: ceil(countdown), at least 1
++			size_t n = 1;
++			if (bits(countdown) > bits(1.f)) {
++				const int32_t whole = static_cast<int32_t>(countdown);
++				n = whole + (bits(static_cast<float>(whole)) < bits(countdown));
++			}
++			if (n > left) {
++				hold(left);
++				countdown = step(countdown - static_cast<float>(left));
++				break;
++			}
++			hold(n - 1);
++			// The grab: the same steps as the scalar code
++			countdown = step(step(countdown - static_cast<float>(n - 1)) - 1.f);
++			float period = c.period;
++			if constexpr (T == CrushType::JITTER) {
++				period *= 1.f + c.jitter * noise(s.rng);
++			}
++			countdown = step(countdown + period);
++			if (bits(countdown) < 0) { // < 0 (it's never -0)
++				countdown = period;
++			}
++			float32x2_t x = vmul_n_f32(vcvt_f32_s32(vld1_s32(p)), c.inScale);
++			if constexpr (T == CrushType::VINTAGE) {
++				x = vget_low_f32(shapeInV(vcombine_f32(x, x)));
++			}
++			if (c.crush) {
++				float d = 0.f;
++				if constexpr (T == CrushType::JITTER) {
++					d = c.dither * noise(s.rng);
++				}
++				x = vget_low_f32(quantiseV<T>(c, vcombine_f32(x, x), vdupq_n_f32(d)));
++			}
++			held = x;
++			hold(1);
++		}
++		s.countdown = countdown;
++		s.heldL = vget_lane_f32(held, 0);
++		s.heldR = vget_lane_f32(held, 1);
++		if constexpr (T == CrushType::VINTAGE) {
++			s.lpL = vget_lane_f32(lp, 0);
++			s.lpR = vget_lane_f32(lp, 1);
++		}
++	}
++#endif
 +
 +	template <CrushType T>
 +	static void run(const Config& c, int32_t* buf, size_t numFrames, State& s) {
@@ -3813,10 +4012,10 @@ index 97fb5eeb2..540c8f691 100644
  		bool wrapped = (current_ == end_);
 diff --git a/src/deluge/dsp/drum_synth/broog.cpp b/src/deluge/dsp/drum_synth/broog.cpp
 new file mode 100644
-index 000000000..64683f063
+index 000000000..d6e2de3c2
 --- /dev/null
 +++ b/src/deluge/dsp/drum_synth/broog.cpp
-@@ -0,0 +1,662 @@
+@@ -0,0 +1,764 @@
 +/*
 + * BROOG: a 1970s three oscillator monosynth's voice as a Deluge synth engine, after Idle Foundry's CA-72.
 + *
@@ -3831,11 +4030,14 @@ index 000000000..64683f063
 +#include "dsp/drum_synth/broog.h"
 +#include <algorithm>
 +#include <arm_neon.h>
++#include <bit>
 +#include <cmath>
 +
 +// Loops here are kept whole (not cloned for every combination of the switches they test), so the engine's code stays
 +// small enough to sit in the I-cache beside the rest of the render
 +#pragma GCC optimize("no-unswitch-loops")
++// ...and the four-at-once oscillator sums left as four (vectorised, they went through the stack)
++#pragma GCC optimize("no-tree-slp-vectorize")
 +
 +namespace deluge::dsp::drum_synth::broog {
 +
@@ -3844,6 +4046,18 @@ index 000000000..64683f063
 +namespace {
 +
 +constexpr float kRate = 44100.f;
++
++/// Per-buffer settings held to 0 to 1 by NEON's max and min, and tested above 0 by their bits: a VFP compare waits for
++/// its flags (vmrs), which drains the A9's FPU, a dozen times a buffer here. The same results, never NaN.
++[[gnu::always_inline]] inline float clamp01(float x) {
++	if (__builtin_constant_p(x)) {
++		return std::clamp(x, 0.f, 1.f); // folded
++	}
++	return vget_lane_f32(vmin_f32(vmax_f32(vdup_n_f32(x), vdup_n_f32(0.f)), vdup_n_f32(1.f)), 0);
++}
++[[gnu::always_inline]] inline bool above0(float x) {
++	return std::bit_cast<int32_t>(x) > 0;
++}
 +constexpr float kInvCycle = 1.f / 4294967296.f;
 +
 +// ---- The waveforms (light.rs laws) ----
@@ -4073,27 +4287,98 @@ index 000000000..64683f063
 +	}
 +}
 +
++/// Whether four samples from phase p0 on (p0, p0 + inc, ...) are all clear of the edges shapeAt() band-limits (the
++/// reset, a rectangle's fall, the triangle's corner), by its own tests: a phase p is near an edge e within h when
++/// p - e < h or p - e > ~h, that is when (p - e + h) wraps below 2h; the four, a step inc apart, all clear it when the
++/// first lies in [2h, 2^32 - 1 - 3 inc]. One subtract and compare an edge for the four. Callers keep inc under 2^29.
++template <Shape S>
++[[gnu::always_inline]] inline bool clearOfEdges(const OscRun& o, uint32_t p0) {
++	const uint32_t inc = o.inc;
++	const uint32_t room = ~(7u * inc); // reset and fall: h = 2 inc, so [4 inc, 2^32 - 1 - 3 inc] shifted down by 4 inc
++	bool clear = (p0 - 2u * inc) <= room;
++	if constexpr (S == Shape::RECT) {
++		clear &= (p0 - o.duty - 2u * inc) <= room;
++	}
++	if constexpr (S == Shape::TRIANGLE || S == Shape::SHARK) {
++		// The corner: h = inc
++		clear &= !o.corner | ((p0 - kCornerPhase - inc) <= ~(5u * inc));
++	}
++	return clear;
++}
++
++/// Four samples' waveforms away from their edges, at phases ph (four, as p0 to p3 too): shapeAt() with nothing to
++/// band-limit, the same sums lane by lane
++template <Shape S>
++[[gnu::always_inline]] inline float32x4_t plainAt4(const OscRun& o, uint32x4_t ph, uint32_t p0, uint32_t p1,
++                                                   uint32_t p2, uint32_t p3) {
++	auto tri = [&] {
++		// Each sample's two table points in one load, then the four firsts and the four seconds apart
++		const float32x4x2_t ab = vuzpq_f32(vcombine_f32(vld1_f32(&kTri.v[p0 >> 25]), vld1_f32(&kTri.v[p1 >> 25])),
++		                                   vcombine_f32(vld1_f32(&kTri.v[p2 >> 25]), vld1_f32(&kTri.v[p3 >> 25])));
++		const float32x4_t f = vmulq_n_f32(vcvtq_f32_u32(vandq_u32(ph, vdupq_n_u32(0x01FFFFFF))), 1.f / 33554432.f);
++		return vmlaq_f32(ab.val[0], vsubq_f32(ab.val[1], ab.val[0]), f);
++	};
++	auto saw = [&] { return vmlsq_f32(vdupq_n_f32(1.f), vdupq_n_f32(2.f), vmulq_n_f32(vcvtq_f32_u32(ph), kInvCycle)); };
++	if constexpr (S == Shape::TRIANGLE) {
++		return tri();
++	}
++	else if constexpr (S == Shape::SHARK) {
++		return vmlaq_n_f32(vmulq_n_f32(tri(), kSharkTri), saw(), kSharkSaw);
++	}
++	else if constexpr (S == Shape::SAW) {
++		return saw();
++	}
++	else if constexpr (S == Shape::REVERSE) {
++		return vnegq_f32(saw());
++	}
++	else {
++		const float32x4_t sign = vbslq_f32(vcltq_u32(ph, vdupq_n_u32(o.duty)), vdupq_n_f32(1.f), vdupq_n_f32(-1.f));
++		return vsubq_f32(vmulq_n_f32(sign, o.level), vdupq_n_f32(o.centre));
++	}
++}
++
 +/// One oscillator over a buffer: added into out at its channel's gain (ramped), and its own samples into raw (the
 +/// modulation's source) when raw isn't null. incs: an increment a sample (the modulation), or null for o.inc.
++/// Unmodulated, it goes four samples at a time where none of the four is near an edge: one test for the four, and
++/// the four in NEON lanes, the same sums as one at a time (the gain's ramp still added up sample by sample).
 +template <Shape S>
 +[[gnu::noinline]] void oscLoop(const OscRun& o, uint32_t& phaseRef, float gain, float dGain, const uint32_t* incs,
 +                               float* out, float* raw, int32_t n) {
 +	uint32_t phase = phaseRef;
-+	if (incs != nullptr) {
-+		for (int32_t i = 0; i < n; i++) {
-+			phase += incs[i];
-+			const float w = shapeAt<S>(o, phase);
-+			gain += dGain;
-+			out[i] += gain * w;
-+			if (raw != nullptr) {
-+				raw[i] = w;
++	const uint32_t inc = o.inc;
++	const bool fast = incs == nullptr && inc < (1u << 29);
++	const uint32x4_t steps = {inc, 2u * inc, 3u * inc, 4u * inc};
++	// dGain != 0 by its bits (either zero's are 0 once the sign's shifted out): an FP compare, which GCC repeats in
++	// the loop, would wait there for the FPU to drain
++	const bool ramp = (std::bit_cast<uint32_t>(dGain) << 1) != 0;
++	int32_t i = 0;
++	while (i < n) {
++		if (fast && i + 4 <= n && clearOfEdges<S>(o, phase + inc)) [[likely]] {
++			const uint32_t p0 = phase + inc, p1 = p0 + inc, p2 = p1 + inc, p3 = p2 + inc;
++			const float32x4_t w = plainAt4<S>(o, vaddq_u32(vdupq_n_u32(phase), steps), p0, p1, p2, p3);
++			float32x4_t g;
++			if (!ramp) {
++				g = vdupq_n_f32(gain);
 +			}
++			else {
++				const float g0 = gain + dGain;
++				const float g1 = g0 + dGain;
++				const float g2 = g1 + dGain;
++				gain = g2 + dGain;
++				g = float32x4_t{g0, g1, g2, gain};
++			}
++			vst1q_f32(out + i, vmlaq_f32(vld1q_f32(out + i), g, w));
++			if (raw != nullptr) {
++				vst1q_f32(raw + i, w);
++			}
++			phase = p3;
++			i += 4;
++			continue;
 +		}
-+	}
-+	else {
-+		const uint32_t inc = o.inc;
-+		for (int32_t i = 0; i < n; i++) {
-+			phase += inc;
++		// Modulated, or near an edge (or the last few): one at a time, band-limited
++		const int32_t stop = fast ? std::min(i + 4, n) : n;
++		for (; i < stop; i++) {
++			phase += (incs != nullptr) ? incs[i] : inc;
 +			const float w = shapeAt<S>(o, phase);
 +			gain += dGain;
 +			out[i] += gain * w;
@@ -4186,7 +4471,7 @@ index 000000000..64683f063
 +
 +OscRun runFor(Wave w, float inc, bool third) {
 +	OscRun o{};
-+	inc = std::clamp(inc, 1.f, 0.45f * 4294967296.f);
++	inc = vget_lane_f32(vmin_f32(vmax_f32(vdup_n_f32(inc), vdup_n_f32(1.f)), vdup_n_f32(0.45f * 4294967296.f)), 0);
 +	o.inc = static_cast<uint32_t>(inc);
 +	o.inc2 = o.inc + o.inc;
 +	o.dt = inc * kInvCycle;
@@ -4196,7 +4481,7 @@ index 000000000..64683f063
 +	o.duty = static_cast<uint32_t>(kDuty[r] * 4294967296.f);
 +	o.level = kRectLevel[r];
 +	o.centre = kRectLevel[r] * (2.f * kDuty[r] - 1.f);
-+	o.corner = o.dt > kTriCornerWidth * 0.5f;
++	o.corner = std::bit_cast<int32_t>(o.dt) > std::bit_cast<int32_t>(kTriCornerWidth * 0.5f); // both above 0
 +	return o;
 +}
 +
@@ -4229,19 +4514,20 @@ index 000000000..64683f063
 +}
 +
 +/// voice.rs's VOLUME_TRACK: the knob's wiper as a fraction of its track
-+float volumeTrack(float v) {
++[[gnu::always_inline]] inline float volumeTrack(float v) {
 +	static constexpr float kAt[6] = {0.f, 0.2f, 0.4f, 0.6f, 0.8f, 1.f};
 +	static constexpr float kTrack[6] = {0.f, 0.1548f, 0.3777f, 0.6226f, 0.8453f, 1.f};
-+	v = std::clamp(v, 0.f, 1.f);
++	v = clamp01(v);
 +	const int32_t i = std::min<int32_t>(static_cast<int32_t>(v * 5.f), 4);
 +	return kTrack[i] + (kTrack[i + 1] - kTrack[i]) * (v - kAt[i]) * 5.f;
 +}
 +
 +/// A loaded 25K pot's wiper through `series` ohm to the bus, `source` ohm behind it (light.rs channel)
-+float law(float p, float source, float series) {
-+	p = std::clamp(p, 0.f, 1.f);
++[[gnu::always_inline]] inline float law(float p, float source, float series) {
++	p = clamp01(p);
 +	const float up = source + 25e3f * (1.f - p);
-+	const float down = std::max(25e3f * p, 1e-3f);
++	const float down = __builtin_constant_p(p) ? std::max(25e3f * p, 1e-3f)
++	                                           : vget_lane_f32(vmax_f32(vdup_n_f32(25e3f * p), vdup_n_f32(1e-3f)), 0);
 +	return (down / (up + down)) / (up * down / (up + down) + series);
 +}
 +
@@ -4255,7 +4541,7 @@ index 000000000..64683f063
 +} // namespace
 +
 +float channel(float volume, Wave wave) {
-+	if (volume <= 0.f) {
++	if (!above0(volume)) {
 +		return 0.f;
 +	}
 +	static constexpr int32_t kSource[6] = {0, 1, 2, 3, 3, 3};
@@ -4264,7 +4550,7 @@ index 000000000..64683f063
 +}
 +
 +float noiseChannel(float volume, bool pink) {
-+	if (volume <= 0.f) {
++	if (!above0(volume)) {
 +		return 0.f;
 +	}
 +	const float ohms = pink ? 26.2e3f : 700.f;
@@ -4272,17 +4558,17 @@ index 000000000..64683f063
 +}
 +
 +float osc2Semis(float x) {
-+	x = std::clamp(x, 0.f, 1.f);
++	x = clamp01(x);
 +	return (-855.506f + x * (1753.088f + x * (-94.505f + x * 19.578f)) + 0.141f) * 0.01f;
 +}
 +
 +float osc3Semis(float x) {
-+	x = std::clamp(x, 0.f, 1.f);
++	x = clamp01(x);
 +	return (-862.370f + x * (1806.991f + x * (-206.463f + x * 83.185f)) + 0.092125f) * 0.01f;
 +}
 +
 +float osc3FreeSemis(float x) {
-+	x = std::clamp(x, 0.f, 1.f);
++	x = clamp01(x);
 +	const float q = -3797.431f + x * (9228.8f + x * (-4699.331f + x * (3541.6f + x * (-1559.71f + x * 402.07f))));
 +	// At 8', oscillator 3 rests as key 55.479 would play it
 +	return (55.479f - 69.f) + (q + 0.0809375f) * 0.01f;
@@ -4294,7 +4580,7 @@ index 000000000..64683f063
 +}
 +
 +float wheelDepth(float wheel) {
-+	const float w = std::clamp(wheel, 0.f, 1.f);
++	const float w = clamp01(wheel);
 +	return w * (0.828f + w * (0.584f + w * -0.412f));
 +}
 +
@@ -4317,12 +4603,12 @@ index 000000000..64683f063
 +
 +void renderChunk(Voice& v, const Settings& s, const OscRun& o1, const OscRun& o2, const OscRun& o3, float* out,
 +                 int32_t n, float* fm, Scratch& sc, const float (&target)[4], const float (&step)[4]) {
-+	const float mix = std::clamp(s.modMix, 0.f, 1.f);
-+	const bool modulating = s.modDepth > 0.f && (s.oscMod || fm != nullptr);
-+	const bool fmOn = s.fm > 0.f;
-+	const bool noiseHeard = target[3] > 0.f || v.noiseGain > 0.f;
-+	const bool modNoise = modulating && mix > 0.f;
-+	const bool run3 = target[2] > 0.f || v.gain[2] > 0.f || modulating || fmOn;
++	const float mix = clamp01(s.modMix);
++	const bool modulating = above0(s.modDepth) && (s.oscMod || fm != nullptr);
++	const bool fmOn = above0(s.fm);
++	const bool noiseHeard = above0(target[3]) || above0(v.noiseGain);
++	const bool modNoise = modulating && above0(mix);
++	const bool run3 = above0(target[2]) || above0(v.gain[2]) || modulating || fmOn;
 +	std::fill_n(out, n, 0.f);
 +
 +	// Oscillator 3 first: heard, and the modulation's source
@@ -4399,8 +4685,8 @@ index 000000000..64683f063
 +	v.osc3 = run3 ? sc.osc3[n - 1] : 0.f;
 +
 +	// Oscillators 1 and 2
-+	const bool hear1 = target[0] > 0.f || v.gain[0] > 0.f;
-+	const bool hear2 = target[1] > 0.f || v.gain[1] > 0.f;
++	const bool hear1 = above0(target[0]) || above0(v.gain[0]);
++	const bool hear2 = above0(target[1]) || above0(v.gain[1]);
 +	const uint32_t phase1 = v.osc[0].phase;
 +	if (hear1) {
 +		oscPass(o1, v.osc[0].phase, v.gain[0], step[0], incs1, out, nullptr, n);
@@ -4425,12 +4711,27 @@ index 000000000..64683f063
 +	v.noiseGain += step[3] * n;
 +
 +	// The coupling: the waveforms' droop. The TPT one pole (lp = hp + g(x - hp), hp moving on by twice that) folded
-+	// so only one multiply-add waits on the last sample
++	// so only one multiply-add waits on the last sample. Four at a time, the four states first: the A9's in-order
++	// FPU then waits on the state's chain alone, not on the outputs between its links
++	constexpr float kKeep = 1.f - 2.f * kCouplingG, kTake = 2.f * kCouplingG, kOut = 1.f - kCouplingG;
 +	float hp = v.hp;
-+	for (int32_t i = 0; i < n; i++) {
++	int32_t i = 0;
++	for (; i + 4 <= n; i += 4) {
++		const float x0 = out[i], x1 = out[i + 1], x2 = out[i + 2], x3 = out[i + 3];
++		const float h1 = hp * kKeep + kTake * x0;
++		const float h2 = h1 * kKeep + kTake * x1;
++		const float h3 = h2 * kKeep + kTake * x2;
++		const float h4 = h3 * kKeep + kTake * x3;
++		out[i] = (x0 - hp) * kOut;
++		out[i + 1] = (x1 - h1) * kOut;
++		out[i + 2] = (x2 - h2) * kOut;
++		out[i + 3] = (x3 - h3) * kOut;
++		hp = h4;
++	}
++	for (; i < n; i++) {
 +		const float x = out[i];
-+		out[i] = (x - hp) * (1.f - kCouplingG);
-+		hp = hp * (1.f - 2.f * kCouplingG) + (2.f * kCouplingG) * x;
++		out[i] = (x - hp) * kOut;
++		hp = hp * kKeep + kTake * x;
 +	}
 +	v.hp = hp;
 +}
@@ -19953,10 +20254,10 @@ index a6d15453b..288d1e2e0 100644
  template <typename T, size_t size, size_t alignment = 16>
 diff --git a/src/deluge/dsp/filter/broog.cpp b/src/deluge/dsp/filter/broog.cpp
 new file mode 100644
-index 000000000..a783041ea
+index 000000000..b170720ec
 --- /dev/null
 +++ b/src/deluge/dsp/filter/broog.cpp
-@@ -0,0 +1,505 @@
+@@ -0,0 +1,565 @@
 +/*
 + * BROOG filter: the transistor ladder of a 1970s three oscillator monosynth, after Idle Foundry's CA-72.
 + *
@@ -19974,6 +20275,7 @@ index 000000000..a783041ea
 +#include "util/functions.h"
 +#include <algorithm>
 +#include <arm_neon.h>
++#include <bit>
 +#include <cmath>
 +
 +namespace deluge::dsp::filter {
@@ -20047,13 +20349,21 @@ index 000000000..a783041ea
 +constexpr float kRingLevel[15] = {1.738f, 1.352f, 1.239f, 1.236f, 1.205f, 1.212f, 1.228f, 1.235f,
 +                                  1.226f, 1.244f, 1.264f, 1.300f, 1.350f, 1.376f, 1.451f};
 +
++/// A float's bits as a signed integer: for the tables' breakpoints (all above 0) these order as the floats do, and
++/// any x at or below 0 falls below them all, so the search below compares integers. A float compare would wait for
++/// its flags (vmrs) at every step, and the A9's FPU drains for each.
++[[gnu::always_inline]] inline int32_t orderBits(float x) {
++	return std::bit_cast<int32_t>(x);
++}
++
 +template <size_t N>
 +float interp(const float (&xs)[N], const float (&ys)[N], float x) {
-+	if (x <= xs[0]) {
++	const int32_t xb = orderBits(x);
++	if (xb <= orderBits(xs[0])) {
 +		return ys[0];
 +	}
 +	for (size_t i = 1; i < N; i++) {
-+		if (x <= xs[i]) {
++		if (xb <= orderBits(xs[i])) {
 +			return ys[i - 1] + (ys[i] - ys[i - 1]) * (x - xs[i - 1]) / (xs[i] - xs[i - 1]);
 +		}
 +	}
@@ -20062,7 +20372,7 @@ index 000000000..a783041ea
 +
 +/// atan for 0 to 8 (the Deluge's tanned cutoff), within about 0.002 rad
 +float atanSmall(float x) {
-+	const bool big = x > 1.f;
++	const bool big = std::bit_cast<int32_t>(x) > std::bit_cast<int32_t>(1.f); // x > 1, x being above 0
 +	const float t = big ? 1.f / x : x;
 +	const float t2 = t * t;
 +	const float a = t * (0.9998660f + t2 * (-0.3302995f + t2 * (0.1801410f + t2 * (-0.0851330f + t2 * 0.0208351f))));
@@ -20159,13 +20469,15 @@ index 000000000..a783041ea
 +	lastMorph_ = morph;
 +
 +	// The Deluge's cutoff as tan(pi fc / fs), 1 = 2^28, as its ladders take it: where this one rings
-+	const float tanned =
-+	    std::max(static_cast<float>(instantTan(lshiftAndSaturate<5>(frequency))) * (1.f / 268435456.f), 1e-5f);
++	// (Floors and clamps here by the integers or NEON, not VFP compares: each of those waits for the FPU to drain.)
++	// 2684 / 2^28 is the last tan below the floor of 1e-5
++	const int32_t tanInt = instantTan(lshiftAndSaturate<5>(frequency));
++	const float tanned = (tanInt <= 2684) ? 1e-5f : static_cast<float>(tanInt) * (1.f / 268435456.f);
 +	const float w0 = atanSmall(tanned);
 +	const float log2Hz = log2f(w0 * (kRate / kPi));
 +
 +	// EMPHASIS: the loop gain at this cutoff, between the fitted ones
-+	const float e = std::clamp(static_cast<float>(resonance) * (1.f / 536870912.f), 0.f, 1.f);
++	const float e = static_cast<float>(std::clamp<q31_t>(resonance, 0, 536870912)) * (1.f / 536870912.f);
 +	const float at = e * (kEmphasisPoints - 1);
 +	const int32_t ei = std::min<int32_t>(static_cast<int32_t>(at), kEmphasisPoints - 2);
 +	const float ef = at - static_cast<float>(ei);
@@ -20188,10 +20500,10 @@ index 000000000..a783041ea
 +	// DRIVE (the morph knob, 0 to 1): up to 24 dB into the pair, its limit lowered as the circuit's every stage holds
 +	// a driven input; ringing, the limit raised for the ring's level. About a third of it taken back off after, so it
 +	// grows louder as it saturates.
-+	const float drive = std::clamp(static_cast<float>(morph) * (1.f / 2147483648.f), 0.f, 1.f);
++	const float drive = static_cast<float>(std::max<q31_t>(morph, 0)) * (1.f / 2147483648.f);
 +	const float gain = exp2f(4.f * drive);
 +	const float lift = 1.f + (1.f - corner) * (interp(kRingAt, kRingLevel, log2Hz) - 1.f);
-+	top_ = std::min(exp2f(4.f * drive * kDriveCeiling), 1.f) * lift;
++	top_ = vget_lane_f32(vmin_f32(vdup_n_f32(exp2f(4.f * drive * kDriveCeiling)), vdup_n_f32(1.f)), 0) * lift;
 +	invTop_ = 1.f / top_;
 +	restBias_ = top_ * pairTanh(kBias * invTop_);
 +	inGain_ = kPairDrive * gain / kUnit;
@@ -20312,6 +20624,57 @@ index 000000000..a783041ea
 +	return S + p.g4 * uNew;
 +}
 +
++/// The input pair's Newton step for one sample: the chain everything else waits on. c is the sample's input less the
++/// fed back sum, (xs - kIT pre); k is keep u + tOff.
++[[gnu::always_inline]] inline float pairStep(float c, float u, float k, const Par& p) {
++	const float arg = clampNeon(c - p.bU * u, 3.f);
++	const float a2 = arg * arg;
++	const float t = arg * (27.f + a2) / (27.f + 9.f * a2);
++	return k + p.tGain * t;
++}
++
++/// A run of m samples of the plain mono ladder in parallel form, as tickPar() one sample at a time gives them, bit for
++/// bit, with its work moved round so the A9 has something to issue while it waits: its VFP issues in order, so a
++/// sample's chain (the pair's tanh and its divide, about 60 cycles) used to hold up the state update and the output
++/// behind it. Here a sample's state update, the next sample's input and fed back sum and the last sample's output all
++/// wait on nothing the chain is working out, so they fill its gaps. xGain / xOff take the input to (x + bias) / top.
++[[gnu::always_inline]] inline void runParMono(q31_t* s, int32_t m, int32_t inc, BroogFilter::State& st, const Par& p,
++                                              float xGain, float xOff, float outGain) {
++	float s0 = st.s[0], s1 = st.s[1], s2 = st.s[2], s3 = st.s[3];
++	// Sample 0: its state is already up to date
++	float pre = preFor(st, p);
++	float u = st.u;
++	float sum = pre + p.q * u; // S for this sample
++	float uN = pairStep((static_cast<float>(*s) * xGain + xOff) - p.kIT * pre, u, p.keep * u + p.tOff, p);
++	// The next sample's fed back sum and input, ready before its chain starts
++	pre = (p.p0 * s0 + p.p1 * s1) + (p.p2 * s2 + p.p3 * s3);
++	q31_t* const end = s + (m - 1) * inc;
++	float c = (static_cast<float>(*std::min(s + inc, end)) * xGain + xOff) - p.kIT * pre;
++	for (q31_t* at = s + inc; at <= end; at += inc) {
++		// uN is this sample's u, c its input less the fed back sum; s0..s3 the last sample's states
++		const float uNext = pairStep(c, uN, p.keep * uN + p.tOff, p);
++		// Off the chain: the last sample's output, its state update with the u it made, this sample's S, and the
++		// next sample's fed back sum and input (this one's again on the last, unused)
++		*s = q31_from_float((sum + p.g4 * uN) * outGain);
++		s = at;
++		sum = pre + p.q * uN;
++		const float n0 = p.m00 * s0 + p.b0 * uN;
++		const float n1 = (p.m10 * s0 + p.m11 * s1) + p.b1 * uN;
++		const float n2 = (p.m20 * s0 + p.m21 * s1) + (p.m22 * s2 + p.b2 * uN);
++		const float n3 = (p.m30 * s0 + p.m31 * s1) + (p.m32 * s2 + p.m33 * s3) + p.b3 * uN;
++		s0 = n0, s1 = n1, s2 = n2, s3 = n3;
++		pre = (p.p0 * s0 + p.p1 * s1) + (p.p2 * s2 + p.p3 * s3);
++		c = (static_cast<float>(*std::min(at + inc, end)) * xGain + xOff) - p.kIT * pre;
++		uN = uNext;
++	}
++	*s = q31_from_float((sum + p.g4 * uN) * outGain);
++	st.s[0] = p.m00 * s0 + p.b0 * uN;
++	st.s[1] = (p.m10 * s0 + p.m11 * s1) + p.b1 * uN;
++	st.s[2] = (p.m20 * s0 + p.m21 * s1) + (p.m22 * s2 + p.b2 * uN);
++	st.s[3] = (p.m30 * s0 + p.m31 * s1) + (p.m32 * s2 + p.m33 * s3) + p.b3 * uN;
++	st.u = uN;
++}
++
 +/// The coefficients for a run of m samples, done into the buffer, at the ramp's middle
 +[[gnu::always_inline]] inline Par parAt(const BroogFilter::Coefs& c, const BroogFilter::Coefs& d, int32_t done,
 +                                        int32_t m, const Pair& pr) {
@@ -20348,10 +20711,8 @@ index 000000000..a783041ea
 +		for (int32_t done = 0; done < n; done += len) {
 +			const int32_t m = std::min(len, n - done);
 +			const Par p = parAt(run.c, run.d, done, m, run.pair);
-+			float pre = preFor(st, p);
-+			for (int32_t i = 0; i < m; i++, s += sampleIncrement) {
-+				*s = q31_from_float(tickPar(static_cast<float>(*s) * xGain + xOff, st, pre, p) * run.outGain);
-+			}
++			runParMono(s, m, sampleIncrement, st, p, xGain, xOff, run.outGain);
++			s += m * sampleIncrement;
 +		}
 +	}
 +	else {
@@ -26429,10 +26790,10 @@ index e779c2779..789b4dbeb 100644
  	reverb::Base* base_ = nullptr;
 diff --git a/src/deluge/dsp/saturator.h b/src/deluge/dsp/saturator.h
 new file mode 100644
-index 000000000..ce8acd265
+index 000000000..ece9673ce
 --- /dev/null
 +++ b/src/deluge/dsp/saturator.h
-@@ -0,0 +1,321 @@
+@@ -0,0 +1,679 @@
 +/*
 + * Copyright © 2026 thisisbribery
 + *
@@ -26457,6 +26818,10 @@ index 000000000..ce8acd265
 +#include <cstdint>
 +#include <cstring>
 +#include <iterator>
++#if defined(__ARM_NEON) || defined(__ARM_NEON__)
++#include <arm_neon.h>
++#define DELUGE_SATURATOR_NEON 1
++#endif
 +
 +namespace deluge::dsp {
 +
@@ -26565,6 +26930,12 @@ index 000000000..ce8acd265
 +
 +	/// Mono buffer, or one channel of a buffer with the given stride.
 +	void process(int32_t* buffer, size_t numSamples, Channel& ch, size_t stride = 1) const {
++#ifdef DELUGE_SATURATOR_NEON
++		if (stride == 1) {
++			Channel* chans[2] = {&ch, &ch};
++			return processVector<1>(buffer, numSamples, chans);
++		}
++#endif
 +		switch (type_) {
 +		case SaturationType::WARM:
 +			return run<SaturationType::WARM>(buffer, numSamples, ch, stride);
@@ -26581,8 +26952,13 @@ index 000000000..ce8acd265
 +
 +	/// Interleaved stereo.
 +	void processStereo(int32_t* buffer, size_t numFrames, Channel& l, Channel& r) const {
++#ifdef DELUGE_SATURATOR_NEON
++		Channel* chans[2] = {&l, &r};
++		processVector<2>(buffer, numFrames * 2, chans);
++#else
 +		process(buffer, numFrames, l, 2);
 +		process(buffer + 1, numFrames, r, 2);
++#endif
 +	}
 +
 +	// Where the knee and ceiling sit for a synth voice and for a whole kit or audio clip. The old saturation put
@@ -26745,6 +27121,349 @@ index 000000000..ce8acd265
 +		ch = c;
 +	}
 +
++#ifdef DELUGE_SATURATOR_NEON
++	// --- NEON: 8 samples a pass, as two vectors A and B whose steps are written side by side (the A9's NEON unit
++	// issues in order and each float step takes several cycles, so one vector's chain of steps would mostly wait).
++	// Stereo goes through in one pass, interleaved. Each step is the scalar code's step, in the same order, so the
++	// output is the same, with one exception: the antialiasing divide is a reciprocal estimate and two Newton steps
++	// (a few ulp; the A9 has no vector divide and the scalar one is slow). Float compares are lane masks, so there
++	// are no FPSCR waits. Constants that multiply are lanes of 2-float registers, so both chains get registers.
++	// Out of line, so a voice's render doesn't grow. ---
++
++	using V = float32x4_t;
++	using H = float32x2_t;
++	struct Q {
++		V a, b;
++	}; ///< vectors A and B
++	struct M {
++		uint32x4_t a, b;
++	}; ///< their lane masks
++	static V dup(float v) { return vdupq_n_f32(v); }
++	static H pair(float a, float b) { return vset_lane_f32(b, vdup_n_f32(a), 1); }
++
++	static Q add(Q x, Q y) { return {vaddq_f32(x.a, y.a), vaddq_f32(x.b, y.b)}; }
++	static Q add(Q x, V c) { return {vaddq_f32(x.a, c), vaddq_f32(x.b, c)}; }
++	static Q sub(Q x, Q y) { return {vsubq_f32(x.a, y.a), vsubq_f32(x.b, y.b)}; }
++	static Q sub(Q x, V c) { return {vsubq_f32(x.a, c), vsubq_f32(x.b, c)}; }
++	static Q sub(V c, Q x) { return {vsubq_f32(c, x.a), vsubq_f32(c, x.b)}; }
++	static Q mul(Q x, Q y) { return {vmulq_f32(x.a, y.a), vmulq_f32(x.b, y.b)}; }
++	static Q mul(V c, Q x) { return {vmulq_f32(c, x.a), vmulq_f32(c, x.b)}; }
++	template <int L>
++	static Q mul(Q x, H k) {
++		return {vmulq_lane_f32(x.a, k, L), vmulq_lane_f32(x.b, k, L)};
++	}
++	static Q mla(V c, Q x, Q y) { return {vmlaq_f32(c, x.a, y.a), vmlaq_f32(c, x.b, y.b)}; } // c + x * y
++	template <int L>
++	static Q mla(Q s, Q x, H k) {
++		return {vmlaq_lane_f32(s.a, x.a, k, L), vmlaq_lane_f32(s.b, x.b, k, L)};
++	}
++	template <int L>
++	static Q mla(V c, Q x, H k) {
++		return {vmlaq_lane_f32(c, x.a, k, L), vmlaq_lane_f32(c, x.b, k, L)};
++	}
++	template <int L>
++	static Q mls(V c, Q x, H k) {
++		return {vmlsq_lane_f32(c, x.a, k, L), vmlsq_lane_f32(c, x.b, k, L)};
++	} // c - x * k
++	static Q abs(Q x) { return {vabsq_f32(x.a), vabsq_f32(x.b)}; }
++	static Q clamp(Q x, V lo, V hi) { return {vminq_f32(vmaxq_f32(x.a, lo), hi), vminq_f32(vmaxq_f32(x.b, lo), hi)}; }
++	static M ge(Q x, V c) { return {vcgeq_f32(x.a, c), vcgeq_f32(x.b, c)}; }
++	static M lt(Q x, V c) { return {vcltq_f32(x.a, c), vcltq_f32(x.b, c)}; }
++	static Q select(M m, Q x, Q y) { return {vbslq_f32(m.a, x.a, y.a), vbslq_f32(m.b, x.b, y.b)}; }
++
++	/// What the curves multiply by, as lanes. Each type uses some of them.
++	struct Lanes {
++		H scaleHalf;    ///< {the type's input scale, 0.5}
++		H hardOutScale; ///< {hardness, the integral's output scale}
++		H coefs;        ///< {the integral's inner coefficient, the quintic's (TAPE) / FOLD's 0.25}
++	};
++	template <SaturationType T>
++	Lanes lanes() const {
++		if constexpr (T == SaturationType::TAPE) {
++			return {pair(kQuinticScale, 0.5f), pair(hardness_, 1.f / kQuinticScale), pair(0.0625f, 0.375f)};
++		}
++		else {
++			return {pair(2.f / 3.f, 0.5f), pair(hardness_, 1.5f), pair(0.125f, 0.25f)};
++		}
++	}
++
++	// z * (1.875f + z2 * (-1.25f + 0.375f * z2))
++	static Q quinticV(Q z, const Lanes& k) {
++		Q z2 = mul(z, z);
++		return mul(z, mla(dup(1.875f), z2, mla<1>(dup(-1.25f), z2, k.coefs)));
++	}
++	// z2 * (0.9375f + z2 * (-0.3125f + 0.0625f * z2))
++	static Q quinticIntegralV(Q z, const Lanes& k) {
++		Q z2 = mul(z, z);
++		return mul(z2, mla(dup(0.9375f), z2, mla<0>(dup(-0.3125f), z2, k.coefs)));
++	}
++	// z * (1.5f - 0.5f * z * z)
++	static Q cubicV(Q z, const Lanes& k) { return mul(z, sub(dup(1.5f), mul(mul<1>(z, k.scaleHalf), z))); }
++	// z2 * (0.75f - 0.125f * z2)
++	static Q cubicIntegralV(Q z, const Lanes& k) {
++		Q z2 = mul(z, z);
++		return mul(z2, mls<0>(dup(0.75f), z2, k.coefs));
++	}
++	static Q triangleV(Q x, M& rising, const Lanes& k) {
++		Q u = add(x, dup(1.f));
++		Q q = mul<1>(u, k.coefs);
++		int32x4_t wa = vcvtq_s32_f32(q.a), wb = vcvtq_s32_f32(q.b);
++		wa = vaddq_s32(wa, vreinterpretq_s32_u32(vcgtq_f32(vcvtq_f32_s32(wa), q.a))); // floor
++		wb = vaddq_s32(wb, vreinterpretq_s32_u32(vcgtq_f32(vcvtq_f32_s32(wb), q.b)));
++		u = sub(u, mul(dup(4.f), Q{vcvtq_f32_s32(wa), vcvtq_f32_s32(wb)}));
++		rising = lt(u, dup(2.f));
++		return select(rising, sub(u, dup(1.f)), sub(dup(3.f), u));
++	}
++	static Q hardCurveV(Q x) { return clamp(x, dup(-1.f), dup(1.f)); }
++	static Q hardIntegralV(Q x, const Lanes& k) {
++		Q a = abs(x);
++		return select(ge(a, dup(1.f)), add(a, dup(-0.5f)), mul(mul<1>(a, k.scaleHalf), a));
++	}
++
++	template <SaturationType T>
++	static Q softCurveV(Q x, const Lanes& k) {
++		if constexpr (T == SaturationType::WARM) {
++			// x / sqrt(1 + x^2), as x times a reciprocal square root estimate and two Newton steps
++			Q a = mla(dup(1.f), x, x);
++			Q e = {vrsqrteq_f32(a.a), vrsqrteq_f32(a.b)};
++			e = mul(e, mls<1>(dup(1.5f), mul(mul(a, e), e), k.scaleHalf));
++			e = mul(e, mls<1>(dup(1.5f), mul(mul(a, e), e), k.scaleHalf));
++			return mul(x, e);
++		}
++		else if constexpr (T == SaturationType::CLIP) {
++			return cubicV(hardCurveV(mul<0>(x, k.scaleHalf)), k);
++		}
++		else if constexpr (T == SaturationType::HARD) {
++			return hardCurveV(x);
++		}
++		else if constexpr (T == SaturationType::FOLD) {
++			M rising;
++			return cubicV(triangleV(mul<0>(x, k.scaleHalf), rising, k), k);
++		}
++		else {
++			return quinticV(hardCurveV(mul<0>(x, k.scaleHalf)), k);
++		}
++	}
++
++	static V sqrtLanes(V a) {
++		V r = vsetq_lane_f32(std::sqrt(vgetq_lane_f32(a, 0)), a, 0);
++		r = vsetq_lane_f32(std::sqrt(vgetq_lane_f32(a, 1)), r, 1);
++		r = vsetq_lane_f32(std::sqrt(vgetq_lane_f32(a, 2)), r, 2);
++		return vsetq_lane_f32(std::sqrt(vgetq_lane_f32(a, 3)), r, 3);
++	}
++
++	template <SaturationType T>
++	static Q softIntegralV(Q x, const Lanes& k) {
++		if constexpr (T == SaturationType::WARM) {
++			// The square root has to be the exact one here, as the antialiasing divides its differences by small steps
++			Q a = mla(dup(1.f), x, x);
++			return sub(Q{sqrtLanes(a.a), sqrtLanes(a.b)}, dup(1.f));
++		}
++		else if constexpr (T == SaturationType::CLIP) {
++			Q z = mul<0>(abs(x), k.scaleHalf);
++			return mul<1>(select(ge(z, dup(1.f)), sub(z, dup(0.375f)), cubicIntegralV(z, k)), k.hardOutScale);
++		}
++		else if constexpr (T == SaturationType::HARD) {
++			return hardIntegralV(x, k);
++		}
++		else if constexpr (T == SaturationType::FOLD) {
++			M rising;
++			Q c = cubicIntegralV(triangleV(mul<0>(x, k.scaleHalf), rising, k), k);
++			return mul<1>(select(rising, c, sub(dup(1.25f), c)), k.hardOutScale);
++		}
++		else {
++			Q z = mul<0>(abs(x), k.scaleHalf);
++			return mul<1>(select(ge(z, dup(1.f)), add(z, dup(-0.3125f)), quinticIntegralV(z, k)), k.hardOutScale);
++		}
++	}
++
++	// HARD and FOLD have no hardness, and the others none below a point on the knob. Blending by 0 leaves the soft
++	// curve exactly as it is (the curves never give -0), so it's skipped then.
++	static constexpr bool hasBias(SaturationType t) { return t != SaturationType::HARD && t != SaturationType::FOLD; }
++	template <SaturationType T, bool kBlend>
++	static Q curveV(Q x, const Lanes& k) {
++		Q s = softCurveV<T>(x, k);
++		if constexpr (kBlend) {
++			s = mla<0>(s, sub(hardCurveV(x), s), k.hardOutScale);
++		}
++		return s;
++	}
++	template <SaturationType T, bool kBlend>
++	static Q antiderivativeV(Q x, const Lanes& k) {
++		Q s = softIntegralV<T>(x, k);
++		if constexpr (kBlend) {
++			s = mla<0>(s, sub(hardIntegralV(x, k), s), k.hardOutScale);
++		}
++		return s;
++	}
++
++	/// C = 1: mono, chans[0]. C = 2: interleaved stereo, chans[0] and [1]. numSamples counts both channels.
++	template <SaturationType T, bool kBlend, int C>
++	[[gnu::noinline]] void runVector(int32_t* buffer, size_t numSamples, Channel* const* chans) const {
++		constexpr float kDcCoef = 0.9993f;
++		constexpr bool kDcBlock = hasBias(T); // bias_ != 0
++		constexpr int kShift = 4 - C;         // lanes back to the same channel's previous sample
++		const float hardness = hardness_;
++
++		float prev[4] = {}, prevF[4] = {}, dcIn[4] = {};
++		float dcOut[2] = {};
++		for (int c = 0; c < C; c++) {
++			Channel& ch = *chans[c];
++			if (ch.prevType != T || ch.prevHardness != hardness) {
++				ch.prevF = antiderivative<T>(ch.prev, hardness);
++				ch.prevType = T;
++				ch.prevHardness = hardness;
++			}
++			prev[kShift + c] = ch.prev;
++			prevF[kShift + c] = ch.prevF;
++			dcIn[kShift + c] = ch.dcIn;
++			dcOut[c] = ch.dcOut;
++		}
++		V xLast = vld1q_f32(prev);
++		V fLast = vld1q_f32(prevF);
++		V yLast = vld1q_f32(dcIn);
++		// Mono: the DC blocker's state in lane 1. Stereo: L and R
++		H dc = (C == 2) ? vld1_f32(dcOut) : vdup_n_f32(dcOut[0]);
++
++		const Lanes k = lanes<T>();
++		const H gains = pair(inGain_, outGain_);
++		const H biases = pair(bias_, biasOffset_);
++		const H dcCoefEpsilon = pair(kDcCoef, kAntialiasEpsilon);
++
++		// The DC blocker, y - dcIn + kDcCoef * dcOut a sample at a time, is the one serial part. It runs a pass
++		// behind, on the previous pass's samples, its steps put between this pass's (so the NEON unit doesn't wait
++		// on them). The first pass has nothing before it: its steps run on zeros and are thrown away.
++		const size_t numVector = numSamples & ~size_t{7};
++		int32_t scratch[8];
++		int32_t* pendingOut = scratch;
++		Q pending = {vdupq_n_f32(0.f), vdupq_n_f32(0.f)};
++		uint32x2_t first = vdup_n_u32(0xFFFFFFFFu);
++		H even = dc, out[4];
++		auto dcStep = [&]<int J>() {
++			if constexpr (kDcBlock) {
++				const H u = (J & 4) ? ((J & 2) ? vget_high_f32(pending.b) : vget_low_f32(pending.b))
++				                    : ((J & 2) ? vget_high_f32(pending.a) : vget_low_f32(pending.a));
++				if constexpr (C == 2) { // L and R side by side, a frame a step
++					if constexpr (J < 4) {
++						const H uf = (J & 2) ? ((J & 1) ? vget_high_f32(pending.b) : vget_low_f32(pending.b))
++						                     : ((J & 1) ? vget_high_f32(pending.a) : vget_low_f32(pending.a));
++						dc = vmla_lane_f32(uf, dc, dcCoefEpsilon, 0);
++						out[J] = dc;
++					}
++				}
++				else if constexpr (J % 2 == 0) { // lane 0 from the previous step's lane 1
++					even = vmla_lane_f32(u, vdup_lane_f32(dcCoefEpsilon, 0), dc, 1);
++				}
++				else { // lane 1 from lane 0
++					dc = vmla_lane_f32(u, vdup_lane_f32(dcCoefEpsilon, 0), even, 0);
++					out[J / 2] = vbsl_f32(vreinterpret_u32_u64(vdup_n_u64(0xFFFFFFFFu)), even, dc);
++				}
++			}
++		};
++		// No clamp needed before the conversion: |y| stays under 3 (the curves' ceiling plus the DC blocker's
++		// overshoot), so y * unit stays well inside the q31 range for both units
++		auto store = [&](Q y, int32_t* p) {
++			y = mul<1>(y, gains);
++			vst1q_s32(p, vcvtq_s32_f32(y.a));
++			vst1q_s32(p + 4, vcvtq_s32_f32(y.b));
++		};
++		auto storePending = [&]() { store(Q{vcombine_f32(out[0], out[1]), vcombine_f32(out[2], out[3])}, pendingOut); };
++
++		for (size_t i = 0; i < numVector; i += 8) {
++			const H dcBefore = dc;
++			const V bias = vdupq_lane_f32(biases, 0);
++			Q x = mul<0>(Q{vcvtq_f32_s32(vld1q_s32(buffer + i)), vcvtq_f32_s32(vld1q_s32(buffer + i + 4))}, gains);
++			dcStep.template operator()<0>();
++			x = clamp(add(x, bias), dup(-kMaxInput), dup(kMaxInput));
++			Q xp = {vextq_f32(xLast, x.a, kShift), vextq_f32(x.a, x.b, kShift)};
++			Q d = sub(x, xp);
++			Q r = {vrecpeq_f32(d.a), vrecpeq_f32(d.b)};
++			dcStep.template operator()<1>();
++			Q f = antiderivativeV<T, kBlend>(x, k);
++			dcStep.template operator()<2>();
++			r = mul(r, Q{vmlsq_f32(dup(2.f), d.a, r.a), vmlsq_f32(dup(2.f), d.b, r.b)});
++			Q fp = {vextq_f32(fLast, f.a, kShift), vextq_f32(f.a, f.b, kShift)};
++			xLast = x.b;
++			fLast = f.b;
++			dcStep.template operator()<3>();
++			r = mul(r, Q{vmlsq_f32(dup(2.f), d.a, r.a), vmlsq_f32(dup(2.f), d.b, r.b)});
++			Q mid = curveV<T, kBlend>(mul<1>(add(x, xp), k.scaleHalf), k);
++			dcStep.template operator()<4>();
++			Q y = mul(sub(f, fp), r);
++			const V epsilon = vdupq_lane_f32(dcCoefEpsilon, 1);
++			M small = {vcaltq_f32(d.a, epsilon), vcaltq_f32(d.b, epsilon)};
++			dcStep.template operator()<5>();
++			y = sub(select(small, mid, y), vdupq_lane_f32(biases, 1));
++			dcStep.template operator()<6>();
++
++			if constexpr (kDcBlock) {
++				Q u = sub(y, Q{vextq_f32(yLast, y.a, kShift), vextq_f32(y.a, y.b, kShift)});
++				yLast = y.b;
++				dcStep.template operator()<7>();
++				storePending();
++				dc = vbsl_f32(first, dcBefore, dc); // the first pass's steps were on nothing
++				first = vdup_n_u32(0);
++				pending = u;
++				pendingOut = buffer + i;
++			}
++			else {
++				store(y, buffer + i);
++			}
++		}
++		if constexpr (kDcBlock) {
++			if (numVector != 0) {
++				dcStep.template operator()<0>();
++				dcStep.template operator()<1>();
++				dcStep.template operator()<2>();
++				dcStep.template operator()<3>();
++				dcStep.template operator()<4>();
++				dcStep.template operator()<5>();
++				dcStep.template operator()<6>();
++				dcStep.template operator()<7>();
++				storePending();
++			}
++		}
++
++		vst1q_f32(prev, xLast);
++		vst1q_f32(prevF, fLast);
++		vst1q_f32(dcIn, yLast);
++		vst1_f32(dcOut, dc);
++		for (int c = 0; c < C; c++) {
++			Channel& ch = *chans[c];
++			ch.prev = prev[kShift + c];
++			ch.prevF = prevF[kShift + c];
++			if constexpr (kDcBlock) {
++				ch.dcIn = dcIn[kShift + c];
++				ch.dcOut = dcOut[C == 2 ? c : 1];
++			}
++			// What's left (none for a usual buffer): the scalar loop, divide and all
++			if (numVector < numSamples) {
++				run<T>(buffer + numVector + c, (numSamples - numVector) / C, ch, C);
++			}
++		}
++	}
++
++	template <int C>
++	void processVector(int32_t* buffer, size_t numSamples, Channel* const* chans) const {
++		const bool blend = hardness_ != 0.f;
++		switch (type_) {
++		case SaturationType::WARM:
++			return blend ? runVector<SaturationType::WARM, true, C>(buffer, numSamples, chans)
++			             : runVector<SaturationType::WARM, false, C>(buffer, numSamples, chans);
++		case SaturationType::CLIP:
++			return blend ? runVector<SaturationType::CLIP, true, C>(buffer, numSamples, chans)
++			             : runVector<SaturationType::CLIP, false, C>(buffer, numSamples, chans);
++		case SaturationType::HARD:
++			return runVector<SaturationType::HARD, false, C>(buffer, numSamples, chans);
++		case SaturationType::FOLD:
++			return runVector<SaturationType::FOLD, false, C>(buffer, numSamples, chans);
++		default:
++			return blend ? runVector<SaturationType::TAPE, true, C>(buffer, numSamples, chans)
++			             : runVector<SaturationType::TAPE, false, C>(buffer, numSamples, chans);
++		}
++	}
++#endif
++
 +	SaturationType type_ = SaturationType::TAPE;
 +	float inGain_ = 0.f;
 +	float outGain_ = 0.f;
@@ -26756,10 +27475,10 @@ index 000000000..ce8acd265
 +} // namespace deluge::dsp
 diff --git a/src/deluge/dsp/tb303/open303.cpp b/src/deluge/dsp/tb303/open303.cpp
 new file mode 100644
-index 000000000..9d821b7ab
+index 000000000..54e29af07
 --- /dev/null
 +++ b/src/deluge/dsp/tb303/open303.cpp
-@@ -0,0 +1,771 @@
+@@ -0,0 +1,900 @@
 +/*
 + * Copyright © 2026 Synthstrom Audible Limited
 + *
@@ -26785,11 +27504,15 @@ index 000000000..9d821b7ab
 +#include <cmath>
 +#include <complex>
 +
-+// Nine render loops (three filters at three rates): don't let the compiler copy each one again for every on/off switch
-+// inside it. The switches are steady through a buffer, so their branches cost next to nothing, while the copies would
-+// push the rest of the audio code out of the instruction cache.
++// The render loops (three filters at two rates, plain or not): don't let the compiler copy each one again for every
++// on/off switch inside it. The switches are steady through a buffer, so their branches cost next to nothing, while the
++// copies would push the rest of the audio code out of the instruction cache. And no SLP vectorising: on the A9 it packs
++// scalar state (a biquad's, the filter coefficients a call returns) through the stack into NEON registers, and a 64 bit
++// load of two 32 bit stores just made waits for them to reach the cache. Pushed and popped, as this file is built
++// inside a unity file with others after it.
 +#if defined(__GNUC__) && !defined(__clang__)
-+#pragma GCC optimize("no-unswitch-loops")
++#pragma GCC push_options
++#pragma GCC optimize("no-unswitch-loops", "no-tree-slp-vectorize")
 +#endif
 +
 +namespace deluge::dsp::tb303 {
@@ -26831,6 +27554,15 @@ index 000000000..9d821b7ab
 +} // namespace
 +
 +// Wavetables
++
++/// The FAST / SLOW accent sweep's charge and discharge coefficients, leakyCoeff() of fixed times, worked out once with
++/// the wavetables rather than in every render
++namespace {
++struct SweepCoeffs {
++	float upFast, downFast, upSlow, downSlow;
++};
++SweepCoeffs sweepCoeffs{};
++} // namespace
 +
 +namespace wavetables {
 +namespace {
@@ -26928,6 +27660,8 @@ index 000000000..9d821b7ab
 +	if (isBuilt) {
 +		return;
 +	}
++	sweepCoeffs = {leakyCoeff(3.f, Open303::kSampleRate), leakyCoeff(15.f, Open303::kSampleRate),
++	               leakyCoeff(60.f, Open303::kSampleRate), leakyCoeff(400.f, Open303::kSampleRate)};
 +	fillSaw();
 +	buildMipMap(tables[SAW]);
 +	fillSquare();
@@ -27050,7 +27784,7 @@ index 000000000..9d821b7ab
 +	notch.setupNotch(7.5164f, 4.7f, kSampleRate);
 +	ampDeClicker.setupLowpass(200.f, 0.70710678f, kSampleRate);
 +	rc2Coeff = leakyCoeff(15.f, kSampleRate);
-+	setControls(controls);
++	applyControls(controls, true);
 +	setAccentState(false);
 +	reset();
 +}
@@ -27072,17 +27806,34 @@ index 000000000..9d821b7ab
 +}
 +
 +void Open303::setControls(Controls const& newControls) {
++	applyControls(newControls, false);
++}
++
++void Open303::applyControls(Controls const& newControls, bool all) {
++	// It's called every buffer with the knobs mostly still, so only what changed is worked out again (each one is the
++	// same sum as ever, so it lands on the same value). Compared on the bits, which keeps the float compares (a vmrs
++	// each) out of it: a value that only changes its bits, -0 to 0, is just worked out again.
++	auto changed = [](float a, float b) { return floatBits(a) != floatBits(b); };
 +	const int32_t oversampling = (newControls.oversampling >= 2) ? 2 : 1;
-+	if (oversampling != oversampling_) {
++	const bool rateChanged = oversampling != oversampling_;
++	if (rateChanged) {
 +		setOversampling(oversampling);
 +	}
-+	bool resonanceChanged = newControls.resonance != controls.resonance;
++	const bool driveChanged = all || rateChanged || changed(newControls.drive, controls.drive);
++	const bool decayChanged =
++	    all || changed(newControls.decay, controls.decay) || changed(newControls.accentDecay, controls.accentDecay);
++	const bool slideChanged = all || changed(newControls.slideTime, controls.slideTime);
++	const bool ampDecayChanged = all || changed(newControls.ampDecay, controls.ampDecay);
++	const bool envModChanged = all || changed(newControls.envMod, controls.envMod)
++	                           || changed(newControls.cutoff, controls.cutoff)
++	                           || newControls.fishRange != controls.fishRange;
++	bool resonanceChanged = changed(newControls.resonance, controls.resonance);
 +	if (newControls.hiResonance != controls.hiResonance || newControls.fishRange != controls.fishRange) {
 +		filterJump = true;
 +	}
 +	// Open303 applies these at once, so the filter jumps to them rather than gliding. The cutoff knob counts too, as it
 +	// moves the envelope's scaling and offset.
-+	if (resonanceChanged || newControls.cutoff != controls.cutoff || newControls.envMod != controls.envMod
++	if (resonanceChanged || changed(newControls.cutoff, controls.cutoff) || changed(newControls.envMod, controls.envMod)
 +	    || newControls.filterMode != controls.filterMode) {
 +		filterJump = true;
 +	}
@@ -27092,16 +27843,26 @@ index 000000000..9d821b7ab
 +	}
 +	filter.setMode(controls.filterMode);
 +	filter.setHot(controls.hiResonance);
-+	filter.setLimited(controls.hiResonance || controls.filterFm != 0.f);
++	filter.setLimited(controls.hiResonance || !isZero(controls.filterFm));
 +	filter.setLowestCutoff(controls.fishRange ? 40.f : 200.f);
 +	if (controls.fishRange != fishBass) {
 +		setBass(controls.fishRange);
 +	}
-+	setDrive(controls.drive);
-+	mainEnvCoeff = std::exp(-1.f / (0.001f * (accented ? controls.accentDecay : controls.decay) * kSampleRate));
-+	pitchSlewCoeff = leakyCoeff(controls.slideTime, kSampleRate);
-+	ampDecayCoeff = envelopeCoeff(controls.ampDecay, kSampleRate);
-+	calculateEnvModScalerAndOffset();
++	if (driveChanged) {
++		setDrive(controls.drive);
++	}
++	if (decayChanged) {
++		mainEnvCoeff = std::exp(-1.f / (0.001f * (accented ? controls.accentDecay : controls.decay) * kSampleRate));
++	}
++	if (slideChanged) {
++		pitchSlewCoeff = leakyCoeff(controls.slideTime, kSampleRate);
++	}
++	if (ampDecayChanged) {
++		ampDecayCoeff = envelopeCoeff(controls.ampDecay, kSampleRate);
++	}
++	if (envModChanged) {
++		calculateEnvModScalerAndOffset();
++	}
 +}
 +
 +void Open303::calculateEnvModScalerAndOffset() {
@@ -27276,7 +28037,7 @@ index 000000000..9d821b7ab
 +	sweepAmount = 0.f;
 +}
 +
-+template <FilterMode mode, int32_t oversampling>
++template <FilterMode mode, int32_t oversampling, bool plain>
 +void Open303::renderVoice(std::span<int32_t> buffer, float gain) {
 +	// Glide the cutoff across the buffer so turning the knob doesn't zipper
 +	const int32_t size = (int32_t)buffer.size();
@@ -27310,8 +28071,8 @@ index 000000000..9d821b7ab
 +	const bool fast = controls.sweepSpeed == SweepSpeed::FAST;
 +	const float sweepKick = sweepKickNow;
 +	const bool accentOn = isPositive(accentGain); // Set by the note, so tested here rather than every sample
-+	const float sweepUp = leakyCoeff(fast ? 3.f : 60.f, kSampleRate);
-+	const float sweepDown = leakyCoeff(fast ? 15.f : 400.f, kSampleRate);
++	const float sweepUp = fast ? sweepCoeffs.upFast : sweepCoeffs.upSlow;
++	const float sweepDown = fast ? sweepCoeffs.downFast : sweepCoeffs.downSlow;
 +	// The FAST sweep cools off over about a quarter second: -1 / (250 ms) in log2 per sample
 +	constexpr float kFatigueLog2 = -1.4426950f / (0.25f * kSampleRate);
 +	// The VCA: the main envelope lifts it, and more on an accent while the sweep circuit is in
@@ -27334,8 +28095,28 @@ index 000000000..9d821b7ab
 +	AntiAliasFilter decimator = antiAlias;
 +	float amp = lastAmp;
 +
++	// The plain loop's amplitude: the note steady through the buffer, so its decay or release as one sum. A note just
++	// started jumps to 1, held there for its first sample by a coefficient of 0.
++	const float ampTarget = ampNoteOn ? controls.ampSustain : 0.f;
++	const float ampCoeff = ampNoteOn ? ampDecayCoeff : ampReleaseCoeff;
++	const float vcaAmount = ampNoteOn ? vcaEnvelope : 0.f;
++	float ampCoeffNow = ampCoeff;
++	if (plain && ampAttackPending) {
++		ampEnv = 1.f;
++		ampAttackPending = false;
++		ampCoeffNow = 0.f;
++	}
++	// And the one wave it reads, at the level the general loop gives it
++	const wavetables::Wave waveOnly = sawOnly ? wavetables::SAW : wavetables::SQUARE;
++	const float waveLevel = sawOnly ? 1.f : 0.5f;
++	Biquad deClicker = ampDeClicker;
++	OnePole allpassNow = allpass;
++	OnePole highpass2Now = highpass2;
++	Biquad notchNow = notch;
++
 +	constexpr int32_t fracBits = 32 - wavetables::kLengthMagnitude;
 +	int32_t* sample = buffer.data();
++
 +	for (int32_t done = 0; done < size;) {
 +		const int32_t n = std::min(kControlInterval, size - done);
 +
@@ -27391,99 +28172,146 @@ index 000000000..9d821b7ab
 +			}
 +		}
 +
-+		for (int32_t i = 0; i < n; i++) {
-+			// Oscillator pitch, through the slide
-+			pitchSlew = oscFreq + pitchSlewCoeff * (pitchSlew - oscFreq);
-+			if (isPositive(pitchSlew) && isBelow(pitchSlew, 20000.f)) {
-+				increment = (uint32_t)(pitchSlew * (4294967296.f / (kSampleRate * oversampling)));
-+			}
++		if constexpr (plain) {
++			// The same sums in the same order as the general loop below, with every switch the plain case leaves off
++			// taken out, so the whole sample is one run of code with no branches for the A9 to schedule across.
++			// Amplitude: the note's decay, or the release (the same sum with a target of 0), and on the first sample of
++			// a note a coefficient of 0, which leaves the envelope on the 1 it starts at.
++			for (int32_t i = 0; i < n; i++) {
++				ampEnv += ampCoeffNow * (ampTarget - ampEnv);
++				ampCoeffNow = ampCoeff;
++				amp = deClicker.process(ampEnv + vcaAmount * envelope[i]);
 +
-+			// Amplitude
-+			if (ampAttackPending) {
-+				ampEnv = 1.f;
-+				ampAttackPending = false;
-+			}
-+			else if (ampNoteOn) {
-+				ampEnv += ampDecayCoeff * (controls.ampSustain - ampEnv);
-+			}
-+			else {
-+				ampEnv -= ampReleaseCoeff * ampEnv;
-+			}
-+			amp = ampEnv;
-+			if (ampNoteOn) {
-+				amp += vcaEnvelope * envelope[i];
-+			}
-+			if (isBelow(attackRamp, 1.f)) {
-+				attackRamp = clampTo(attackRamp + attackStep, 0.f, 1.f);
-+				amp *= attackRamp;
-+			}
-+			amp = ampDeClicker.process(amp);
-+
-+			// Like Open303: choose the table from the increment, with an octave of headroom. At 2x that keeps the
-+			// harmonics between 22 and 44 kHz, for the decimator to take off. 1x has no decimator, so the octave holds
-+			// them under 22 kHz: from 11 kHz at the bottom of each octave.
-+			int32_t octave = (31 - __builtin_clz(increment | 1)) - (32 - wavetables::kLengthMagnitude);
-+			int32_t table = std::clamp<int32_t>(octave + 1, 0, wavetables::kNumTables - 1);
-+			const float* saw = wavetables::tables[wavetables::SAW][table];
-+			const float* square = wavetables::tables[wavetables::SQUARE][table];
-+
-+			if (fmOn) {
-+				float swing = clampTo(fmDepth * fmLast, -8.f, 8.f);
-+				TeeBeeFilter::Coefficients c = filter.coefficientsFor(cutoffs[i] * fastExp2(swing));
-+				ladder.jumpTo(c, c, 1);
-+			}
-+			ladder.step();
-+			float out = 0.f;
-+			for (int32_t j = 0; j < oversampling; j++) {
-+				int32_t index = phaseNow >> fracBits;
-+				float frac = (float)(phaseNow & ((1u << fracBits) - 1)) * (1.f / (1u << fracBits));
-+				phaseNow += increment;
-+				if (sawOnly) {
-+					out = readTable(saw, index, frac);
++				pitchSlew = oscFreq + pitchSlewCoeff * (pitchSlew - oscFreq);
++				if (isPositive(pitchSlew) && isBelow(pitchSlew, 20000.f)) {
++					increment = (uint32_t)(pitchSlew * (4294967296.f / (kSampleRate * oversampling)));
 +				}
-+				else if (squareOnly) {
-+					out = 0.5f * readTable(square, index, frac);
++				int32_t octave = (31 - __builtin_clz(increment | 1)) - (32 - wavetables::kLengthMagnitude);
++				int32_t table = std::clamp<int32_t>(octave + 1, 0, wavetables::kNumTables - 1);
++				const float* wave = wavetables::tables[waveOnly][table];
++
++				ladder.step();
++				float out = 0.f;
++#pragma GCC unroll 2
++				for (int32_t j = 0; j < oversampling; j++) {
++					int32_t index = phaseNow >> fracBits;
++					float frac = (float)(phaseNow & ((1u << fracBits) - 1)) * (1.f / (1u << fracBits));
++					phaseNow += increment;
++					float x = waveLevel * readTable(wave, index, frac);
++					x = inputHighpass.process(-x);
++					x = ladder.process<mode, true>(x);
++					out = (oversampling > 1) ? decimator.process(x) : x;
++				}
++				out = allpassNow.process(out);
++				out = highpass2Now.process(out);
++				out = notchNow.process(out);
++				out *= amp;
++				fmLast = out;
++				out *= gain;
++				*sample++ += toInt32Saturated(out);
++			}
++		}
++		else {
++			for (int32_t i = 0; i < n; i++) {
++				// Oscillator pitch, through the slide
++				pitchSlew = oscFreq + pitchSlewCoeff * (pitchSlew - oscFreq);
++				if (isPositive(pitchSlew) && isBelow(pitchSlew, 20000.f)) {
++					increment = (uint32_t)(pitchSlew * (4294967296.f / (kSampleRate * oversampling)));
++				}
++
++				// Amplitude
++				if (ampAttackPending) {
++					ampEnv = 1.f;
++					ampAttackPending = false;
++				}
++				else if (ampNoteOn) {
++					ampEnv += ampDecayCoeff * (controls.ampSustain - ampEnv);
 +				}
 +				else {
-+					out = sawLevel * readTable(saw, index, frac) + squareLevel * readTable(square, index, frac);
++					ampEnv -= ampReleaseCoeff * ampEnv;
 +				}
-+				out = inputHighpass.process(-out);
-+				out = ladder.process<mode>(out);
-+				if (driven) {
-+					float x = out * amp * drivePre;
-+					lowIn += kDriveLowCoeff * (x - lowIn);
-+					x = overdrive(x - kDriveLowCut * lowIn);
-+					x += kDriveLowCut * lowOut;
-+					lowOut += kDriveLowCoeff * (x - lowOut);
-+					tone += toneCoeff * (x - tone);
-+					out = tone * drivePost;
++				amp = ampEnv;
++				if (ampNoteOn) {
++					amp += vcaEnvelope * envelope[i];
 +				}
-+				else if (muffled) {
++				if (isBelow(attackRamp, 1.f)) {
++					attackRamp = clampTo(attackRamp + attackStep, 0.f, 1.f);
++					amp *= attackRamp;
++				}
++				amp = ampDeClicker.process(amp);
++
++				// Like Open303: choose the table from the increment, with an octave of headroom. At 2x that keeps the
++				// harmonics between 22 and 44 kHz, for the decimator to take off. 1x has no decimator, so the octave
++				// holds them under 22 kHz: from 11 kHz at the bottom of each octave.
++				int32_t octave = (31 - __builtin_clz(increment | 1)) - (32 - wavetables::kLengthMagnitude);
++				int32_t table = std::clamp<int32_t>(octave + 1, 0, wavetables::kNumTables - 1);
++				const float* saw = wavetables::tables[wavetables::SAW][table];
++				const float* square = wavetables::tables[wavetables::SQUARE][table];
++
++				if (fmOn) {
++					float swing = clampTo(fmDepth * fmLast, -8.f, 8.f);
++					TeeBeeFilter::Coefficients c = filter.coefficientsFor(cutoffs[i] * fastExp2(swing));
++					ladder.jumpTo(c, c, 1);
++				}
++				ladder.step();
++				float out = 0.f;
++				for (int32_t j = 0; j < oversampling; j++) {
++					int32_t index = phaseNow >> fracBits;
++					float frac = (float)(phaseNow & ((1u << fracBits) - 1)) * (1.f / (1u << fracBits));
++					phaseNow += increment;
++					if (sawOnly) {
++						out = readTable(saw, index, frac);
++					}
++					else if (squareOnly) {
++						out = 0.5f * readTable(square, index, frac);
++					}
++					else {
++						out = sawLevel * readTable(saw, index, frac) + squareLevel * readTable(square, index, frac);
++					}
++					out = inputHighpass.process(-out);
++					out = ladder.process<mode>(out);
++					if (driven) {
++						float x = out * amp * drivePre;
++						lowIn += kDriveLowCoeff * (x - lowIn);
++						x = overdrive(x - kDriveLowCut * lowIn);
++						x += kDriveLowCut * lowOut;
++						lowOut += kDriveLowCoeff * (x - lowOut);
++						tone += toneCoeff * (x - tone);
++						out = tone * drivePost;
++					}
++					else if (muffled) {
++						out *= amp;
++					}
++					if (muffled) {
++						// The bass goes round the clipper
++						mLow += kMufflerCoeff * (out - mLow);
++						float high = out - mLow;
++						high = (muffler == Muffler::HARD) ? muffle<Muffler::HARD>(high) : muffle<Muffler::SOFT>(high);
++						out = mLow + high;
++					}
++					if constexpr (oversampling > 1) {
++						out = decimator.process(out);
++					}
++				}
++				out = allpass.process(out);
++				out = highpass2.process(out);
++				out = notch.process(out);
++				if (!driven && !muffled) {
 +					out *= amp;
 +				}
-+				if (muffled) {
-+					// The bass goes round the clipper
-+					mLow += kMufflerCoeff * (out - mLow);
-+					float high = out - mLow;
-+					high = (muffler == Muffler::HARD) ? muffle<Muffler::HARD>(high) : muffle<Muffler::SOFT>(high);
-+					out = mLow + high;
-+				}
-+				if constexpr (oversampling > 1) {
-+					out = decimator.process(out);
-+				}
++				fmLast = out;
++				out *= gain;
++				*sample++ += toInt32Saturated(out);
 +			}
-+			out = allpass.process(out);
-+			out = highpass2.process(out);
-+			out = notch.process(out);
-+			if (!driven && !muffled) {
-+				out *= amp;
-+			}
-+			fmLast = out;
-+			out *= gain;
-+			*sample++ += toInt32Saturated(out);
 +		}
 +	}
 +
++	if constexpr (plain) {
++		ampDeClicker = deClicker;
++		allpass = allpassNow;
++		highpass2 = highpass2Now;
++		notch = notchNow;
++	}
 +	phase = phaseNow;
 +	phaseIncrement = increment;
 +	highpass1 = inputHighpass;
@@ -27499,15 +28327,31 @@ index 000000000..9d821b7ab
 +
 +template <int32_t oversampling>
 +void Open303::renderAt(std::span<int32_t> buffer, float gain) {
++	// Plain: what a stock 303 patch uses. Anything else takes the general loop. Only at 2x: at 1x the plain loop saves
++	// too little to be worth another 10 KB of code.
++	const float blend = controls.waveform;
++	const bool plain = oversampling > 1 && !isPositive(controls.drive) && controls.muffler == Muffler::OFF
++	                   && !controls.hiResonance && isZero(controls.filterFm) && !isBelow(attackRamp, 1.f)
++	                   && (isZero(blend) || floatBits(blend) == floatBits(1.f));
++	auto run = [&](auto modeTag) {
++		constexpr FilterMode mode = decltype(modeTag)::value;
++		if constexpr (oversampling > 1) {
++			if (plain) {
++				renderVoice<mode, oversampling, true>(buffer, gain);
++				return;
++			}
++		}
++		renderVoice<mode, oversampling, false>(buffer, gain);
++	};
 +	switch (filter.mode()) {
 +	case FilterMode::CLASSIC:
-+		renderVoice<FilterMode::CLASSIC, oversampling>(buffer, gain);
++		run(std::integral_constant<FilterMode, FilterMode::CLASSIC>{});
 +		break;
 +	case FilterMode::LP18:
-+		renderVoice<FilterMode::LP18, oversampling>(buffer, gain);
++		run(std::integral_constant<FilterMode, FilterMode::LP18>{});
 +		break;
 +	case FilterMode::DIRT:
-+		renderVoice<FilterMode::DIRT, oversampling>(buffer, gain);
++		run(std::integral_constant<FilterMode, FilterMode::DIRT>{});
 +		break;
 +	}
 +}
@@ -27531,12 +28375,16 @@ index 000000000..9d821b7ab
 +}
 +
 +} // namespace deluge::dsp::tb303
++
++#if defined(__GNUC__) && !defined(__clang__)
++#pragma GCC pop_options
++#endif
 diff --git a/src/deluge/dsp/tb303/open303.h b/src/deluge/dsp/tb303/open303.h
 new file mode 100644
-index 000000000..aa52cb40f
+index 000000000..d20f4aed7
 --- /dev/null
 +++ b/src/deluge/dsp/tb303/open303.h
-@@ -0,0 +1,509 @@
+@@ -0,0 +1,517 @@
 +/*
 + * Copyright © 2026 Synthstrom Audible Limited
 + *
@@ -27798,7 +28646,10 @@ index 000000000..aa52cb40f
 +
 +	/// Glides the coefficients from where they are to target over the next numSamples calls to step()
 +	[[gnu::always_inline]] inline void glideTo(Coefficients const& target, int32_t numSamples) {
-+		float scale = 1.f / (float)numSamples;
++		// 1 / numSamples. The control blocks are 4 samples or fewer, so it's from a table (the same values a divide
++		// gives, as both round correctly), which saves the A9 a 15 cycle divide every block.
++		static constexpr float kInverse[5] = {0.f, 1.f, 1.f / 2.f, 1.f / 3.f, 1.f / 4.f};
++		float scale = (numSamples <= 4) ? kInverse[numSamples] : 1.f / (float)numSamples;
 +		step_ = {(target.b0 - now.b0) * scale, (target.a1 - now.a1) * scale, (target.k - now.k) * scale,
 +		         (target.g - now.g) * scale};
 +	}
@@ -27819,15 +28670,16 @@ index 000000000..aa52cb40f
 +		now = {now.b0 + step_.b0, now.a1 + step_.a1, now.k + step_.k, now.g + step_.g};
 +	}
 +
-+	template <FilterMode mode>
++	/// plain: the caller has checked hot_ and limited_ are both off, so the loop it's in has no branches
++	template <FilterMode mode, bool plain = false>
 +	[[gnu::always_inline]] inline float process(float in) {
 +		if constexpr (mode == FilterMode::CLASSIC) {
 +			float feedback = feedbackHighpass.process(now.k * y4);
-+			if (hot_) {
++			if (!plain && hot_) {
 +				feedback += hotClip(hotAmount_ * feedback, 0.1f);
 +			}
 +			float y0 = in - feedback;
-+			if (limited_) {
++			if (!plain && limited_) {
 +				y0 = hotClip(y0, 2.f);
 +			}
 +			y1 += 2.f * now.b0 * (y0 - y1 + y2);
@@ -27843,7 +28695,7 @@ index 000000000..aa52cb40f
 +			float feedback = feedbackHighpass.process(now.k * y4);
 +			float y0 = dirt(0.5f * in - feedback);
 +			// The extra feedback goes round the saturating stage, so the whistle can't squash the note there
-+			if (hot_) {
++			if (!plain && hot_) {
 +				y0 -= hotClip(hotAmount_ * feedback, 0.05f);
 +			}
 +			y1 += 2.f * now.b0 * (y0 - y1 + y2);
@@ -27854,11 +28706,11 @@ index 000000000..aa52cb40f
 +		}
 +		else {
 +			float feedback = feedbackHighpass.process(now.k * y4);
-+			if (hot_) {
++			if (!plain && hot_) {
 +				feedback += hotClip(hotAmount_ * feedback, 0.008f);
 +			}
 +			float y0 = 0.125f * in - feedback;
-+			if (limited_) {
++			if (!plain && limited_) {
 +				y0 = hotClip(y0, 0.25f);
 +			}
 +			y1 = y0 + now.a1 * (y0 - y1);
@@ -27941,13 +28793,17 @@ index 000000000..aa52cb40f
 +	void render(std::span<int32_t> buffer, float gain);
 +
 +private:
-+	template <FilterMode mode, int32_t oversampling>
++	/// plain: none of drive, clipper, high resonance, filter FM, soft attack or a saw/square blend, so the sample loop
++	/// has no branches and the compiler can overlap its long chains of float maths. Same maths, same order.
++	template <FilterMode mode, int32_t oversampling, bool plain>
 +	void renderVoice(std::span<int32_t> buffer, float gain);
 +	template <int32_t oversampling>
 +	void renderAt(std::span<int32_t> buffer, float gain);
 +	/// The rate the oscillator, filter and drive run at, from the oversampling setting
 +	void setOversampling(int32_t oversampling);
 +	float oversampledRate() const { return kSampleRate * (float)oversampling_; }
++	/// setControls(), redoing only the coefficients whose controls changed (all of them if all)
++	void applyControls(Controls const& newControls, bool all);
 +	void triggerNote(int32_t note, bool accent);
 +	void slideToNote(int32_t note, bool accent);
 +	void releaseNote();
@@ -72387,10 +73243,10 @@ index 714e25fcf..e4ebd54bb 100644
  In the main menu of the Deluge (accessed by pressing both "SHIFT" + the "SELECT" encoder) there is
 diff --git a/website/src/content/docs/features/drum_synth.mdx b/website/src/content/docs/features/drum_synth.mdx
 new file mode 100644
-index 000000000..bcc46a56e
+index 000000000..cdc2c7bea
 --- /dev/null
 +++ b/website/src/content/docs/features/drum_synth.mdx
-@@ -0,0 +1,599 @@
+@@ -0,0 +1,601 @@
 +---
 +title: Drum Synth
 +---
@@ -72966,6 +73822,8 @@ index 000000000..bcc46a56e
 +**How long a hit lasts (from v1.17, shorter from v1.62).** A drum synth voice keeps running until its own decay is 60 dB down (72 dB from v1.17 to v1.61), then stops (Cyc engines fade out over the last 64 samples). Before v1.17 they ran to 100 dB down, so long tails (cymbals, open hats, toms, Chord, Tone) kept a voice busy for about a third longer than you could hear. From v1.62 a hit ends 12 dB sooner again, which makes each hit 16 to 21% shorter; in a mix the last 12 dB is very hard to hear. Once a hit is 40 dB down, the Deluge treats it like a releasing note when it runs short of CPU, so it cuts that tail before notes you can still hear. A Decay of 127 still holds for as long as the note does.
 +
 +**Cyc engines from v1.18.** The Cyc engines build their sines from a lookup table and do their phase modulation in whole numbers, instead of working each sine out in floating point every sample. Metal, Chord, Vtg Snr, Perc and Tone cost about a third to a quarter of what they did, so a Cycles kit and an LXR kit can play together with a 303 and a synth. The sound is the same: the table is accurate to about -106 dB. Metal's chaotic feedback means its waveform never comes out exactly the same from one build to the next, but its sound does.
++
++**Same sound, less CPU (v1.63).** A BROOG voice costs about a fifth less than in v1.62 and a 303 voice about an eighth less (2x, without drive, Clipper or high resonance; SHIK, drive and 1x gain a few percent), measured on the Deluge. Saturation and the crush types run several samples at once on the Deluge's NEON: on a BRIBERSAW chord the whole load fell from 75% to 64%. The output is the same as v1.62: bit for bit on BROOG, the 303 and HARD, VINTAGE, ULAW and JITTER crush, and within -90 dB on the saturation types (a reciprocal estimate stands in for one divide). BROOG's gain comes from the Deluge's processor doing one thing after another: each filter and oscillator step waited on the one before, so the steps are now ordered so the next one starts while the last finishes.
 +
 +## Compatibility
 +
