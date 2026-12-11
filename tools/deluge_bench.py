@@ -29,6 +29,8 @@ Protocol (all 7-bit, numbers MSB first). Nothing is sent and nothing is timed un
        <n> then n x: <kind> ticks (28) samples (28)                       (whole voice time per kind, running)
        <n> then n x: <kind> ticks (28) samples (28)                       (whole Sound::render per kind, running)
        <n> then n x: ticks (28) samples (28)                              (render sections, cpu_meter::Section order)
+       v3: <groups> <stages> then groups x stages x: ticks (28) samples (28)  (steps inside Voice::render,
+           group 0 drum engine voices, group 1 the rest, cpu_meter::Stage order)
        kinds: drum_synth::Engine numbers, 40 sample, 41 subtractive, 42 FM, 43 ringmod, 44 303
        F0 00 21 7B 01 02 70 <version 1> <region> <stopped early> size, allocated, allocations, empty, stealable,
        other bytes, other count (28 each), <n> then n x: slot size (28) count (28)   (biggest total first)
@@ -61,6 +63,8 @@ KIND_NAMES = {
 
 
 # cpu_meter::Section order
+STAGE_NAMES = ["envelopes/LFOs", "patching", "setup", "sources", "filter", "output", "drum controls"]
+STAGE_GROUPS = ["engine voices", "other voices"]
 SECTION_NAMES = ["synth tracks", "kit tracks", "audio tracks", "MIDI/CV tracks", "kit rows", "kit param ticks",
                  "reverb", "song FX", "preview", "metronome"]
 
@@ -106,8 +110,8 @@ def decode(data):
     if data[:5] != HDR or len(data) < 7 or data[5] != 0x59:
         return None
     b = data[6:]
-    if b[0] not in (1, 2):
-        raise ValueError("CPU stream version %d, this script knows 1 and 2" % b[0])
+    if b[0] not in (1, 2, 3):
+        raise ValueError("CPU stream version %d, this script knows 1 to 3" % b[0])
     i = 3
 
     def u28():
@@ -154,6 +158,10 @@ def decode(data):
             k = u7()
             m["sound_kinds"][k] = (u28(), u28())
         m["sections"] = [(u28(), u28()) for _ in range(u7())]
+    m["stages"] = []
+    if b[0] >= 3:
+        groups, stages = u7(), u7()
+        m["stages"] = [[(u28(), u28()) for _ in range(stages)] for _ in range(groups)]
     return m
 
 
@@ -216,6 +224,15 @@ def interval(prev, cur):
         for i, ((pt, _), (ct, _)) in enumerate(zip(prev["sections"], cur["sections"])):
             row["sections"][SECTION_NAMES[i] if i < len(SECTION_NAMES) else "section %d" % i] = load_pct(d28(pt, ct),
                                                                                                          ds_audio)
+    # v3: steps inside the voice render. share = % of real time, ns = per voice-sample
+    row["stages"] = {}
+    if prev.get("stages") and len(prev["stages"]) == len(cur["stages"]):
+        for g, (pg, cg) in enumerate(zip(prev["stages"], cur["stages"])):
+            gname = STAGE_GROUPS[g] if g < len(STAGE_GROUPS) else "group %d" % g
+            for st, ((pt, ps), (ct, cs)) in enumerate(zip(pg, cg)):
+                dt, ds = d28(pt, ct), d28(ps, cs)
+                sname = STAGE_NAMES[st] if st < len(STAGE_NAMES) else "stage %d" % st
+                row["stages"].setdefault(gname, {})[sname] = (load_pct(dt, ds_audio), dt, ds)
     return row
 
 
@@ -236,6 +253,7 @@ class Deluge:
         self.lock = threading.Lock()
         self.messages = []
         self.latest = None
+        self.cut = 0
         self.period = 10
         self._stop = threading.Event()
         self._keep = threading.Thread(target=self._keepalive, daemon=True)
@@ -245,8 +263,10 @@ class Deluge:
             return
         try:
             m = decode(msg.data)
-        except (IndexError, ValueError) as e:
-            print("bad CPU message:", e, file=sys.stderr)
+        except (IndexError, ValueError):
+            # A report cut short on the way over USB (seen on stock and Bribes, ~1 in 300 while playing). The counters
+            # are running totals, so the next whole report covers the gap: count it, don't print it.
+            self.cut += 1
             return
         if m:
             with self.lock:
@@ -290,6 +310,10 @@ class Deluge:
         self._stop.set()
         try:
             self.sysex([0x03, 0x12, 0x00])
+            # Let the stream stop and detach the callback first: rtmidi's closePort can deadlock waiting on a
+            # CoreMIDI callback that's waiting for the GIL (hung ab_bench once, 2026-12-11)
+            time.sleep(0.3)
+            self.inp.callback = None
         finally:
             self.inp.close()
             self.out.close()
@@ -336,7 +360,21 @@ def summarise(rows, label):
             e["ns_t"] += v["ns"] * v["voice_samples"]
             e["vs"] += v["voice_samples"]
     n = len(rows) or 1
+    stages = {}
+    for r in rows:
+        for g, steps in r.get("stages", {}).items():
+            for st, (share, dt, ds) in steps.items():
+                e = stages.setdefault(g, {}).setdefault(st, [0.0, 0, 0])
+                e[0] += share
+                e[1] += dt
+                e[2] += ds
+    stage_out = {
+        g: {st: {"share_avg": round(e[0] / n, 2), "ns_per_voice_sample": round(ns_per(e[1], e[2]))}
+            for st, e in steps.items()}
+        for g, steps in stages.items()
+    }
     return {
+        "stages": stage_out,
         "label": label,
         "seconds": round(rows[-1]["t"] - rows[0]["t"], 1) if rows else 0,
         "messages": len(rows),
@@ -408,6 +446,23 @@ def print_summary(s):
             print("  %-25s %6.1f%%" % (k, sec.get(k, 0)))
         print("  rest of the engine        %6.1f%%  (buffers, mixing, sidechain, monitoring)" % (
             s["load_avg"] - tracks - glob))
+    st = s.get("stages") or {}
+    if any(any(v["share_avg"] for v in steps.values()) for steps in st.values()):
+        print("inside each voice (%% of real time, ns per voice-sample):")
+        groups = [g for g in STAGE_GROUPS if g in st]
+        print("  %-16s" % "step" + "".join("%22s" % g for g in groups))
+        for name in STAGE_NAMES:
+            cells = []
+            for g in groups:
+                v = st[g].get(name, {"share_avg": 0, "ns_per_voice_sample": 0})
+                cells.append("%12.2f%% %6d ns" % (v["share_avg"], v["ns_per_voice_sample"]))
+            print("  %-16s" % name + "".join("%22s" % c for c in cells))
+        osc = s.get("drum_osc_avg", 0)
+        if "engine voices" in st and osc:
+            src = st["engine voices"].get("sources", {}).get("share_avg", 0)
+            ctl = st["engine voices"].get("drum controls", {}).get("share_avg", 0)
+            print("  (engine voices: sources %.2f%% = drum engine %.2f%% + controls %.2f%% + the rest %.2f%%)" % (
+                src, osc, ctl, src - osc - ctl))
 
 
 def write_results(rows, summary, label):
