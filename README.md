@@ -1,6 +1,6 @@
 <a id="readme-top"></a>
 
-# BRIBELUGE: Deluge Bribes FW v1.64
+# BRIBELUGE: Deluge Bribes FW v1.65
 
 > **Contributing and beta testing:** anyone is welcome to contribute and beta test. Please send bug reports and feature requests through the [Issues](https://github.com/thisisbribery/deluge-bribes-v1/issues) tab, and code changes through [Pull requests](https://github.com/thisisbribery/deluge-bribes-v1/pulls). Fair warning: I'm not overly responsive, and this won't turn into a wild free-for-all feature set. It's designed to be a contained set of instruments. Open to input though! This repo is for Bribeluge only: to contribute to the Deluge firmware itself, go to the [community firmware](https://github.com/SynthstromAudible/DelugeFirmware) ([delugecommunity.com](https://delugecommunity.com/)).
 
@@ -10,7 +10,7 @@ I build Bribeluge for those who want more wonk, more destruction options, more s
 
 **Built on the community firmware:** Bribeluge is a set of additions. The firmware underneath is the work of Rohan Hill and Synthstrom Audible, who made the Deluge and open sourced its firmware, and of the volunteers who have built the [Deluge Community Firmware](https://delugecommunity.com/) since. Anything Bribeluge does that isn't in the numbered list below is theirs, not mine: see the community firmware's own [feature list](https://github.com/SynthstromAudible/DelugeFirmware/blob/v1.3.0/docs/community_features.md). More in [Design and credit](#design-and-credit).
 
-**Source code (GPL-3.0):** the complete source, with the community firmware's full history and contributors, is at [thisisbribery/DelugeFirmware](https://github.com/thisisbribery/DelugeFirmware), a fork of the community firmware. This release is tag [`bribes-v1.64`](https://github.com/thisisbribery/DelugeFirmware/tree/bribes-v1.64), the exact commit the bin was built from, and a full source download on the [v1.64 release](https://github.com/thisisbribery/deluge-bribes-v1/releases/tag/v1.64). See [Source code](#source-code).
+**Source code (GPL-3.0):** the complete source, with the community firmware's full history and contributors, is at [thisisbribery/DelugeFirmware](https://github.com/thisisbribery/DelugeFirmware), a fork of the community firmware. This release is tag [`bribes-v1.65`](https://github.com/thisisbribery/DelugeFirmware/tree/bribes-v1.65), the exact commit the bin was built from, and a full source download on the [v1.65 release](https://github.com/thisisbribery/deluge-bribes-v1/releases/tag/v1.65). See [Source code](#source-code).
 
 What Bribeluge adds:
 
@@ -55,7 +55,7 @@ What Bribeluge adds:
 39. **[LINK](#39-link):** A track's clips share one sound. Turn a knob or change a setting in one clip and every other clip of the track moves with it, automation included. AFFECT ENTIRE + CLIP links a track or a whole kit, and kit rows can be linked or left out one by one.
 40. **[BR-OTT](#40-br-ott):** A compressor mode that smashes on purpose: three bands crushed flat on the hits and dragged back up between them, so everything pumps hard and tails, room and noise come right up. On every compressor, from a single kit row to the whole song.
 41. **[BRIBERSAW](#41-bribersaw):** A hypersaw oscillator: up to nine detuned saws in one oscillator, from a gentle chorus to an octave wide wall, squared up by SHAPE and synced by SHIFT, with stereo WIDTH and a sub. About the CPU of a BRUNO106 voice. A BRIBERSAW synth type with 32 trance and rave presets and a Glass panel.
-42. **[Scenes](#42-scenes):** Eight scenes per song, after the Octatrack's. A scene locks whatever you change, on any track, and two scenes sit on a fader: slide it and every locked setting moves between them. AFFECT ENTIRE + SONG turns scene mode on, and from then on every edit goes into the scene and the track stays as it was.
+42. **[Scenes](#42-scenes):** Eight scenes per song, after the Octatrack's. A scene locks whatever you change, on any track, and two scenes sit on a fader: slide it and every locked setting moves between them. AFFECT ENTIRE + SONG turns scene mode on. Hold AFFECT ENTIRE and whatever you change goes into the scene while the track stays as it was. Let go and you are playing the song as normal.
 
 **On the web:** [feature overview](https://www.thisisbribery.com/bribeluge/) and this [manual](https://www.thisisbribery.com/bribeluge/manual/) at thisisbribery.com.
 
@@ -69,9 +69,9 @@ Names in **bold capitals** in brackets are what the 7-segment display shows.
 
 **Everything in one zip:** the firmware, every preset below and the steps for putting them on the SD card download together from [thisisbribery.com/bribeluge](https://www.thisisbribery.com/bribeluge/#download). The files here are the same ones, piece by piece.
 
-[`firmware/deluge-bribes-v1.64.bin`](firmware/deluge-bribes-v1.64.bin)
+[`firmware/deluge-bribes-v1.65.bin`](firmware/deluge-bribes-v1.65.bin)
 
-SHA-256: `3142857bf9a0c1a48c30b395833fff3854aa03becc9c4f59605e8b475a8fbda7`
+SHA-256: `b3afd5b552f05e64a449972e2ffaf054f4a148bd53042260a946fdad8ffaceb2`
 
 Presets (optional), copied to the same place on the SD card:
 
@@ -103,7 +103,7 @@ Presets (optional), copied to the same place on the SD card:
 
 ## Install
 
-1. Copy `deluge-bribes-v1.64.bin` to the top level of the Deluge's SD card. Remove any other `.bin` files from the top level.
+1. Copy `deluge-bribes-v1.65.bin` to the top level of the Deluge's SD card. Remove any other `.bin` files from the top level.
 2. Turn the Deluge off.
 3. Hold **SHIFT** and switch the Deluge on. Let go once it starts loading the new firmware.
 
@@ -2041,7 +2041,7 @@ An audio clip can record or play the computer's audio: **AUDIO SOURCE > USB INPU
 - Bribeluge keeps its USB AUDIO settings in a different place in the Deluge's memory from the community firmware's, so they don't carry over if you go back and forth.
 - Kits are routed as a whole, not row by row.
 - **Windows:** since v1.56 MULTITRACK describes its channels the way Windows 11's built-in driver expects (eight out as 7.1, four in as quad); before, it could fail to load the device in that mode. The Windows side hasn't been confirmed on a Windows machine yet: reports welcome in [Issues](https://github.com/thisisbribery/deluge-bribes-v1/issues).
-- The full details, including sending a track out through an effect on the computer and back, are on the [USB audio page](https://github.com/thisisbribery/DelugeFirmware/blob/bribes-v1.64/website/src/content/docs/features/usb_audio.mdx) in the source.
+- The full details, including sending a track out through an effect on the computer and back, are on the [USB audio page](https://github.com/thisisbribery/DelugeFirmware/blob/bribes-v1.65/website/src/content/docs/features/usb_audio.mdx) in the source.
 
 USB audio is the community firmware's, by m-m-adams, merged after v1.3.0 and in Bribeluge ahead of a community release. The multitrack mode is sticknobills' [USB Multitrack Audio 2.0](https://github.com/sticknobills/DelugeFirmware/releases/tag/USB-Multitrack-Audio). See [Design and credit](#design-and-credit).
 
@@ -2209,13 +2209,17 @@ Hold **AFFECT ENTIRE** and press **SONG**, in song view or in a clip (**SCEN**).
 
 1. Turn scene mode on.
 2. In song view, tap a scene pad. It goes on **A** (yellow) and becomes the **focus scene** (**A 1**). **SHIFT** + tap puts a pad on **B** (red).
-3. Change things, in song view or inside any clip: gold knobs, menus, settings on the shortcut pads, learned MIDI knobs, [Glass](#27-bribeluge-glass). Every change is locked into the focus scene, and the track itself stays as it was.
+3. **Hold AFFECT ENTIRE** and change things, in song view (the master FX) or inside any clip: gold knobs, menus, settings on the shortcut pads, learned MIDI knobs, [Glass](#27-bribeluge-glass). While it is held, every change is locked into the focus scene and the track itself stays as it was.
 4. Tap the other A or B pad to make it the focus, and build that one.
 5. Turn the fader.
 
 The focus scene is the A or B scene you pressed last, wherever the fader is. So you can build B with the fader on A: nothing is heard until you slide across, and the gold knob's lights show the lock you're turning.
 
-Turn scene mode off and everything edits the tracks as usual. The scenes keep sounding, and the fader stays where you left it.
+Nothing goes into a scene unless you are holding **AFFECT ENTIRE** (or a scene pad). Let go and every knob, menu and pad edits the tracks as usual, so scene mode can stay on all through a set without overwriting anything by accident. A quick tap of **AFFECT ENTIRE** with nothing turned still does its usual job.
+
+**Undo:** each hold that changed a scene is one step. **BACK** undoes it, **SHIFT + BACK** redoes it.
+
+Turn scene mode off and the scenes keep sounding, and the fader stays where you left it.
 
 ### The scene pads
 
@@ -2238,13 +2242,14 @@ Turn scene mode off and everything edits the tracks as usual. The scenes keep so
 
 ### In a clip
 
-- With scene mode on, every edit locks into the focus scene, as in song view.
+- With scene mode on, hold **AFFECT ENTIRE** and every edit locks into the focus scene, as in song view.
+- **In a kit** the lock goes where the knobs already point: with a row selected it locks that row (a row's menu too), with the kit's **AFFECT ENTIRE** on it locks the kit FX.
 - **Take a lock out:** hold **AFFECT ENTIRE** and push the gold knob (**FREE**). In a menu, hold **AFFECT ENTIRE** and press **SAVE/DELETE** for the setting on screen.
 - Let **AFFECT ENTIRE** go without touching anything and it does its usual job.
 
 ### Tuning
 
-Transpose locks too. Open it from its shortcut pad and turn **SELECT**: with scene mode on, that scene gets the transpose and the track's own stays put. The fader glides the pitch between them.
+Transpose locks too. Open it from its shortcut pad, hold **AFFECT ENTIRE** and turn **SELECT**: that scene gets the transpose and the track's own stays put. The fader glides the pitch between them.
 
 - It works on master transpose, each oscillator's transpose and the FM modulators'.
 - A scene can move the pitch up to 48 semitones either side of the track's own.
@@ -2252,12 +2257,12 @@ Transpose locks too. Open it from its shortcut pad and turn **SELECT**: with sce
 
 ### With snapshots
 
-An [affect all](#11-affect-all) snapshot (**SHIFT + AFFECT ENTIRE**) comes first. While one is on, the gold knobs are the snapshot's, the fader's knob included, and nothing is locked into a scene. What the snapshot moves is heard on top of the scenes, and comes back off them when it goes back. Holding a scene pad still locks into that scene.
+An [affect all](#11-affect-all) snapshot (**SHIFT + AFFECT ENTIRE**) comes first. While one is on, the gold knobs are the snapshot's, the fader's knob included. What the snapshot moves is heard on top of the scenes, and comes back off them when it goes back. Holding **AFFECT ENTIRE** or a scene pad still locks into that scene.
 
 ### Good to know
 
-- **Not locked:** the arranger, performance view and the automation editor, the stutter knob, MPE, and a knob turned while a step is held (a parameter lock, as ever).
-- **Choices** (waves, modes, types) can't be locked. With scene mode on they still change the track.
+- **Not locked:** the arranger, performance view and the automation editor, MPE, and a knob turned while a step is held (a parameter lock, as ever).
+- **Choices** (waves, modes, types) can't be locked. With **AFFECT ENTIRE** held they still change the track.
 - A scene holds up to 128 locks (**FULL**). **CANT** means the setting can't be locked, and **NONE** that there's no scene on the fader to lock into.
 - The fader is on the top gold knob in song view only.
 - Loading another preset of the same kind onto a track keeps the track's locks. A kit's row locks go with the old kit.
@@ -2353,7 +2358,7 @@ An [affect all](#11-affect-all) snapshot (**SHIFT + AFFECT ENTIRE**) comes first
 | **AFFECT ENTIRE during a kit's snapshot** | Swap between All voices (ALL) and the kit's FX (FX), keeping the snapshot (Affect all) |
 | **SHIFT + AFFECT ENTIRE again** | Put the snapshot back where a launch would land, or straight away when stopped. AFFECT ENTIRE flashes twice as fast until then (Affect all) |
 | **Hold AFFECT ENTIRE + press CLIP** | LINK on or off for the track's clips (**LINK** / **UNLK**). On a kit: with AFFECT ENTIRE on, the whole kit; with it off, the selected row, **LINK** / **EXCL** on a linked kit, **LINK** / **UNLK** otherwise (LINK) |
-| **Hold AFFECT ENTIRE + press SONG** | Scene mode on or off (**SCEN** / **OFF**). On: every edit locks into the focus scene, and SONG blinks (Scenes) |
+| **Hold AFFECT ENTIRE + press SONG** | Scene mode on or off (**SCEN** / **OFF**). On: hold AFFECT ENTIRE and edits lock into the focus scene, and SONG blinks (Scenes) |
 | **Tap a scene pad** (song view, scene mode) | Puts the scene on A and makes it the focus. **SHIFT** + tap: on B. An A or B pad: just the focus (Scenes) |
 | **Top gold knob** (song view, scene mode) | The fader between scene A and scene B (Scenes) |
 | **Hold a scene pad + push a gold knob** | Take that lock out of the scene (**FREE**). In a clip: hold AFFECT ENTIRE + push the knob (Scenes) |
@@ -2386,6 +2391,7 @@ My approach to Bribeluge isn't to stack features on top of the Deluge's existing
 
 Newest first: what changed in each release, why, and what it taught me.
 
+- **v1.65: Scenes, hold to write.** With [scene mode](#42-scenes) on, nothing goes into a scene unless you hold **AFFECT ENTIRE** (or a scene pad). Hold it and whatever you change, in song view or any clip, locks into the focus scene. Let go and every knob, menu and pad edits the track as normal. In song view the hold locks the master FX, and a quick tap still toggles **AFFECT ENTIRE**. Each hold is one step of the usual undo: **BACK** takes it back, **SHIFT + BACK** puts it back. *Why:* in v1.61 every edit went into the scene as soon as scene mode was on, so anyone who left it on and kept playing was quietly overwriting their scenes. *What it taught me:* I went back to the hold because that's how I first set it up, and how the Octatrack does it. In v1.61 the hold felt like nothing happened, and the fix should have been to make the hold easier to see, not to write all the time. A mode that writes without you touching anything is the dangerous one.
 - **v1.64: Less CPU, more room.** Another round of the same instruments for less, measured on my Deluge against v1.63 voice by voice. DX7 patches on the accurate core (the ones with feedback on algorithms 4 and 6) cost 17 to 26% less, and the modern core 6%. BROPHET voices cost 17% less, BRUNO106 6 to 11%, BROOG 2 to 5%, and a 303 at 2x 4 to 10%. With the CPU full, a BROPHET chord that lost 48 notes in my test song now loses none, and a 16 note BRUNO106 pad loses none. The Deluge's fast on-chip memory also gets a lot of room back: a busy test song that left 3 KB free on v1.63 now leaves 226 KB. Patch cables, chord tables, note rows and the arpeggiator's defaults take less of it, and Glass's buffers moved to the bigger, slower memory. Everything sounds the same as v1.63, bit for bit, apart from one thing: the 303's 2x decimator is now a cheaper filter (after Laurent de Soras' hiir design). It rolls off the top 18 to 22 kHz a little differently, and I couldn't hear it in a blind A/B where it switched in and out at random. *Why:* v1.63 went down well and there was still room left in the engines. *What it taught me:* the Deluge's processor has two maths units, NEON (several numbers at once) and floating point (one at a time), and only one of them works at any moment. Every switch between them waits for the other to finish. So mixing the two inside a filter's sample loop made it slower, even though the computer said it was faster: BROOG's first try came out 30% worse on the Deluge. What worked was plain one-at-a-time maths in the loop, with the NEON work done in big passes around it. Also: a BRIBERSAW chord reads 75% of the CPU again, as in v1.61 and v1.62. Its code didn't change; v1.63's 64% came from where that build happened to put it in memory.
 - **v1.63: Less CPU, same sound.** BROOG voices cost 19% less and 303 voices 12% less, measured on my Deluge with the same test songs as v1.62, so a BROOG chord now plays 13 notes before the Deluge starts cutting them, where it managed 9. Saturation and the crush types now work several samples at a time: a BRIBERSAW chord went from 75% of the CPU to 64%, and sample and drum kits run 3 to 4% lighter. The sound is the same as v1.62: bit for bit on BROOG, the 303 and the HARD, VINTAGE, ULAW and JITTER crush, and within -90 dB on the saturation types. The 303's saving is on its standard sound at 2x (no drive, Clipper or high resonance); SHIK, drive and 1x gain a few percent. Fast on-chip memory free drops by about 30 KB for the new code, out of the 300 KB+ v1.62 gave back. *Why:* m-m-adams ported Bribeluge's saturation, mu-law crush and sample and hold into the community firmware, written a much faster way, which showed there was a lot of room left in ours. *What it taught me:* v1.62 made BROOG's filter 42% faster on the computer and only 6% faster on the Deluge. The Deluge's processor does one thing after another, so a filter step that has to wait for the step before it just sits there, while a computer's processor quietly gets on with other work in the gap. Ordering the steps so the next one starts while the last one finishes did more than cutting maths. And the 303 spent close to a third of its time on sums that only need doing when a knob moves.
 - **v1.62: Performance.** Same instruments, a lot less CPU. Measured on my Deluge with the same test songs on v1.61 and v1.62: sample kits take 18 to 21% less, a CYCLES kit played live 23% less, TRIBE and LXR kits 14 to 18% less, a 303 19% less, and an idle song up to 25% less. A sample voice costs 29% less. BRUNO106, BROPHET and BROOG voices cost 6 to 16% less, and a 16 note BRUNO106 pad that used to lose 115 notes to the CPU now loses 5. Sample kits and the stock subtractive synth now run 7 to 16% lighter than on the community firmware itself. The Deluge's fast on-chip memory also goes from almost full (0.3 KB free with a test song loaded) to over 300 KB free, so voices and buffers stop spilling into the slower SDRAM. What changed: rarely used code (screens, menus, file loading, Glass) now lives in SDRAM, using the community firmware's own layout from 1.4; kits and audio tracks stop running their FX once they're silent and their tails have rung out; the reverb sleeps once its own tail is gone; a voice skips its filter while the filter is fully open; the Deluge picks which notes to cut by how close each render comes to running late; the reverb, delay, compressor, crush and GRAIN do the same maths in fewer steps; the BRUNO106, BROPHET and BROOG filters work out their four stages together; and the CYCLES engines add straight into the mix. Drum engine hits now end at 60 dB down (72 before). Cyc Metal sounds slightly different. Everything else measures within a fraction of a dB of v1.61. Also: CPU and Glass messages over USB now go out whole or not at all, so the CPU readout no longer drops reports. *Why:* I measured Bribeluge against the community firmware on the same songs, and the results were pretty damning: the same samples cost more on Bribeluge, the engines cost much more than the samples they replace, and the fast memory was full. *What it taught me:* most of it wasn't the engines. Bribeluge's own code had filled the fast memory, so everything else ran from the slow memory, and silent tracks were paying for FX nobody could hear. Moving the cold code out and skipping the silent work helped every sound on the Deluge, the stock ones included. Several of these changes are ported from the community firmware's 1.4 work, see [Design and credit](#design-and-credit).

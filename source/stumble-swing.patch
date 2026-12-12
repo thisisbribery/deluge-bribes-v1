@@ -42852,7 +42852,7 @@ index c7f05939d..61dfc6092 100644
  
  extern SavePatternUI savePatternUI;
 diff --git a/src/deluge/gui/ui/sound_editor.cpp b/src/deluge/gui/ui/sound_editor.cpp
-index 1cd5b7410..f0e429366 100644
+index 1cd5b7410..153009347 100644
 --- a/src/deluge/gui/ui/sound_editor.cpp
 +++ b/src/deluge/gui/ui/sound_editor.cpp
 @@ -2,7 +2,10 @@
@@ -42990,7 +42990,7 @@ index 1cd5b7410..f0e429366 100644
  	// Save button
  	else if (b == SAVE) {
 -		if (on && (currentUIMode == UI_MODE_NONE) && !inSettingsMenu() && isUIInstrumentClipView) {
-+		// Scenes: with a scene held (AFFECT ENTIRE in a clip with scene mode on, a scene pad in song view), SAVE/DELETE
++		// Scenes: with a scene held (AFFECT ENTIRE, or a scene pad in song view), SAVE/DELETE
 +		// takes the lock on the setting on screen out of it
 +		if (on && !inSettingsMenu() && deluge::scenes::scenes.holding()) {
 +			if (inCardRoutine) {
@@ -48436,10 +48436,10 @@ index 86f92cc3f..74d54bc2e 100644
  
 diff --git a/src/deluge/gui/views/scenes.cpp b/src/deluge/gui/views/scenes.cpp
 new file mode 100644
-index 000000000..9c29105a1
+index 000000000..f323c9305
 --- /dev/null
 +++ b/src/deluge/gui/views/scenes.cpp
-@@ -0,0 +1,1682 @@
+@@ -0,0 +1,1852 @@
 +/*
 + * Copyright © 2026 thisisbribery and the Deluge community.
 + *
@@ -48469,7 +48469,11 @@ index 000000000..9c29105a1
 +#include "hid/display/display.h"
 +#include "hid/led/indicator_leds.h"
 +#include "hid/matrix/matrix_driver.h"
++#include "memory/general_memory_allocator.h"
++#include "model/action/action.h"
++#include "model/action/action_logger.h"
 +#include "model/clip/instrument_clip.h"
++#include "model/consequence/consequence.h"
 +#include "model/instrument/kit.h"
 +#include "model/instrument/midi_instrument.h"
 +#include "model/model_stack.h"
@@ -48484,6 +48488,7 @@ index 000000000..9c29105a1
 +#include <algorithm>
 +#include <cstring>
 +#include <limits>
++#include <new>
 +
 +namespace params = deluge::modulation::params;
 +
@@ -48664,6 +48669,120 @@ index 000000000..9c29105a1
 +}
 +
 +} // namespace
++
++namespace {
++
++/// One undo step: a scene's locks before a hold changed them, and after. Each one alive is on a list, so a track that
++/// goes for good is taken out of them too
++class ConsequenceSceneLocks final : public Consequence {
++public:
++	ConsequenceSceneLocks(int8_t scene, deluge::vector<Lock>&& before, deluge::vector<Lock> const& after)
++	    : scene_(scene) {
++		locks[BEFORE] = std::move(before);
++		locks[AFTER] = after;
++		nextLive = first;
++		if (first != nullptr) {
++			first->prevLive = this;
++		}
++		first = this;
++	}
++	~ConsequenceSceneLocks() override {
++		if (prevLive != nullptr) {
++			prevLive->nextLive = nextLive;
++		}
++		else {
++			first = nextLive;
++		}
++		if (nextLive != nullptr) {
++			nextLive->prevLive = prevLive;
++		}
++	}
++	Error revert(TimeType time, ModelStack* modelStack) override {
++		Song* song = modelStack->song;
++		if (song == nullptr || scene_ < 0 || scene_ >= kNumScenes) {
++			return Error::NONE;
++		}
++		song->scenes.locks[scene_] = locks[time];
++		scenes.undoneOrRedone(song);
++		return Error::NONE;
++	}
++
++	deluge::vector<Lock> locks[2];
++	ConsequenceSceneLocks* prevLive = nullptr;
++	ConsequenceSceneLocks* nextLive = nullptr;
++	static inline ConsequenceSceneLocks* first = nullptr;
++
++private:
++	int8_t scene_;
++};
++
++bool sameLocks(deluge::vector<Lock> const& x, deluge::vector<Lock> const& y) {
++	return std::equal(x.begin(), x.end(), y.begin(), y.end(), [](Lock const& l, Lock const& r) {
++		return l.output == r.output && l.drum == r.drum && l.paramId == r.paramId && l.value == r.value
++		       && l.kind == r.kind;
++	});
++}
++
++} // namespace
++
++template <typename F>
++void Scenes::forEachKeptList(F&& f) {
++	f(undo_);
++	f(pendingBefore_);
++	for (ConsequenceSceneLocks* c = ConsequenceSceneLocks::first; c != nullptr; c = c->nextLive) {
++		f(c->locks[BEFORE]);
++		f(c->locks[AFTER]);
++	}
++}
++
++void Scenes::beginEdit(int32_t scene) {
++	if (currentSong == nullptr || scene < 0 || scene >= kNumScenes || pendingScene_ == scene) {
++		return;
++	}
++	commitEdit();
++	if (pendingScene_ != kNoScene) {
++		return; // The last one couldn't be stored just now (card busy): it takes this in with it
++	}
++	pendingScene_ = static_cast<int8_t>(scene);
++	pendingBefore_ = currentSong->scenes.locks[scene];
++}
++
++void Scenes::commitEdit() {
++	if (pendingScene_ == kNoScene) {
++		return;
++	}
++	if (sdRoutineLock) {
++		return; // routine() stores it once the card is done
++	}
++	int32_t scene = pendingScene_;
++	pendingScene_ = kNoScene;
++	if (currentSong == nullptr || sameLocks(pendingBefore_, currentSong->scenes.locks[scene])) {
++		pendingBefore_.clear();
++		return;
++	}
++	// Always its own step, and allowed from a menu too: a hold can turn SELECT
++	Action* action = actionLogger.getNewAction(ActionType::SCENE_LOCKS, ActionAddition::NOT_ALLOWED);
++	void* memory =
++	    (action != nullptr) ? GeneralMemoryAllocator::get().allocLowSpeed(sizeof(ConsequenceSceneLocks)) : nullptr;
++	if (memory == nullptr) {
++		pendingBefore_.clear();
++		return;
++	}
++	action->addConsequence(new (memory) ConsequenceSceneLocks(static_cast<int8_t>(scene), std::move(pendingBefore_),
++	                                                          currentSong->scenes.locks[scene]));
++	pendingBefore_ = {};
++	actionLogger.closeAction(ActionType::SCENE_LOCKS);
++}
++
++void Scenes::undoneOrRedone(Song* song) {
++	if (song != currentSong) {
++		return;
++	}
++	pendingScene_ = kNoScene;
++	pendingBefore_.clear();
++	dirty_ = true; // The held table catches up from routine()
++	redraw();      // Undo shows its own message
++}
 +
 +bool Scenes::isOn() const {
 +	return currentSong != nullptr && currentSong->scenes.modeOn;
@@ -48929,6 +49048,10 @@ index 000000000..9c29105a1
 +		padUp();
 +		redraw();
 +	}
++	// An edit whose hold ended without the release reaching us (a view change) still becomes its undo step
++	if (pendingScene_ != kNoScene && heldPad_ < 0 && !Buttons::isButtonPressed(deluge::hid::button::AFFECT_ENTIRE)) {
++		commitEdit();
++	}
 +	pulseLed();
 +	static uint32_t lastCheck = 0;
 +	bool recheck = !held_.empty() && (AudioEngine::audioSampleTimer - lastCheck) >= kRecheckSamples;
@@ -48947,19 +49070,19 @@ index 000000000..9c29105a1
 +/// SONG's LED while scene mode is on: its usual state (lit in song view, dark in a clip) for most of two seconds,
 +/// then the other way for a moment, as LINK does with CLIP. Left alone where it already blinks (the arranger)
 +void Scenes::pulseLed() {
-+	constexpr uint32_t kCycle = kSampleRate * 2;
-+	constexpr uint32_t kOpposite = kSampleRate * 2 / 5;
++	constexpr uint32_t cycle = kSampleRate * 2;
++	constexpr uint32_t opposite = kSampleRate * 2 / 5;
 +	RootUI* root = getRootUI();
 +	UI* ui = getCurrentUI();
 +	bool ours = (root == &sessionView || rootUIIsClipMinderScreen())
 +	            && (ui == static_cast<UI*>(root) || ui == static_cast<UI*>(&soundEditor))
 +	            && !isUIModeActive(UI_MODE_HOLDING_SONG_BUTTON)
 +	            && indicator_leds::getLedBlinkerIndex(IndicatorLED::SESSION_VIEW) == 255;
-+	bool opposite = ours && isOn() && (AudioEngine::audioSampleTimer % kCycle) < kOpposite;
-+	if (opposite != ledOpposite_) {
-+		ledOpposite_ = opposite;
++	bool flip = ours && isOn() && (AudioEngine::audioSampleTimer % cycle) < opposite;
++	if (flip != ledOpposite_) {
++		ledOpposite_ = flip;
 +		if (ours) {
-+			indicator_leds::setLedState(IndicatorLED::SESSION_VIEW, (root == &sessionView) != opposite);
++			indicator_leds::setLedState(IndicatorLED::SESSION_VIEW, (root == &sessionView) != flip);
 +		}
 +	}
 +}
@@ -48973,9 +49096,6 @@ index 000000000..9c29105a1
 +	// A lock, if a scene is armed. Not what a played note sends (MPE, aftertouch), and not while a step is held:
 +	// that is a parameter lock on the step, as ever
 +	int32_t scene = (target.kind == params::Kind::EXPRESSION || view.modLength != 0) ? -1 : armedScene();
-+	if (scene != -1 && heldScene() == -1 && !modelStack->paramCollection->doesParamIdAllowAutomation(modelStack)) {
-+		scene = -1; // Scene mode alone never takes the stutter knob
-+	}
 +	if (scene != -1) {
 +		lockGestureUsed();
 +		tookEdit_ = true;
@@ -49126,6 +49246,7 @@ index 000000000..9c29105a1
 +}
 +
 +bool Scenes::removeLock(int32_t scene, Target const& target) {
++	beginEdit(scene);
 +	auto& locks = currentSong->scenes.locks[scene];
 +	size_t before = locks.size();
 +	std::erase_if(locks, [&target](Lock const& lock) {
@@ -49146,47 +49267,34 @@ index 000000000..9c29105a1
 +	return sideB ? s.b : s.a;
 +}
 +
-+/// The scene being held just now, to lock into or take a lock out of. -1: none. -2: AFFECT ENTIRE is held in a clip
-+/// but neither end of the fader has a scene on it.
++/// The scene being held just now, to lock into or take a lock out of. Only by hand: with scene mode on nothing is
++/// written unless AFFECT ENTIRE or a scene pad is held. -1: none. -2: AFFECT ENTIRE is held but neither end of the
++/// fader has a scene on it.
 +int32_t Scenes::heldScene() const {
-+	if (currentSong == nullptr) {
++	if (!isOn()) {
 +		return -1;
 +	}
-+	if (heldPad_ >= 0 && getRootUI() == &sessionView) {
++	RootUI* root = getRootUI();
++	if (heldPad_ >= 0 && root == &sessionView) {
 +		return heldPad_;
 +	}
-+	SongScenes const& s = currentSong->scenes;
-+	if (s.modeOn && rootUIIsClipMinderScreen() && Buttons::isButtonPressed(deluge::hid::button::AFFECT_ENTIRE)
-+	    && !Buttons::isShiftButtonPressed()) {
-+		bool sideB;
-+		int32_t scene = editScene(sideB);
-+		return (scene == kNoScene) ? -2 : scene;
-+	}
-+	return -1;
-+}
-+
-+/// The scene a turn or an edit would lock into just now: the held one, or with scene mode on the focus scene, in song
-+/// view and in a clip. -1: none, everything does its usual job. -2 as heldScene.
-+int32_t Scenes::armedScene() const {
-+	int32_t scene = heldScene();
-+	if (scene != -1) {
-+		return scene;
-+	}
-+	if (currentSong == nullptr || !currentSong->scenes.modeOn) {
++	// AFFECT ENTIRE held, in song view (the song's master FX) or a clip. Not the arranger or performance view, and not
++	// the automation editor, where a turn draws automation
++	if (!Buttons::isButtonPressed(deluge::hid::button::AFFECT_ENTIRE) || Buttons::isShiftButtonPressed()) {
 +		return -1;
 +	}
-+	// A snapshot on what is on screen comes first: its moves go back, they are not locks
-+	if (deluge::affect_all::affectAll.coversView()) {
-+		return -1;
-+	}
-+	// Not the arranger or performance view, and not the automation editor, where a turn draws automation
-+	RootUI* root = getRootUI();
 +	if (root == &automationView || (root != &sessionView && !rootUIIsClipMinderScreen())) {
 +		return -1;
 +	}
 +	bool sideB;
-+	scene = editScene(sideB);
-+	return (scene == kNoScene) ? -1 : scene;
++	int32_t scene = editScene(sideB);
++	return (scene == kNoScene) ? -2 : scene;
++}
++
++/// The scene a turn or an edit would lock into just now: only ever one held by hand. -1: none, everything does its
++/// usual job. -2 as heldScene.
++int32_t Scenes::armedScene() const {
++	return heldScene();
 +}
 +
 +bool Scenes::holding() const {
@@ -49255,12 +49363,6 @@ index 000000000..9c29105a1
 +	int32_t scene = armedScene();
 +	Target target;
 +	bool lockable = targetOf(modelStack, target);
-+	// Scene mode alone (nothing held) only takes what it can lock, and never the stutter knob: anything else just
-+	// does its usual job
-+	if (scene != -1 && heldScene() == -1
-+	    && (!lockable || !modelStack->paramCollection->doesParamIdAllowAutomation(modelStack))) {
-+		scene = -1;
-+	}
 +
 +	if (scene == -1) {
 +		// Not locking. If a scene holds this setting the knob moves the track's own value underneath
@@ -49340,6 +49442,7 @@ index 000000000..9c29105a1
 +
 +Scenes::LockResult Scenes::setLock(int32_t scene, Target const& target, AutoParam const* param, int32_t value) {
 +	SongScenes& s = currentSong->scenes;
++	beginEdit(scene);
 +	Lock* lock = findLock(scene, target);
 +	if (lock == nullptr) {
 +		if (s.locks[scene].size() >= kMaxLocksPerScene) {
@@ -49469,7 +49572,14 @@ index 000000000..9c29105a1
 +void Scenes::affectEntireButton(bool on) {
 +	pressKnown_ = false;
 +	pressClip_ = nullptr;
-+	if (!on || currentSong == nullptr) {
++	if (!on) {
++		// The hold is over: whatever it changed is one undo step. Song view's hold is finished by its own view
++		if (heldPad_ < 0) {
++			commitEdit();
++		}
++		return;
++	}
++	if (currentSong == nullptr) {
 +		return;
 +	}
 +	pressKnown_ = true;
@@ -49501,11 +49611,11 @@ index 000000000..9c29105a1
 +				view.setActiveModControllableTimelineCounter(instrumentClip);
 +			}
 +		}
-+		affectEntireUsed_ = true; // Letting AFFECT ENTIRE go won't do its usual job now
 +	}
 +	else {
 +		return false;
 +	}
++	affectEntireUsed_ = true; // Letting AFFECT ENTIRE go won't do its usual job now
 +	toggleMode();
 +	return true;
 +}
@@ -49515,9 +49625,11 @@ index 000000000..9c29105a1
 +		return;
 +	}
 +	SongScenes& s = currentSong->scenes;
++	commitEdit();
 +	s.modeOn = !s.modeOn;
 +	padUp();
 +	affectEntireArmed_ = false;
++	songHoldKnown_ = false;
 +	// Song view's gold knobs only reach the song's master FX with its AFFECT ENTIRE on: have it on while scene mode
 +	// is, so there is always something there to lock, and put it back after
 +	if (s.modeOn && !currentSong->affectEntire) {
@@ -49531,14 +49643,19 @@ index 000000000..9c29105a1
 +	if (getRootUI() == &sessionView && getCurrentUI() == getRootUI() && currentUIMode == UI_MODE_NONE) {
 +		view.setActiveModControllableTimelineCounter(currentSong);
 +	}
-+	if (s.modeOn) {
++	sayMode();
++	ledOpposite_ = !ledOpposite_; // SONG's LED catches up with the new state straight away
++	redraw();
++	view.setKnobIndicatorLevels(); // The top knob's LEDs swap between the fader and its usual setting
++}
++
++void Scenes::sayMode() {
++	if (isOn()) {
 +		say("Scenes on", "SCEN");
 +	}
 +	else {
 +		say("Scenes off", "OFF");
 +	}
-+	redraw();
-+	view.setKnobIndicatorLevels(); // The top knob's LEDs swap between the fader and its usual setting
 +}
 +
 +/// A pad tapped and let go. One already on the fader becomes the focus: the scene that edits lock into. Any other
@@ -49600,7 +49717,10 @@ index 000000000..9c29105a1
 +}
 +
 +void Scenes::padUp() {
-+	heldPad_ = -1;
++	if (heldPad_ >= 0) {
++		heldPad_ = -1;
++		commitEdit(); // Whatever the hold changed is one undo step
++	}
 +	if (songAffectEntireForced_) {
 +		songAffectEntireForced_ = false;
 +		if (currentSong != nullptr) {
@@ -49620,8 +49740,9 @@ index 000000000..9c29105a1
 +	if (on) {
 +		if (heldPad_ >= 0 && heldPad_ != scene) {
 +			// Holding one and tapping another: copy it there
-+			s.locks[scene] = s.locks[heldPad_];
 +			padUsed_ = true;
++			beginEdit(scene);
++			s.locks[scene] = s.locks[heldPad_];
 +			if (scene == s.a || scene == s.b) {
 +				rebuild();
 +			}
@@ -49719,6 +49840,7 @@ index 000000000..9c29105a1
 +		return;
 +	}
 +	SongScenes& s = currentSong->scenes;
++	beginEdit(heldPad_);
 +	Lock* lock = findLock(heldPad_, target);
 +	if (lock != nullptr && lock->value == kLevelOut) {
 +		removeLock(heldPad_, target);
@@ -49788,6 +49910,7 @@ index 000000000..9c29105a1
 +		return;
 +	}
 +	padUsed_ = true;
++	beginEdit(heldPad_);
 +	auto& locks = currentSong->scenes.locks[heldPad_];
 +	if (!locks.empty()) {
 +		undo_ = locks;
@@ -49816,11 +49939,48 @@ index 000000000..9c29105a1
 +		bool sideB;
 +		int32_t scene = editScene(sideB);
 +		sayScene("Lock to", sideB ? 'B' : 'A', scene);
++		if (getCurrentUI() == getRootUI()) {
++			view.setKnobIndicatorLevels(); // The knobs show the focus scene's locks while it is held
++		}
 +		return false;
 +	}
 +	bool tap = affectEntireArmed_ && !affectEntireUsed_;
 +	affectEntireArmed_ = false;
 +	affectEntireUsed_ = false;
++	if (getCurrentUI() == getRootUI()) {
++		view.setKnobIndicatorLevels();
++	}
++	return tap;
++}
++
++bool Scenes::affectEntireInSong(bool on) {
++	if (currentSong == nullptr) {
++		return false;
++	}
++	if (on) {
++		// The knobs only reach the song's master FX with song view's AFFECT ENTIRE on: on while held
++		songHoldKnown_ = true;
++		songHoldBefore_ = currentSong->affectEntire;
++		if (!currentSong->affectEntire) {
++			currentSong->affectEntire = true;
++			view.setActiveModControllableTimelineCounter(currentSong);
++		}
++		affectEntireInClip(true);
++		return false;
++	}
++	bool tap = affectEntireInClip(false);
++	if (!songHoldKnown_) {
++		return false; // The hold began some other way (scene mode came on or went off part way): nothing to put back
++	}
++	songHoldKnown_ = false;
++	// A tap: AFFECT ENTIRE's usual job, from how it was before the press. Otherwise back to how it was
++	bool wanted = tap ? !songHoldBefore_ : songHoldBefore_;
++	if (currentSong->affectEntire != wanted) {
++		currentSong->affectEntire = wanted;
++		if (getCurrentUI() == &sessionView && currentUIMode == UI_MODE_NONE) {
++			view.setActiveModControllableTimelineCounter(currentSong);
++		}
++	}
 +	return tap;
 +}
 +
@@ -49838,7 +49998,9 @@ index 000000000..9c29105a1
 +
 +void Scenes::outputGone(Output* output) {
 +	std::erase_if(held_, [output](Held const& held) { return held.output == output; });
-+	std::erase_if(undo_, [output](Lock const& lock) { return lock.output == output; });
++	forEachKeptList([output](deluge::vector<Lock>& list) {
++		std::erase_if(list, [output](Lock const& lock) { return lock.output == output; });
++	});
 +	if (currentSong != nullptr) {
 +		for (auto& scene : currentSong->scenes.locks) {
 +			if (std::erase_if(scene, [output](Lock const& lock) { return lock.output == output; }) != 0) {
@@ -49878,12 +50040,14 @@ index 000000000..9c29105a1
 +		}
 +	}
 +	if (song == currentSong) {
-+		std::erase_if(undo_, gone);
-+		for (Lock& lock : undo_) {
-+			if (lock.output == oldOutput) {
-+				lock.output = newOutput;
++		forEachKeptList([&gone, oldOutput, newOutput](deluge::vector<Lock>& list) {
++			std::erase_if(list, gone);
++			for (Lock& lock : list) {
++				if (lock.output == oldOutput) {
++					lock.output = newOutput;
++				}
 +			}
-+		}
++		});
 +	}
 +}
 +
@@ -49895,6 +50059,9 @@ index 000000000..9c29105a1
 +		heldPad_ = -1;
 +		songAffectEntireForced_ = false;
 +		fileOpen_ = false;
++		pendingScene_ = kNoScene;
++		pendingBefore_.clear();
++		songHoldKnown_ = false;
 +	}
 +}
 +
@@ -49908,6 +50075,9 @@ index 000000000..9c29105a1
 +	fileOpen_ = false;
 +	clipCount_ = -1;
 +	dirty_ = true;
++	pendingScene_ = kNoScene;
++	pendingBefore_.clear();
++	songHoldKnown_ = false;
 +}
 +
 +// ---------------------------------------------------------------------------------------------------------------
@@ -50124,10 +50294,10 @@ index 000000000..9c29105a1
 +} // namespace deluge::scenes
 diff --git a/src/deluge/gui/views/scenes.h b/src/deluge/gui/views/scenes.h
 new file mode 100644
-index 000000000..5d38b66a4
+index 000000000..1017ff900
 --- /dev/null
 +++ b/src/deluge/gui/views/scenes.h
-@@ -0,0 +1,302 @@
+@@ -0,0 +1,324 @@
 +/*
 + * Copyright © 2026 thisisbribery and the Deluge community.
 + *
@@ -50179,28 +50349,30 @@ index 000000000..5d38b66a4
 +// LED pulses in every view while it is on. In song view the audition column becomes the eight scene pads and the top
 +// gold knob the fader.
 +//
-+// Scene mode on is armed: whatever is changed, in song view or in a clip, is locked into the focus scene instead of
-+// changing the track itself. A gold knob, a menu, a shortcut pad's setting, a learned MIDI knob, Glass. The focus scene
-+// is the A or B scene last pressed, wherever the fader is (as the Octatrack's SCENE A and SCENE B buttons). Scene mode
-+// off: everything edits the track as usual, and the scenes keep sounding. A snapshot (SHIFT + AFFECT ENTIRE) comes
-+// first: while one covers the view the knobs are its own, the top one included, nothing is locked, and what it moves
-+// goes back as ever. A setting a scene holds moves on top of the scene, so it is always heard, and comes back off it.
-+// A transpose (master, oscillator, FM modulator) is not a setting a scene can hold, so with a scene armed its menu
-+// locks the pitch setting beside it instead, by as far as the menu was turned.
++// With scene mode on the fader blends the A and B scenes, and nothing is written into a scene unless it is held by
++// hand: while AFFECT ENTIRE is held, whatever is changed in song view (the song's master FX) or in a clip is locked
++// into the focus scene instead of changing the track. A gold knob, a menu, a shortcut pad's setting, a learned MIDI
++// knob, Glass. Let AFFECT ENTIRE go and everything edits the track as usual. Not the arranger, performance or
++// automation views. Each hold that changed a scene (AFFECT ENTIRE or a scene pad) is one step of the usual undo: BACK
++// undoes it, SHIFT + BACK redoes it.
++//
++// The focus scene is the A or B scene last pressed, wherever the fader is (as the Octatrack's SCENE A and SCENE B
++// buttons). A snapshot (SHIFT + AFFECT ENTIRE) on a setting a scene holds moves on top of the scene, so it is always
++// heard, and comes back off it. A transpose (master, oscillator, FM modulator) is not a setting a scene can hold, so
++// with a scene held its menu locks the pitch setting beside it instead, by as far as the menu was turned.
 +//   Tap a pad                      an A or B pad: makes it the focus. Any other: onto A (yellow) and the focus.
 +//   SHIFT + tap a pad              onto B (red) and the focus
-+//   Hold a pad + turn or edit      lock into that scene, whichever it is, scene mode on or not
++//   Hold a pad + turn or edit      lock into that scene, whichever it is
 +//   Hold a pad + push the knob     take that lock out
 +//   Hold a pad + a track's mute    lock that track silent in the scene: it fades out towards it
 +//   Hold a pad + tap another       copy the scene there
 +//   Hold a pad + SAVE/DELETE       clear the scene. Again brings it back
 +//   Hold an A or B pad + AFFECT ENTIRE   mute that end of the fader
++//   AFFECT ENTIRE + push a knob    take its lock out of the focus scene (SAVE/DELETE in a menu, for the setting there)
++// Let AFFECT ENTIRE go untouched and it does its usual job.
 +// The A and B pads show where the fader is: each brightens as the fader comes its way, full at its end. The focus
-+// pad flashes twice every second, wherever the fader is (white where it is dim, dark where it is bright). A gold
-+// knob's LEDs show the lock it is turning, even where the fader is too far off for it to be heard.
-+// In a clip, with scene mode on, hold AFFECT ENTIRE and push a gold knob to take its lock out of the focus scene, or
-+// hold it and press SAVE/DELETE in a menu for the setting on screen. Let AFFECT ENTIRE go untouched and it does its
-+// usual job.
++// pad flashes twice every second, wherever the fader is (white where it is dim, dark where it is bright). While a scene
++// is held a gold knob's LEDs show the lock it is turning, even where the fader is too far off for it to be heard.
 +//
 +// It is all saved in the song. Saving writes each held setting as the track has it, not as the fader has it now.
 +namespace deluge::scenes {
@@ -50211,6 +50383,7 @@ index 000000000..5d38b66a4
 +
 +	// Song view
 +	void toggleMode();
++
 +	/// AFFECT ENTIRE, before any view sees it: remembers what its press is about to flip
 +	void affectEntireButton(bool on);
 +	/// SONG pressed with AFFECT ENTIRE held: scene mode, on and off. True if that is what it was (song view or a
@@ -50231,6 +50404,13 @@ index 000000000..5d38b66a4
 +
 +	// Clip views. AFFECT ENTIRE pressed or released with scene mode on: true if its usual tap should happen now
 +	bool affectEntireInClip(bool on);
++	/// Song view, the same. Song view's AFFECT ENTIRE is on while it is held (the knobs reach the master FX), and goes
++	/// back to how it was unless this was a tap
++	bool affectEntireInSong(bool on);
++
++	// Undo
++	/// A scene's locks being put back as they were (BEFORE) or as they were made (AFTER), by undo or redo
++	void undoneOrRedone(Song* song);
 +
 +	// Gold knobs
 +	/// A turn before anything else looks at it: true if it was the fader
@@ -50239,10 +50419,10 @@ index 000000000..5d38b66a4
 +	bool knobTurned(ModelStackWithAutoParam* modelStack, int32_t whichModEncoder, int32_t offset);
 +	/// A push: true if it took a lock out
 +	bool knobPushed(int32_t whichModEncoder);
-+	/// Whether a turn or an edit just now would be locked into a scene: scene mode is on (song view or a clip), or a
-+	/// scene pad is held
++	/// Whether a turn or an edit just now would be locked into a scene: scene mode on, with AFFECT ENTIRE or a scene
++	/// pad held
 +	[[nodiscard]] bool arming() const;
-+	/// Whether a scene is being held just now: a scene pad in song view, AFFECT ENTIRE in a clip with scene mode on
++	/// Whether a scene is being held just now: a scene pad in song view, or AFFECT ENTIRE, with scene mode on
 +	[[nodiscard]] bool holding() const;
 +	/// With a scene armed: one knob turn on a setting the knob isn't itself pointed at (each row of a kit), locked
 +	/// without a word. False if no scene is armed
@@ -50294,8 +50474,8 @@ index 000000000..5d38b66a4
 +	[[nodiscard]] int32_t faderPos() const;
 +
 +	// From AutoParam
-+	/// Anything the user sets by another route (menu, shortcut pad, MIDI, Glass). With a scene pad held, or AFFECT
-+	/// ENTIRE in a clip, it is a lock into that scene. Otherwise, if a scene holds the setting, the new value is the
++	/// Anything the user sets by another route (menu, shortcut pad, MIDI, Glass). With a scene held (a scene pad, or
++	/// AFFECT ENTIRE), it is a lock into that scene. Otherwise, if a scene holds the setting, the new value is the
 +	/// track's own. Either way what should really be set is where the fader puts it: returns that
 +	int32_t userSetting(ModelStackWithAutoParam const* modelStack, int32_t newValue) {
 +		tookEdit_ = false;
@@ -50405,6 +50585,14 @@ index 000000000..5d38b66a4
 +	void redraw();
 +	void padDown(int32_t scene);
 +	void padUp();
++	void sayMode();
++	/// Undo: a scene is about to change. Remembers its locks as they are, once per hold
++	void beginEdit(int32_t scene);
++	/// Undo: the hold is over. If the scene changed, it goes into the undo history as one step
++	void commitEdit();
++	/// Every list of locks kept outside the song (clear's own undo, the undo history), for tracks that go or change
++	template <typename F>
++	void forEachKeptList(F&& f);
 +
 +	deluge::vector<Held> held_;
 +	deluge::vector<Lock> undo_; ///< The scene SAVE/DELETE last cleared
@@ -50423,7 +50611,11 @@ index 000000000..5d38b66a4
 +	bool busy_ = false;
 +	bool fileOpen_ = false;
 +	bool tookEdit_ = false;
-+	bool ledOpposite_ = false; ///< SONG's LED is in the short half of its pulse, the other way from usual
++	bool ledOpposite_ = false;           ///< SONG's LED is in the short half of its pulse, the other way from usual
++	bool songHoldKnown_ = false;         ///< Song view: an AFFECT ENTIRE hold is under way
++	bool songHoldBefore_ = false;        ///< Song view's AFFECT ENTIRE before that hold
++	int8_t pendingScene_ = kNoScene;     ///< Undo: the scene this hold is changing
++	deluge::vector<Lock> pendingBefore_; ///< Undo: its locks before the hold
 +	int32_t clipCount_ = 0;
 +};
 +
@@ -50431,7 +50623,7 @@ index 000000000..5d38b66a4
 +
 +} // namespace deluge::scenes
 diff --git a/src/deluge/gui/views/session_view.cpp b/src/deluge/gui/views/session_view.cpp
-index d571c07f2..b546e20d1 100644
+index d571c07f2..79ce7fd27 100644
 --- a/src/deluge/gui/views/session_view.cpp
 +++ b/src/deluge/gui/views/session_view.cpp
 @@ -35,11 +35,13 @@
@@ -50474,7 +50666,7 @@ index d571c07f2..b546e20d1 100644
  	// Clip-view button
  	if (b == CLIP_VIEW) {
  		bool isGridView = currentSong->sessionLayout == SessionLayoutType::SessionLayoutTypeGrid;
-@@ -400,9 +414,22 @@ moveAfterClipInstance:
+@@ -400,9 +414,31 @@ moveAfterClipInstance:
  
  	// Affect-entire button
  	else if (b == AFFECT_ENTIRE) {
@@ -50488,6 +50680,15 @@ index d571c07f2..b546e20d1 100644
 +			}
 +			deluge::scenes::scenes.muteHeldScene();
 +		}
++		// Scenes: with scene mode on, AFFECT ENTIRE held locks into the focus scene. Its own job waits for the release,
++		// and only happens if nothing else was touched
++		else if (deluge::scenes::scenes.isOn() && !Buttons::isShiftButtonPressed()
++		         && (currentUIMode == UI_MODE_NONE || !on)) {
++			if (inCardRoutine) {
++				return ActionResult::REMIND_ME_OUTSIDE_CARD_ROUTINE;
++			}
++			deluge::scenes::scenes.affectEntireInSong(on);
++		}
 +		else if (on && currentUIMode == UI_MODE_NONE) {
 +			// SHIFT + AFFECT ENTIRE: the whole song's snapshot
 +			if (Buttons::isShiftButtonPressed()) {
@@ -50500,7 +50701,7 @@ index d571c07f2..b546e20d1 100644
  		}
  	}
  
-@@ -634,7 +661,7 @@ doActualSimpleChange:
+@@ -634,7 +670,7 @@ doActualSimpleChange:
  							if (instrument->type != newOutputType) {
  								Instrument* newInstrument = currentSong->changeOutputType(instrument, newOutputType);
  								if (newInstrument) {
@@ -50509,7 +50710,7 @@ index d571c07f2..b546e20d1 100644
  									view.setActiveModControllableTimelineCounter(newInstrument->getActiveClip());
  								}
  							}
-@@ -705,6 +732,31 @@ ActionResult SessionView::padAction(int32_t xDisplay, int32_t yDisplay, int32_t
+@@ -705,6 +741,31 @@ ActionResult SessionView::padAction(int32_t xDisplay, int32_t yDisplay, int32_t
  		return ActionResult::DEALT_WITH;
  	}
  
@@ -50541,7 +50742,7 @@ index d571c07f2..b546e20d1 100644
  	if (currentSong->sessionLayout == SessionLayoutType::SessionLayoutTypeGrid) {
  		return gridHandlePads(xDisplay, yDisplay, on);
  	}
-@@ -1331,7 +1383,7 @@ void SessionView::commandChangeClipPreset(int8_t offset) {
+@@ -1331,7 +1392,7 @@ void SessionView::commandChangeClipPreset(int8_t offset) {
  		}
  		case SessionLayoutType::SessionLayoutTypeGrid: {
  			Output* oldOutput = clip->output;
@@ -50550,7 +50751,7 @@ index d571c07f2..b546e20d1 100644
  			if (oldOutput != newOutput) {
  				view.setActiveModControllableTimelineCounter(newOutput->getActiveClip());
  				requestRendering(this, 0xFFFFFFFF, 0xFFFFFFFF);
-@@ -1520,6 +1572,40 @@ ActionResult SessionView::verticalScrollOneSquare(int32_t direction) {
+@@ -1520,6 +1581,40 @@ ActionResult SessionView::verticalScrollOneSquare(int32_t direction) {
  	return ActionResult::DEALT_WITH;
  }
  
@@ -50591,7 +50792,7 @@ index d571c07f2..b546e20d1 100644
  bool SessionView::renderSidebar(uint32_t whichRows, RGB image[][kDisplayWidth + kSideBarWidth],
                                  uint8_t occupancyMask[][kDisplayWidth + kSideBarWidth]) {
  	if (!image) {
-@@ -1555,12 +1641,66 @@ void SessionView::drawStatusSquare(uint8_t yDisplay, RGB thisImage[]) {
+@@ -1555,12 +1650,66 @@ void SessionView::drawStatusSquare(uint8_t yDisplay, RGB thisImage[]) {
  	}
  	else {
  		thisColour = view.getClipMuteSquareColour(clip, thisColour);
@@ -50658,7 +50859,7 @@ index d571c07f2..b546e20d1 100644
  	Clip* clip = getClipOnScreen(yDisplay);
  
  	// If no Clip, black
-@@ -1580,6 +1720,9 @@ void SessionView::drawSectionSquare(uint8_t yDisplay, RGB thisImage[]) {
+@@ -1580,6 +1729,9 @@ void SessionView::drawSectionSquare(uint8_t yDisplay, RGB thisImage[]) {
  			    && view.learnedThing == &currentSong->sections[clip->section].launchMIDICommand) {
  				thisColour = thisColour.dim();
  			}
@@ -50668,7 +50869,7 @@ index d571c07f2..b546e20d1 100644
  		}
  	}
  }
-@@ -1587,34 +1730,41 @@ void SessionView::drawSectionSquare(uint8_t yDisplay, RGB thisImage[]) {
+@@ -1587,34 +1739,41 @@ void SessionView::drawSectionSquare(uint8_t yDisplay, RGB thisImage[]) {
  // Will now look in subfolders too if need be.
  Error setPresetOrNextUnlaunchedOne(InstrumentClip* clip, OutputType outputType, bool* instrumentAlreadyInSong,
                                     bool copyDrumsFromClip = true) {
@@ -50732,7 +50933,7 @@ index d571c07f2..b546e20d1 100644
  	}
  
  	if (display->haveOLED()) {
-@@ -2218,6 +2368,9 @@ void SessionView::graphicsRoutine() {
+@@ -2218,6 +2377,9 @@ void SessionView::graphicsRoutine() {
  	if (view.potentiallyRenderVUMeter(PadLEDs::image)) {
  		PadLEDs::sendOutSidebarColours();
  	}
@@ -50742,7 +50943,7 @@ index d571c07f2..b546e20d1 100644
  
  	if (display->haveOLED()) {
  		displayPotentialTempoChange(this);
-@@ -3288,7 +3441,12 @@ bool SessionView::gridRenderSidebar(uint32_t whichRows, RGB image[][kDisplayWidt
+@@ -3288,7 +3450,12 @@ bool SessionView::gridRenderSidebar(uint32_t whichRows, RGB image[][kDisplayWidt
  	// Section column
  	uint32_t sectionColumnIndex = kDisplayWidth;
  	for (int32_t y = (kGridHeight - 1); y >= 0; --y) {
@@ -50756,7 +50957,7 @@ index d571c07f2..b546e20d1 100644
  			view.renderMacros(sectionColumnIndex, y, selectedMacro, image, occupancyMask);
  		}
  		else {
-@@ -4886,10 +5044,11 @@ Output* SessionView::getOutputFromPad(int32_t x, int32_t y) {
+@@ -4886,10 +5053,11 @@ Output* SessionView::getOutputFromPad(int32_t x, int32_t y) {
  	if (currentSong->sessionLayout == SessionLayoutType::SessionLayoutTypeGrid) {
  		return gridTrackFromX(x, gridTrackCount());
  	}
@@ -60035,8 +60236,31 @@ index 000000000..6d4b39a0b
 +};
 +
 +} // namespace deluge::memory
+diff --git a/src/deluge/model/action/action.cpp b/src/deluge/model/action/action.cpp
+index f9fe6f588..7ecab2f63 100644
+--- a/src/deluge/model/action/action.cpp
++++ b/src/deluge/model/action/action.cpp
+@@ -54,7 +54,7 @@ Action::Action(ActionType newActionType) {
+ 	offset = 0;
+ }
+ 
+-EnumStringMap<ActionType, 28> actionTypeMap{
++EnumStringMap<ActionType, 29> actionTypeMap{
+     {{{ActionType::MISC, "misc"},
+       {ActionType::NOTE_EDIT, "note_edit"},
+       {ActionType::NOTE_TAIL_EXTEND, "note_tail_extend"},
+@@ -82,7 +82,8 @@ EnumStringMap<ActionType, 28> actionTypeMap{
+       {ActionType::EUCLIDEAN_NUM_EVENTS_EDIT, "euclidean_num_events_edit"},
+       {ActionType::NOTEROW_ROTATE, "noterow_rotate"},
+       {ActionType::NOTEROW_LENGTH_EDIT, "noterow_length_edit"},
+-      {ActionType::NOTEROW_HORIZONTAL_SHIFT, "noterow_horizontal_shift"}}}};
++      {ActionType::NOTEROW_HORIZONTAL_SHIFT, "noterow_horizontal_shift"},
++      {ActionType::SCENE_LOCKS, "scene_locks"}}}};
+ 
+ // Call this before the destructor!
+ void Action::prepareForDestruction(int32_t whichQueueActionIn, Song* song) {
 diff --git a/src/deluge/model/action/action.h b/src/deluge/model/action/action.h
-index e781b4179..e40c57ca3 100644
+index e781b4179..5f96074c0 100644
 --- a/src/deluge/model/action/action.h
 +++ b/src/deluge/model/action/action.h
 @@ -31,7 +31,7 @@ class AutoParam;
@@ -60048,7 +60272,19 @@ index e781b4179..e40c57ca3 100644
  class Instrument;
  class ClipInstance;
  class Song;
-@@ -125,7 +125,8 @@ public:
+@@ -72,9 +72,10 @@ enum class ActionType {
+ 	NOTEROW_ROTATE,
+ 	NOTEROW_LENGTH_EDIT,
+ 	NOTEROW_HORIZONTAL_SHIFT,
++	SCENE_LOCKS, ///< Bribeluge scenes: one AFFECT ENTIRE or scene pad hold's changes to a scene
+ };
+ 
+-extern EnumStringMap<ActionType, 28> actionTypeMap;
++extern EnumStringMap<ActionType, 29> actionTypeMap;
+ 
+ class Action {
+ public:
+@@ -125,7 +126,8 @@ public:
  
  	// bool inKeyboardView;
  
@@ -60059,10 +60295,22 @@ index e781b4179..e40c57ca3 100644
  	Clip* currentClip; // Watch out - this might get set to NULL
  
 diff --git a/src/deluge/model/action/action_logger.cpp b/src/deluge/model/action/action_logger.cpp
-index f08ff964a..0a9d15a65 100644
+index f08ff964a..2ebdbc4f2 100644
 --- a/src/deluge/model/action/action_logger.cpp
 +++ b/src/deluge/model/action/action_logger.cpp
-@@ -125,7 +125,7 @@ Action* ActionLogger::getNewAction(ActionType newActionType, ActionAddition addT
+@@ -94,9 +94,10 @@ Action* ActionLogger::getNewAction(ActionType newActionType, ActionAddition addT
+ 	// Exception for sound editor note editor UI which can edit notes on the grid
+ 	// Exception for sound editor note row editor UI which can edit note rows on the grid
+ 	// Exception for loadPatternUI which does edit note rows on the grid
++	// Exception for scenes: a hold can lock a setting from a menu, and that is one undo step like any other
+ 	if ((getCurrentUI() != getRootUI())
+ 	    && (!(getCurrentUI() == &soundEditor && (soundEditor.inNoteEditor() || soundEditor.inNoteRowEditor())))
+-	    && (getCurrentUI() != &loadPatternUI)) {
++	    && (getCurrentUI() != &loadPatternUI) && newActionType != ActionType::SCENE_LOCKS) {
+ 		return nullptr;
+ 	}
+ 
+@@ -125,7 +126,7 @@ Action* ActionLogger::getNewAction(ActionType newActionType, ActionAddition addT
  	// See if we can add to an existing action...
  	else if (addToExistingIfPossible != ActionAddition::NOT_ALLOWED && firstAction[BEFORE]
  	         && firstAction[BEFORE]->openForAdditions && firstAction[BEFORE]->type == newActionType
@@ -60071,7 +60319,7 @@ index f08ff964a..0a9d15a65 100644
  	         && (addToExistingIfPossible == ActionAddition::ALLOWED
  	             || firstAction[BEFORE]->creationTime == AudioEngine::audioSampleTimer)) {
  		newAction = firstAction[BEFORE];
-@@ -192,7 +192,7 @@ Action* ActionLogger::getNewAction(ActionType newActionType, ActionAddition addT
+@@ -192,7 +193,7 @@ Action* ActionLogger::getNewAction(ActionType newActionType, ActionAddition addT
  		// newAction->modKnobModeSongView = currentSong->modKnobMode;
  		newAction->affectEntireSongView = currentSong->affectEntire;
  
@@ -60080,7 +60328,7 @@ index f08ff964a..0a9d15a65 100644
  		newAction->currentClip = getCurrentClip();
  	}
  
-@@ -348,7 +348,7 @@ bool ActionLogger::revert(TimeType time, bool updateVisually, bool doNavigation)
+@@ -348,7 +349,7 @@ bool ActionLogger::revert(TimeType time, bool updateVisually, bool doNavigation)
  		Action* toRevert = firstAction[time];
  
  		// If we're in a UI mode, and reverting this Action would mean changing UI, we have to disallow that.
@@ -60089,7 +60337,7 @@ index f08ff964a..0a9d15a65 100644
  			return false;
  		}
  
-@@ -397,7 +397,7 @@ void ActionLogger::revertAction(Action* action, bool updateVisually, bool doNavi
+@@ -397,7 +398,7 @@ void ActionLogger::revertAction(Action* action, bool updateVisually, bool doNavi
  
  			// If user is in song view or arranger view, just stay in that UI.
  			if (getCurrentUI() == &arrangerView || getCurrentUI() == &sessionView) {
@@ -60098,7 +60346,7 @@ index f08ff964a..0a9d15a65 100644
  
  				// If in arranger view, don't go scrolling anywhere - that'd just visually confuse things
  				if (getCurrentUI() == &arrangerView) {
-@@ -408,7 +408,9 @@ void ActionLogger::revertAction(Action* action, bool updateVisually, bool doNavi
+@@ -408,7 +409,9 @@ void ActionLogger::revertAction(Action* action, bool updateVisually, bool doNavi
  
  		// We only want to display one animation
  
@@ -60109,7 +60357,7 @@ index f08ff964a..0a9d15a65 100644
  
  			// Switching between session / arranger
  			if (action->view == &sessionView && getCurrentUI() == &arrangerView) {
-@@ -643,6 +645,10 @@ currentClipSwitchedOver:
+@@ -643,6 +646,10 @@ currentClipSwitchedOver:
  		}
  		else {
  			getCurrentUI()->focusRegained();
@@ -60179,7 +60427,7 @@ index e1bc1eff7..429607eb1 100644
  		if (playbackHandler.recording == RecordingMode::OFF) {
  			finishLinearRecording(modelStack);
 diff --git a/src/deluge/model/clip/clip_minder.cpp b/src/deluge/model/clip/clip_minder.cpp
-index 0a87d46cb..c8b92d362 100644
+index 0a87d46cb..24470a160 100644
 --- a/src/deluge/model/clip/clip_minder.cpp
 +++ b/src/deluge/model/clip/clip_minder.cpp
 @@ -17,10 +17,30 @@
@@ -60203,7 +60451,7 @@ index 0a87d46cb..c8b92d362 100644
 +		deluge::affect_all::affectAll.shiftAffectEntirePressed(getCurrentClip());
 +		return ActionResult::DEALT_WITH;
 +	}
-+	// Scenes: in an audio clip AFFECT ENTIRE has no job of its own, so with scene mode on it only arms the lock
++	// Scenes: in an audio clip AFFECT ENTIRE has no job of its own, so with scene mode on it only holds the scene
 +	if (b == deluge::hid::button::AFFECT_ENTIRE && deluge::scenes::scenes.isOn() && !Buttons::isShiftButtonPressed()
 +	    && (currentUIMode == UI_MODE_NONE || !on) && getCurrentClip() != nullptr
 +	    && getCurrentClip()->type == ClipType::AUDIO) {
@@ -60819,7 +61067,7 @@ index b6e15e334..9ce685523 100644
  	int8_t backedUpInstrumentSlot[4]{};
  	int8_t backedUpInstrumentSubSlot[4]{};
 diff --git a/src/deluge/model/clip/instrument_clip_minder.cpp b/src/deluge/model/clip/instrument_clip_minder.cpp
-index 88800a61b..8a50d4554 100644
+index 88800a61b..04715eba7 100644
 --- a/src/deluge/model/clip/instrument_clip_minder.cpp
 +++ b/src/deluge/model/clip/instrument_clip_minder.cpp
 @@ -17,6 +17,7 @@
@@ -60865,7 +61113,7 @@ index 88800a61b..8a50d4554 100644
  		view.navigateThroughPresetsForInstrumentClip(offset, modelStack);
  	}
  }
-@@ -441,11 +453,25 @@ ActionResult InstrumentClipMinder::buttonAction(deluge::hid::Button b, bool on,
+@@ -441,11 +453,26 @@ ActionResult InstrumentClipMinder::buttonAction(deluge::hid::Button b, bool on,
  
  	// Affect-entire
  	else if (b == AFFECT_ENTIRE) {
@@ -60875,8 +61123,9 @@ index 88800a61b..8a50d4554 100644
 -				getCurrentInstrumentClip()->affectEntire = !getCurrentInstrumentClip()->affectEntire;
 -				view.setActiveModControllableTimelineCounter(getCurrentInstrumentClip());
 +		bool tapped = on && currentUIMode == UI_MODE_NONE;
-+		// Scenes: with scene mode on, AFFECT ENTIRE held is the focus scene held by hand (push a gold knob to take
-+		// its lock out). Its own job waits for the release, and only happens if nothing else was touched
++		// Scenes: with scene mode on, AFFECT ENTIRE held is the focus scene held by hand, and locks into it (push a
++		// gold knob to take its lock out). Its own job waits for the release, and only happens if nothing else was
++		// touched
 +		if (deluge::scenes::scenes.isOn() && !Buttons::isShiftButtonPressed()
 +		    && (currentUIMode == UI_MODE_NONE || !on)) {
 +			tapped = deluge::scenes::scenes.affectEntireInClip(on) && currentUIMode == UI_MODE_NONE;
@@ -67373,7 +67622,7 @@ index acb15e4dc..60b18d181 100644
  			arp_note->noteCodeOnPostArp[0] = noteCode;
  			arp_note->noteStatus[0] = ArpNoteStatus::PENDING;
 diff --git a/src/deluge/modulation/automation/auto_param.cpp b/src/deluge/modulation/automation/auto_param.cpp
-index 927764a46..865187b23 100644
+index 927764a46..50cef8f44 100644
 --- a/src/deluge/modulation/automation/auto_param.cpp
 +++ b/src/deluge/modulation/automation/auto_param.cpp
 @@ -18,7 +18,10 @@
@@ -67401,7 +67650,18 @@ index 927764a46..865187b23 100644
  	bool isPlaying =
  	    (playbackHandler.isEitherClockActive() && !playbackHandler.ticksLeftInCountIn
  	     && (!modelStack->timelineCounterIsSet() || modelStack->getTimelineCounter()->isPlayingAutomationNow()));
-@@ -299,6 +309,11 @@ skipThat: {}
+@@ -290,8 +300,9 @@ skipThat: {}
+ 	}
+ 
+ 	// If still unautomated (or not currently playing), record value change
++	// Not an edit scenes took: a lock is its own undo step, and a setting a scene holds sounds where the fader puts it
+ 	if (!nodes.getNumElements() || !isPlaying) {
+-		if (value != currentValue) {
++		if (value != currentValue && !deluge::scenes::scenes.tookEdit()) {
+ 			actionLogger.recordUnautomatedParamChange(modelStack);
+ 		}
+ 	}
+@@ -299,6 +310,11 @@ skipThat: {}
  getOut:
  	currentValue = value;
  	bool automatedNow = isAutomated();
@@ -67413,7 +67673,7 @@ index 927764a46..865187b23 100644
  	modelStack->paramCollection->notifyParamModifiedInSomeWay(modelStack, oldValue, automationChanged, automatedBefore,
  	                                                          automatedNow);
  }
-@@ -436,6 +451,11 @@ int32_t AutoParam::processCurrentPos(ModelStackWithAutoParam const* modelStack,
+@@ -436,6 +452,11 @@ int32_t AutoParam::processCurrentPos(ModelStackWithAutoParam const* modelStack,
  		return howFarUntilThisNode;
  	}
  
@@ -67425,7 +67685,7 @@ index 927764a46..865187b23 100644
  	int32_t valueJustReached = nodeJustReached->value;
  	bool noNeedToJumpToValue = nodeJustReached->interpolated && mayInterpolate;
  
-@@ -1534,7 +1554,7 @@ returnLeftNodeValue:
+@@ -1534,7 +1555,7 @@ returnLeftNodeValue:
  
  // Returns whether a change was made to currentValue
  bool AutoParam::grabValueFromPos(uint32_t pos, ModelStackWithAutoParam const* modelStack) {
@@ -67434,7 +67694,7 @@ index 927764a46..865187b23 100644
  		return false;
  	}
  
-@@ -1547,7 +1567,8 @@ void AutoParam::setPlayPos(uint32_t pos, ModelStackWithAutoParam const* modelSta
+@@ -1547,7 +1568,8 @@ void AutoParam::setPlayPos(uint32_t pos, ModelStackWithAutoParam const* modelSta
  
  	resetInterpolationIncrement(); // We may calculate this, below
  	renewedOverridingAtTime = 0;
@@ -67444,7 +67704,7 @@ index 927764a46..865187b23 100644
  		int32_t oldValue = currentValue;
  		currentValue = getValueAtPos(pos, modelStack, reversed);
  
-@@ -2007,7 +2028,12 @@ void AutoParam::writeToFile(Serializer& writer, bool writeAutomation, int32_t* v
+@@ -2007,7 +2029,12 @@ void AutoParam::writeToFile(Serializer& writer, bool writeAutomation, int32_t* v
  
  	writer.write("0x");
  
@@ -74828,10 +75088,10 @@ index 714e25fcf..e4ebd54bb 100644
  In the main menu of the Deluge (accessed by pressing both "SHIFT" + the "SELECT" encoder) there is
 diff --git a/website/src/content/docs/features/drum_synth.mdx b/website/src/content/docs/features/drum_synth.mdx
 new file mode 100644
-index 000000000..facea4f49
+index 000000000..8a22579d1
 --- /dev/null
 +++ b/website/src/content/docs/features/drum_synth.mdx
-@@ -0,0 +1,607 @@
+@@ -0,0 +1,610 @@
 +---
 +title: Drum Synth
 +---
@@ -74899,7 +75159,7 @@ index 000000000..facea4f49
 +- **SHIFT + AFFECT ENTIRE** in song view while a clip's snapshot is on widens it to the whole song: nothing goes back until the song's snapshot does. Taking a snapshot in another clip puts the first one back straight away.
 +- MIDI and CV tracks go back by sending the old values again, for the controls that were touched only.
 +- Settings that are choices (waves, modes, filter type) and transpose are not part of the snapshot. In a kit, patch cable amounts stay on the one row.
-+- With [scene mode](#scenes) on, a snapshot comes first: while it is on the knobs are the snapshot's, nothing is locked into a scene, and what it moves is heard on top of the scenes and comes back off them.
++- With [scene mode](#scenes) on, a snapshot comes first: while it is on the knobs are the snapshot's (unless **AFFECT ENTIRE** is held to lock into a scene), and what it moves is heard on top of the scenes and comes back off them.
 +- One snapshot at a time, held in memory only. Saving while it is on saves the values from before it, and loading another song drops it.
 +
 +## Scenes
@@ -74912,7 +75172,10 @@ index 000000000..facea4f49
 +
 +**Scene mode:** hold **AFFECT ENTIRE** and press **SONG**, in song view or in a clip (**SCEN** / **OFF**). **SONG** pulses in every view while it is on. In song view the audition column becomes the eight scene pads and the top gold knob is the fader.
 +
-+Scene mode on is armed: whatever you change, in song view or in a clip, is locked into the **focus scene** and the track itself stays as it was. A gold knob, a menu, a shortcut pad's setting, a learned MIDI knob, Glass. The focus scene is the A or B scene you pressed last, wherever the fader is. Scene mode off: everything edits the track as usual, and the scenes keep sounding.
++With scene mode on the fader blends the scenes, and nothing is written into a scene unless you hold it by hand. **Hold AFFECT ENTIRE** and whatever you change, in song view (the song's master FX) or in a clip, is locked into the **focus scene** and the track itself stays as it was. A gold knob, a menu, a shortcut pad's setting, a learned MIDI knob, Glass. Let go and everything edits the track as usual, so scene mode can stay on while you play. The focus scene is the A or B scene you pressed last, wherever the fader is. Scene mode off: the scenes keep sounding, and no gesture touches them.
++
++- In a kit, the lock goes where the knobs already point: hold **AFFECT ENTIRE** with a row selected and it locks that row, with the kit's **AFFECT ENTIRE** on it locks the kit FX. A quick tap with nothing turned still does **AFFECT ENTIRE**'s usual job.
++- **Undo:** each hold that changed a scene (**AFFECT ENTIRE** or a scene pad) is one step. **BACK** undoes it, **SHIFT + BACK** redoes it.
 +
 +| In song view, scene mode on | |
 +|---|---|
@@ -74928,9 +75191,9 @@ index 000000000..facea4f49
 +
 +- The A and B pads show where the fader is: each brightens as the fader comes its way, full at its end. The focus pad flashes twice every second. Scenes with locks that aren't on the fader pulse blue, empty ones sit dim.
 +- A gold knob's LEDs show the lock it is turning, even where the fader is too far off for it to be heard.
-+- **In a clip,** with scene mode on, hold **AFFECT ENTIRE** and push a gold knob to take its lock out of the focus scene, or hold it and press **SAVE/DELETE** in a menu for the setting on screen.
-+- **Transpose** (master, oscillator and FM modulator) locks too: with a scene armed the menu sets that scene's pitch, up to 48 semitones either side, and the sound's own transpose stays as it is.
-+- Not locked: the arranger, performance view and the automation editor, the stutter knob, MPE, and a knob turned while a step is held (a parameter lock, as ever). Choices (waves, modes, types) can't be locked and still change the track.
++- Hold **AFFECT ENTIRE** and push a gold knob to take its lock out of the focus scene, or hold it and press **SAVE/DELETE** in a menu for the setting on screen.
++- **Transpose** (master, oscillator and FM modulator) locks too: with a scene held the menu sets that scene's pitch, up to 48 semitones either side, and the sound's own transpose stays as it is.
++- Not locked: the arranger, performance view and the automation editor, MPE, and a knob turned while a step is held (a parameter lock, as ever). Choices (waves, modes, types) can't be locked and still change the track.
 +- A scene holds up to 128 locks (**FULL**).
 +- Saved in the song. Saving writes each held setting as the track has it, not as the fader has it now. Other firmware ignores the scenes.
 +
