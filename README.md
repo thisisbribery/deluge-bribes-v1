@@ -10,7 +10,7 @@ I build Bribeluge for those who want more wonk, more destruction options, more s
 
 **Built on the community firmware:** Bribeluge is a set of additions. The firmware underneath is the work of Rohan Hill and Synthstrom Audible, who made the Deluge and open sourced its firmware, and of the volunteers who have built the [Deluge Community Firmware](https://delugecommunity.com/) since. Anything Bribeluge does that isn't in the numbered list below is theirs, not mine: see the community firmware's own [feature list](https://github.com/SynthstromAudible/DelugeFirmware/blob/v1.3.0/docs/community_features.md). More in [Design and credit](#design-and-credit).
 
-**Source code (GPL-3.0):** the complete source, with the community firmware's full history and contributors, is at [thisisbribery/DelugeFirmware](https://github.com/thisisbribery/DelugeFirmware), a fork of the community firmware. This release is tag [`bribes-v1.66.1`](https://github.com/thisisbribery/DelugeFirmware/tree/bribes-v1.66.1), the exact commit the bin was built from, and a full source download on the [v1.66 release](https://github.com/thisisbribery/deluge-bribes-v1/releases/tag/v1.66). See [Source code](#source-code).
+**Source code (GPL-3.0):** the complete source, with the community firmware's full history and contributors, is at [thisisbribery/DelugeFirmware](https://github.com/thisisbribery/DelugeFirmware), a fork of the community firmware. This release is tag [`bribes-v1.66.1`](https://github.com/thisisbribery/DelugeFirmware/tree/bribes-v1.66.1), the exact commit the bin was built from, and a full source download on the [v1.66.1 release](https://github.com/thisisbribery/deluge-bribes-v1/releases/tag/v1.66.1). See [Source code](#source-code).
 
 What Bribeluge adds:
 
