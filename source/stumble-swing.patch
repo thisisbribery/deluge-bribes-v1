@@ -4889,10 +4889,10 @@ index 000000000..54b93a1fe
 +} // namespace deluge::dsp::drum_synth::broog
 diff --git a/src/deluge/dsp/drum_synth/brophet.cpp b/src/deluge/dsp/drum_synth/brophet.cpp
 new file mode 100644
-index 000000000..92c11751c
+index 000000000..077e4976b
 --- /dev/null
 +++ b/src/deluge/dsp/drum_synth/brophet.cpp
-@@ -0,0 +1,556 @@
+@@ -0,0 +1,758 @@
 +/*
 + * BROPHET: the voice of Pro-54, Cmajor's port of Native Instruments' Pro-53, as a Deluge synth engine.
 + *
@@ -4978,6 +4978,40 @@ index 000000000..92c11751c
 +	return (std::bit_cast<uint32_t>(x) << 1) != 0u;
 +}
 +
++/// mixDc() with its clamps and tests done without float compares (each waits on the FPU's flags on the A9)
++[[gnu::always_inline]] inline float mixDcNoFlags(const Settings& s) {
++	const float pulseA = s.oscillatorA_PulseActive ? -s.mixerOscillatorA * fastClamp(s.pwA, -1.f, 1.f) : 0.f;
++	const float pulseB = nonZero(s.oscillatorB_PulseA) ? 0.5f + 0.5f * fastClamp(s.pwB, -1.f, 1.f) : 0.f;
++	return (pulseA + s.mixerOscillatorB * (s.oscillatorB_SawA - pulseB)) * (1.f - 0.171f);
++}
++
++/// x > 0 as an integer test, for x not negative zero or NaN
++[[gnu::always_inline]] inline bool positive(float x) {
++	return std::bit_cast<int32_t>(x) > 0;
++}
++
++/// Phases (a cycle 2^32) as Pro-54's -1 to 1, four at a time (as phaseF)
++[[gnu::always_inline]] inline float32x4_t phaseF4(uint32x4_t p) {
++	return vcvtq_n_f32_s32(vreinterpretq_s32_u32(p), 31);
++}
++/// Pro-54's -1 to 1 as phases, four at a time (as phaseI)
++[[gnu::always_inline]] inline uint32x4_t phaseI4(float32x4_t ph) {
++	const float32x4_t c = vminq_f32(vmaxq_f32(ph, vdupq_n_f32(-1.f)), vdupq_n_f32(0.99999994f));
++	return vreinterpretq_u32_s32(vcvtq_n_s32_f32(c, 31));
++}
++/// within() four at a time: all ones where 0 < d < inc (incMinus1 = inc - 1)
++[[gnu::always_inline]] inline uint32x4_t within4(uint32x4_t d, uint32x4_t incMinus1) {
++	return vcltq_u32(vsubq_u32(d, vdupq_n_u32(1u)), incMinus1);
++}
++/// +1 where a >= b (as signed phases), else -1: kSignF[notBelow(a, b)] four at a time
++[[gnu::always_inline]] inline float32x4_t sign4(uint32x4_t a, uint32x4_t b) {
++	return vbslq_f32(vcgeq_s32(vreinterpretq_s32_u32(a), vreinterpretq_s32_u32(b)), vdupq_n_f32(1.f),
++	                 vdupq_n_f32(-1.f));
++}
++/// {x, 0, 0, 0}
++[[gnu::always_inline]] inline float32x4_t first(float x) {
++	return vsetq_lane_f32(x, vdupq_n_f32(0.f), 0);
++}
 +} // namespace
 +
 +void trigger(Voice& v, float analog, uint32_t seed) {
@@ -5005,15 +5039,27 @@ index 000000000..92c11751c
 +	return (pulseA + s.mixerOscillatorB * (s.oscillatorB_SawA - pulseB)) * (1.f - 0.171f);
 +}
 +
-+void render(Voice& voice, const Settings& settings, uint32_t baseIncrement, float env, float* out, int32_t n) {
-+	// Work on a copy: out is floats too, so writing it could (as far as the compiler knows) change the voice, which
-+	// would make it reload and store every phase and anti-aliasing term each sample. A local stays in registers.
-+	Voice v = voice;
++Pitch pitchFor(const Voice& v, const Settings& settings, uint32_t baseIncrement) {
 +	// Osc A at the Deluge's pitch, osc B against it (or against middle C off the keys); a cycle is 2 here
 +	const float baseA = static_cast<float>(baseIncrement) * (1.f / 2147483648.f);
 +	const float baseB = (settings.keysB ? static_cast<float>(baseIncrement) : kMiddleCIncrement) * (1.f / 2147483648.f);
-+	v.oscillatorA_F = baseA * exp2f(v.driftA * (1.f / 12.f));
-+	v.oscillatorB_F = baseB * exp2f((settings.semitonesB + v.driftB) * (1.f / 12.f));
++	return {baseA * exp2f(v.driftA * (1.f / 12.f)), baseB * exp2f((settings.semitonesB + v.driftB) * (1.f / 12.f))};
++}
++
++// The per sample code (step1 below) is v1.63's, unchanged. Runs of four samples in which no oscillator edge falls (no
++// wrap, pulse edge, triangle bottom or sync, osc A running) go four at a time in NEON lanes instead: the same
++// arithmetic in the same order in each lane, so the output is the same to the bit. The four are worked out first and
++// then tested: on an edge they are thrown away and run one at a time. On the A9 each sample of the per sample code is
++// one long chain (osc B, poly mod, osc A's pulse width back to an integer, its sign, the mixer); four lanes share one
++// chain. No loop unswitching: GCC would copy the loops once per setting (29 KB of code); the settings are tested per
++// four.
++[[gnu::noinline, gnu::hot, gnu::optimize("no-unswitch-loops")]] void
++render(Voice& voice, const Settings& settings, Pitch pitch, float env, float* out, int32_t n) {
++	// Work on a copy: out is floats too, so writing it could (as far as the compiler knows) change the voice, which
++	// would make it reload and store every phase and anti-aliasing term each sample. A local stays in registers.
++	Voice v = voice;
++	v.oscillatorA_F = pitch.a;
++	v.oscillatorB_F = pitch.b;
 +
 +	// The mixer levels and pulse widths ramp across the buffer, as Pro-54 smooths its knobs
 +	const float sawA = settings.mixerOscillatorA * settings.sawActiveA;
@@ -5032,7 +5078,7 @@ index 000000000..92c11751c
 +	const float dPwA = (settings.pwA - v.pwA) * step;
 +	// The saws' anti-aliasing lands each wrap a sample late, which leaves a DC of their phase step: taken out too
 +	const float dc =
-+	    mixDc(settings)
++	    mixDcNoFlags(settings)
 +	    + (1.f - 0.171f)
 +	          * (sawA * v.oscillatorA_F + settings.mixerOscillatorB * settings.oscillatorB_SawA * v.oscillatorB_F);
 +
@@ -5056,14 +5102,14 @@ index 000000000..92c11751c
 +
 +	// Osc B: its frequency holds for the buffer. It runs when heard, when it poly mods osc A or when osc A syncs to it;
 +	// otherwise its phase just moves on.
-+	const float fB = std::max(v.oscillatorB_F, 0.f);
-+	const bool bStopped = fB >= 1.f;
++	const float fB = fastMax(v.oscillatorB_F, 0.f);
++	const bool bStopped = std::bit_cast<int32_t>(fB) >= std::bit_cast<int32_t>(1.f); // fB >= 1 (fB is 0 or more)
 +	const bool runB =
 +	    !bStopped
 +	    && (syncOn || nonZero(polymodB)
 +	        || ((nonZero(v.mixB) || nonZero(settings.mixerOscillatorB)) && (nonZero(sawB) || triB || pulseB)));
 +	const uint32_t incB = bStopped ? 0u : stepI(fB);
-+	const float rcpB = (fB > 0.f) ? 1.f / fB : 0.f; // one divide here, not one per pulse edge
++	const float rcpB = positive(fB) ? 1.f / fB : 0.f; // one divide here, not one per pulse edge
 +	// Osc B's pulse width as a phase, ramped (the knob is -1 to 1 already)
 +	const uint32_t pwBFrom = phaseI(v.pwB);
 +	const int32_t dPwB = static_cast<int32_t>(
@@ -5075,7 +5121,7 @@ index 000000000..92c11751c
 +	const bool pwPerSample = pulseA && ((nonZero(pwPm) && nonZero(polymodB)) || nonZero(dPwA));
 +	const float fAHeld = fastMax(v.oscillatorA_F * (1.0f + fmPm * polymodEnv), 0.0f);
 +	const uint32_t incAHeld = stepI(fAHeld);
-+	const float rcpAHeld = (fAHeld > 0.f) ? 1.f / fAHeld : 0.f;
++	const float rcpAHeld = positive(fAHeld) ? 1.f / fAHeld : 0.f;
 +	const uint32_t pwAHeld = phaseI(pwA + pwPm * polymodEnv);
 +
 +	uint32_t pA = v.phaseA, pB = v.phaseB, pwBI = pwBFrom;
@@ -5089,7 +5135,8 @@ index 000000000..92c11751c
 +		sawAA2B = pulseAA2B = 0.f;
 +	}
 +
-+	for (int32_t i = 0; i < n; i++) {
++	// One sample, as v1.63's loop
++	auto step1 = [&](int32_t i) __attribute__((always_inline)) {
 +		mixA += dMixA;
 +		sawLevelA += dSawA;
 +		mixerB += dMixB;
@@ -5430,6 +5477,161 @@ index 000000000..92c11751c
 +			y += mixerNoise * (-0.5f + static_cast<float>(noise & 1u));
 +		}
 +		out[i] = y;
++	};
++
++	// Four at a time, unless osc A is held stopped (its frequency at or above the sample rate's half). Four samples
++	// with an edge, and the last few of the buffer, go one at a time (step1).
++	const bool quad = fmPerSample || incAHeld < 0x80000000u;
++	const bool ramps = nonZero(dMixA) || nonZero(dSawA) || nonZero(dMixB) || nonZero(dPwA);
++	// A level held at zero is left out: its term would only add a zero (x + 0 is x)
++	const bool sawAHeard = ramps || nonZero(sawLevelA);
++	const bool mixBHeard = ramps || nonZero(mixerB);
++	const uint32x4_t k1234 = {1u, 2u, 3u, 4u};
++	const uint32x4_t incB4 = vmulq_n_u32(k1234, incB);
++	const uint32x4_t incA4 = vmulq_n_u32(k1234, incAHeld);
++	const uint32x4_t dPwB4 = vmulq_n_u32(k1234, static_cast<uint32_t>(dPwB));
++	const float halfFB = 0.5f * fB;
++	int32_t i = 0;
++	while (true) {
++		if (quad && i + 4 <= n) {
++			// Into the lanes: what the last sample left (an anti-aliasing term lands on the first sample only)
++			float32x4_t aaSawA = first(sawAA2A), aaPulseA = first(pulseAA2A);
++			float32x4_t aaSawB = first(sawAA2B), aaPulseB = first(pulseAA2B);
++			float32x4_t eqPrev = vdupq_n_f32(eqLast); // lane 3: the sample before
++			uint32x4_t pAPrev = vdupq_n_u32(pA);      // lane 3: osc A's phase
++			uint32x4_t pBPrev = vdupq_n_u32(pB);      // lane 3: osc B's phase
++			float32x4_t mixA4 = vdupq_n_f32(mixA), sawLevel4 = vdupq_n_f32(sawLevelA);
++			float32x4_t mixB4 = vdupq_n_f32(mixerB), pwA4 = vdupq_n_f32(pwA);
++			bool moved = false;
++			do {
++				float mixAN = mixA, sawLevelAN = sawLevelA, mixerBN = mixerB, pwAN = pwA;
++				if (ramps) {
++					// Four sums in a row, as the per sample code
++					const float a1 = mixA + dMixA, a2 = a1 + dMixA, a3 = a2 + dMixA, a4 = a3 + dMixA;
++					const float s1 = sawLevelA + dSawA, s2 = s1 + dSawA, s3 = s2 + dSawA, s4 = s3 + dSawA;
++					const float b1 = mixerB + dMixB, b2 = b1 + dMixB, b3 = b2 + dMixB, b4 = b3 + dMixB;
++					const float w1 = pwA + dPwA, w2 = w1 + dPwA, w3 = w2 + dPwA, w4 = w3 + dPwA;
++					mixA4 = float32x4_t{a1, a2, a3, a4};
++					sawLevel4 = float32x4_t{s1, s2, s3, s4};
++					mixB4 = float32x4_t{b1, b2, b3, b4};
++					pwA4 = float32x4_t{w1, w2, w3, w4};
++					mixAN = a4, sawLevelAN = s4, mixerBN = b4, pwAN = w4;
++				}
++
++				// Oscillator B
++				const float32x4_t zero = vdupq_n_f32(0.f);
++				float32x4_t oscBSaw = zero, oscBPulse = zero, oscBTri = zero;
++				uint32x4_t edge = vdupq_n_u32(0u);
++				uint32x4_t pB4 = pBPrev;
++				if (runB) {
++					pB4 = vaddq_u32(vdupq_lane_u32(vget_high_u32(pBPrev), 1), incB4);
++					edge = vcltq_s32(vreinterpretq_s32_u32(pB4), vreinterpretq_s32_u32(vextq_u32(pBPrev, pB4, 3)));
++					const uint32x4_t incBm1 = vdupq_n_u32(incB - 1u);
++					const float32x4_t ph = phaseF4(pB4);
++					oscBSaw = vmulq_n_f32(vaddq_f32(vaddq_f32(ph, aaSawB), vdupq_n_f32(1.f)), sawB);
++					if (pulseB) {
++						const uint32x4_t pw = vaddq_u32(vdupq_n_u32(pwBI), dPwB4);
++						edge = vorrq_u32(edge, within4(vsubq_u32(pB4, pw), incBm1));
++						const float32x4_t yPulse = vaddq_f32(sign4(pB4, pw), aaPulseB);
++						oscBPulse = vsubq_f32(vdupq_n_f32(0.5f), vmulq_n_f32(yPulse, 0.5f));
++					}
++					if (triB) {
++						edge = vorrq_u32(edge, within4(pB4, incBm1));
++						const float32x4_t phSign = sign4(pB4, vdupq_n_u32(0u));
++						oscBTri = vaddq_f32(vdupq_n_f32(0.5f), vmulq_f32(phSign, vsubq_f32(vdupq_n_f32(halfFB), ph)));
++					}
++				}
++
++				// Poly Mod
++				const float32x4_t pulseTri = vaddq_f32(oscBPulse, oscBTri);
++				const float32x4_t polyMod =
++				    vaddq_f32(vmulq_n_f32(vaddq_f32(oscBSaw, pulseTri), polymodB), vdupq_n_f32(polymodEnv));
++
++				// Oscillator A
++				uint32x4_t incA, pA4;
++				if (fmPerSample) {
++					const float32x4_t f = vmaxq_f32(
++					    vmulq_n_f32(vaddq_f32(vdupq_n_f32(1.f), vmulq_n_f32(polyMod, fmPm)), v.oscillatorA_F), zero);
++					incA = vmaxq_u32(vcvtq_n_u32_f32(vminq_f32(vmaxq_f32(f, zero), vdupq_n_f32(1.5f)), 31),
++					                 vdupq_n_u32(1u));
++					edge = vorrq_u32(edge, vcgeq_u32(incA, vdupq_n_u32(0x80000000u))); // stopped
++					uint32x4_t sum = vaddq_u32(incA, vextq_u32(vdupq_n_u32(0u), incA, 3));
++					sum = vaddq_u32(sum, vextq_u32(vdupq_n_u32(0u), sum, 2));
++					pA4 = vaddq_u32(vdupq_lane_u32(vget_high_u32(pAPrev), 1), sum);
++				}
++				else {
++					incA = vdupq_n_u32(incAHeld);
++					pA4 = vaddq_u32(vdupq_lane_u32(vget_high_u32(pAPrev), 1), incA4);
++				}
++				edge = vorrq_u32(
++				    edge, vcltq_s32(vreinterpretq_s32_u32(pA4), vreinterpretq_s32_u32(vextq_u32(pAPrev, pA4, 3))));
++				float32x4_t eqIn = zero;
++				if (pulseA) {
++					const uint32x4_t pw =
++					    pwPerSample ? phaseI4(vaddq_f32(pwA4, vmulq_n_f32(polyMod, pwPm))) : vdupq_n_u32(pwAHeld);
++					edge = vorrq_u32(edge, within4(vsubq_u32(pA4, pw), vsubq_u32(incA, vdupq_n_u32(1u))));
++					eqIn = vmulq_f32(mixA4, vaddq_f32(sign4(pA4, pw), aaPulseA));
++				}
++				if (sawAHeard) {
++					eqIn = vaddq_f32(eqIn, vmulq_f32(sawLevel4, vaddq_f32(phaseF4(pA4), aaSawA)));
++				}
++
++				// EQ, noise
++				if (mixBHeard) {
++					eqIn = vaddq_f32(eqIn, vmulq_f32(mixB4, vsubq_f32(oscBSaw, pulseTri)));
++				}
++				float32x4_t y =
++				    vsubq_f32(vaddq_f32(eqIn, vmulq_n_f32(vextq_f32(eqPrev, eqIn, 3), -0.171f)), vdupq_n_f32(dc));
++				if (noiseOn) {
++					// After k steps of the shift register its bottom bit is bit k of where it started (k < 32)
++					const int32x4_t shifts = {-1, -2, -3, -4};
++					const uint32x4_t bits = vandq_u32(vshlq_u32(vdupq_n_u32(noise), shifts), vdupq_n_u32(1u));
++					y = vaddq_f32(y, vmulq_n_f32(vaddq_f32(vdupq_n_f32(-0.5f), vcvtq_f32_u32(bits)), mixerNoise));
++				}
++				vst1q_f32(out + i, y);
++
++				const uint32x2_t e = vorr_u32(vget_low_u32(edge), vget_high_u32(edge));
++				if (vget_lane_u32(vpmax_u32(e, e), 0) != 0u) [[unlikely]] {
++					break; // an edge (or osc A stopped): these four go one at a time
++				}
++				// On to the next four: what these leave
++				moved = true;
++				pAPrev = pA4;
++				pBPrev = pB4;
++				eqPrev = eqIn;
++				aaSawA = aaPulseA = aaSawB = aaPulseB = zero;
++				if (runB) {
++					pwBI += 4u * static_cast<uint32_t>(dPwB);
++				}
++				if (noiseOn) {
++					noise = nextNoise(nextNoise(nextNoise(nextNoise(noise))));
++				}
++				mixA = mixAN, sawLevelA = sawLevelAN, mixerB = mixerBN, pwA = pwAN;
++				i += 4;
++			} while (i + 4 <= n);
++			// Out of the lanes
++			if (moved) {
++				pA = vgetq_lane_u32(pAPrev, 3);
++				pB = vgetq_lane_u32(pBPrev, 3);
++				eqLast = vgetq_lane_f32(eqPrev, 3);
++				sawAA2A = 0.f;
++				if (pulseA) {
++					pulseAA2A = 0.f;
++				}
++				if (runB) {
++					sawAA2B = 0.f;
++					if (pulseB) {
++						pulseAA2B = 0.f;
++					}
++				}
++			}
++		}
++		if (i >= n) {
++			break;
++		}
++		for (const int32_t stop = std::min(i + 4, n); i < stop; i++) {
++			step1(i);
++		}
 +	}
 +
 +	v.phaseA = pA;
@@ -5451,10 +5653,10 @@ index 000000000..92c11751c
 +} // namespace deluge::dsp::drum_synth::brophet
 diff --git a/src/deluge/dsp/drum_synth/brophet.h b/src/deluge/dsp/drum_synth/brophet.h
 new file mode 100644
-index 000000000..becdd0d8d
+index 000000000..af694d01e
 --- /dev/null
 +++ b/src/deluge/dsp/drum_synth/brophet.h
-@@ -0,0 +1,70 @@
+@@ -0,0 +1,79 @@
 +/*
 + * BROPHET: the voice of Pro-54, Cmajor's port of Native Instruments' Pro-53, as a Deluge synth engine.
 + *
@@ -5517,9 +5719,18 @@ index 000000000..becdd0d8d
 +/// A new note: fresh drift (analog, 0 to 1, as Pro-53's knob), random phases. seed varies per note.
 +void trigger(Voice& v, float analog, uint32_t seed);
 +
-+/// Render n samples into out (overwriting), in Pro-54's units (a full saw is 1). baseIncrement is the Deluge's pitch
-+/// for osc A, a cycle being 2^32. env is the poly mod envelope (the Deluge's envelope 2), 0 to 1.
-+void render(Voice& v, const Settings& s, uint32_t baseIncrement, float env, float* out, int32_t n);
++/// Osc A's and osc B's phase steps (a cycle being 2), before poly mod
++struct Pitch {
++	float a, b;
++};
++
++/// The pitches at baseIncrement, the Deluge's pitch for osc A (a cycle being 2^32). The same for every chunk of a
++/// buffer: worked out once.
++Pitch pitchFor(const Voice& v, const Settings& s, uint32_t baseIncrement);
++
++/// Render n samples into out (overwriting), in Pro-54's units (a full saw is 1), at pitch (from pitchFor()). env is
++/// the poly mod envelope (the Deluge's envelope 2), 0 to 1.
++void render(Voice& v, const Settings& s, Pitch pitch, float env, float* out, int32_t n);
 +
 +/// The DC the mix carries at these settings: osc A's pulse, and osc B's waves (which sit above zero for poly mod)
 +float mixDc(const Settings& s);
@@ -5527,10 +5738,10 @@ index 000000000..becdd0d8d
 +} // namespace deluge::dsp::drum_synth::brophet
 diff --git a/src/deluge/dsp/drum_synth/bruno106.cpp b/src/deluge/dsp/drum_synth/bruno106.cpp
 new file mode 100644
-index 000000000..43865e2a0
+index 000000000..1915d8201
 --- /dev/null
 +++ b/src/deluge/dsp/drum_synth/bruno106.cpp
-@@ -0,0 +1,228 @@
+@@ -0,0 +1,412 @@
 +/*
 + * BRUNO106: the DCO voice of Ultramaster KR-106 as a Deluge synth engine.
 + *
@@ -5544,6 +5755,7 @@ index 000000000..43865e2a0
 +
 +#include "dsp/drum_synth/bruno106.h"
 +#include <algorithm>
++#include <arm_neon.h>
 +#include <bit>
 +#include <cmath>
 +
@@ -5642,22 +5854,132 @@ index 000000000..43865e2a0
 +	v.seed = seed | 1u;
 +}
 +
++namespace {
++
++inline uint32_t bitsOf(float x) {
++	return std::bit_cast<uint32_t>(x);
++}
++
++/// x > y for y >= +0 (and no NaNs), compared as integers: a float compare waits on the FPU's flags (a vmrs). Past
++/// +0, floats order as their bits do, and every negative x (-0 included) has its sign bit set.
++inline bool above(float x, float y) {
++	return std::bit_cast<int32_t>(x) > std::bit_cast<int32_t>(y);
++}
++
++/// std::clamp(x, lo, hi) for 0 < lo < hi, compared as integers
++inline float clampPos(float x, float lo, float hi) {
++	const int32_t xi = std::bit_cast<int32_t>(x);
++	return (xi < std::bit_cast<int32_t>(lo)) ? lo : (xi > std::bit_cast<int32_t>(hi)) ? hi : x;
++}
++
++/// One sample of the saw, pulse and sub, as v1.63 worked it out (the noise and DC blocker come after)
++struct Dco {
++	uint32_t inc, inc2, nearTop;
++	float cps, invDt;
++	int32_t dPw;
++	float sawOn, pulseOn, sawLevel, pulseLevel, dSub;
++	bool sawFade, pulseFade, pulse, sub;
++	uint32_t phase, subLow, pwPhase;
++	float sawGain, pulseGain, sawAmp, pulseAmp, subLvl;
++
++	[[gnu::always_inline]] float step() {
++		static constexpr float kSign[2] = {1.f, -1.f};
++		phase += inc;
++		subLow ^= static_cast<uint32_t>(phase < inc); // wrapped: the sub flips every cycle
++		const float pos = static_cast<float>(phase) * (1.f / 4294967296.f);
++		if (sawFade) {
++			sawGain += (sawOn - sawGain) * kSwitchRamp;
++			sawAmp = sawLevel * sawGain;
++		}
++		float blepReset = 0.f;
++		if (phase < inc2 || phase > nearTop) {
++			blepReset = polyBlep(pos, cps, invDt);
++		}
++		float x = (2.f * pos - 1.f - blepReset) * sawAmp;
++		if (pulse) {
++			if (pulseFade) {
++				pulseGain += (pulseOn - pulseGain) * kSwitchRamp;
++				pulseAmp = pulseLevel * pulseGain;
++			}
++			float p = kSign[phase < pwPhase] - blepReset; // low for the first part of the cycle
++			const uint32_t pw2 = phase - pwPhase;         // the phase since the rising edge, wrapped
++			if (pw2 < inc2 || pw2 > nearTop) {
++				p += polyBlep(static_cast<float>(pw2) * (1.f / 4294967296.f), cps, invDt);
++			}
++			x += p * pulseAmp;
++			pwPhase += dPw;
++		}
++		if (sub) {
++			subLvl += dSub;
++			x += kSign[subLow] * (1.f - std::fabs(blepReset)) * subLvl;
++		}
++		return x;
++	}
++};
++
++constexpr int32_t kNoisePage = 64;
++
++/// (1 - kNoiseLpA) x the white noise for count samples, as v1.63's (uniform(seed) + uniform(seed)) 0.7, four samples
++/// at a time in NEON: the lanes' seeds two steps apart, moved on 8 steps a time (a^8 seed + c (a^7 + ... + 1), exact
++/// in 32 bits)
++void whiteNoise(float* to, int32_t count, uint32_t& seed) {
++	constexpr uint32_t kA = 196314165u, kC = 907633515u;
++	constexpr uint32_t kA2 = kA * kA, kC2 = kA * kC + kC;      // two steps
++	constexpr uint32_t kA4 = kA2 * kA2, kC4 = kA2 * kC2 + kC2; // four
++	constexpr uint32_t kA8 = kA4 * kA4, kC8 = kA4 * kC4 + kC4; // eight
++	int32_t k = 0;
++	if (count >= 4) {
++		uint32_t first[4];
++		uint32_t at = seed;
++		for (uint32_t& f : first) {
++			f = at * kA + kC;
++			at = f * kA + kC;
++		}
++		uint32x4_t s1 = vld1q_u32(first);
++		const uint32x4_t a8 = vdupq_n_u32(kA8), c8 = vdupq_n_u32(kC8);
++		const uint32x4_t a = vdupq_n_u32(kA), c = vdupq_n_u32(kC);
++		uint32x4_t last = s1;
++		for (; k + 4 <= count; k += 4) {
++			const uint32x4_t s2 = vmlaq_u32(c, s1, a);
++			const float32x4_t u1 = vcvtq_n_f32_s32(vreinterpretq_s32_u32(s1), 31);
++			const float32x4_t u2 = vcvtq_n_f32_s32(vreinterpretq_s32_u32(s2), 31);
++			vst1q_f32(to + k, vmulq_n_f32(vmulq_n_f32(vaddq_f32(u1, u2), 0.7f), 1.f - kNoiseLpA));
++			last = s2;
++			s1 = vmlaq_u32(c8, s1, a8);
++		}
++		// Once a page, after the loop: a NEON to core move makes the core wait for NEON to catch up
++		seed = vgetq_lane_u32(last, 3);
++	}
++	for (; k < count; k++) {
++		const float white = (uniform(seed) + uniform(seed)) * 0.7f;
++		to[k] = (1.f - kNoiseLpA) * white;
++	}
++}
++
++} // namespace
++
 +void render(Voice& v, const Settings& s, uint32_t baseIncrement, float* out, int32_t n) {
 +	if (n <= 0) {
 +		return;
 +	}
-+	// The phase in 32 bit integers, as the Deluge's own oscillators: the wrap, the pulse's level and whether a step is
-+	// near all come from integer compares, which don't hold up the float maths (a float compare waits for its flags)
-+	const float incF = std::clamp(static_cast<float>(baseIncrement) * v.pitchMul, 4295.f, 0.45f * 4294967296.f);
-+	const uint32_t inc = static_cast<uint32_t>(incF);
-+	const uint32_t inc2 = inc + inc; ///< PolyBLEP corrects within two samples of a step
-+	const uint32_t nearTop = ~inc2;  ///< ...on either side
-+	const float cps = static_cast<float>(inc) * (1.f / 4294967296.f);
-+	const float invDt = 1.f / cps;
++	// The same sums as v1.63, in two passes: the saw, pulse and sub, four samples at a time in NEON wherever no step
++	// (where the PolyBLEP works) falls among the four, then the noise and the DC blocker, whose filters go one sample
++	// at a time. Every compare is an integer one, so nothing waits on the FPU's flags.
++	Dco d;
++	// The phase in 32 bit integers, as the Deluge's own oscillators (the increment is positive: its clamp can compare
++	// bits)
++	const float incF = clampPos(static_cast<float>(baseIncrement) * v.pitchMul, 4295.f, 0.45f * 4294967296.f);
++	d.inc = static_cast<uint32_t>(incF);
++	d.inc2 = d.inc + d.inc; ///< PolyBLEP corrects within two samples of a step
++	d.nearTop = ~d.inc2;    ///< ...on either side
++	d.cps = static_cast<float>(d.inc) * (1.f / 4294967296.f);
++	d.invDt = 1.f / d.cps;
 +
 +	// The width as KR-106's Juno-106 path: the knob across this note's 50% to 95%, then inverted (its pulse is low for
 +	// the width): low for 1 - pw of the cycle
-+	const float pwTarget = std::clamp(1.f - (v.pwLo + std::clamp(s.pw, 0.f, 1.f) * (v.pwHi - v.pwLo)), 0.01f, 0.99f);
++	const int32_t pwBits = std::bit_cast<int32_t>(s.pw);
++	const float pwKnob = (pwBits < 0) ? 0.f : (pwBits > std::bit_cast<int32_t>(1.f)) ? 1.f : s.pw;
++	const float pwTarget = clampPos(1.f - (v.pwLo + pwKnob * (v.pwHi - v.pwLo)), 0.01f, 0.99f);
 +	const uint32_t pwPhaseTarget = static_cast<uint32_t>(pwTarget * 4294967296.f);
 +	const float subTarget = s.sub * v.level;
 +	const float noiseTarget = s.noise * v.level;
@@ -5669,86 +5991,159 @@ index 000000000..43865e2a0
 +		v.pulseGain = s.pulseOn ? 1.f : 0.f;
 +		v.started = true;
 +	}
-+	const float inv = 1.f / static_cast<float>(n);
-+	const int32_t dPw = static_cast<int32_t>((static_cast<int64_t>(pwPhaseTarget) - v.pwPhase) / n);
-+	const float dSub = (subTarget - v.sub) * inv;
-+	const float dNoise = (noiseTarget - v.noise) * inv;
-+	const float sawOn = s.sawOn ? 1.f : 0.f;
-+	const float pulseOn = s.pulseOn ? 1.f : 0.f;
++	// Ramps: worked out only when something moves (a held value ramps by 0 either way)
++	d.dPw =
++	    (pwPhaseTarget == v.pwPhase) ? 0 : static_cast<int32_t>((static_cast<int64_t>(pwPhaseTarget) - v.pwPhase) / n);
++	float dNoise = 0.f;
++	d.dSub = 0.f;
++	if (bitsOf(subTarget) != bitsOf(v.sub) || bitsOf(noiseTarget) != bitsOf(v.noise)) {
++		const float inv = 1.f / static_cast<float>(n);
++		d.dSub = (subTarget - v.sub) * inv;
++		dNoise = (noiseTarget - v.noise) * inv;
++	}
++	d.sawOn = s.sawOn ? 1.f : 0.f;
++	d.pulseOn = s.pulseOn ? 1.f : 0.f;
 +	// A switch fades over a few ms; once within kGainEps (-80 dB) of where it's going it lands there, so a settled
 +	// voice does no fade maths and its levels hold for the buffer
-+	if (std::fabs(sawOn - v.sawGain) < kGainEps) {
-+		v.sawGain = sawOn;
++	if (bitsOf(std::fabs(d.sawOn - v.sawGain)) < bitsOf(kGainEps)) {
++		v.sawGain = d.sawOn;
 +	}
-+	if (std::fabs(pulseOn - v.pulseGain) < kGainEps) {
-+		v.pulseGain = pulseOn;
++	if (bitsOf(std::fabs(d.pulseOn - v.pulseGain)) < bitsOf(kGainEps)) {
++		v.pulseGain = d.pulseOn;
 +	}
-+	// Compared as bits: tested every sample, a float compare would wait on the FPU's flags
-+	const bool sawFade = std::bit_cast<uint32_t>(v.sawGain) != std::bit_cast<uint32_t>(sawOn);
-+	const bool pulseFade = std::bit_cast<uint32_t>(v.pulseGain) != std::bit_cast<uint32_t>(pulseOn);
-+	const bool pulse = s.pulseOn || v.pulseGain > kGainEps;
-+	const bool sub = subTarget > 0.f || v.sub > 0.f;
-+	const bool noise = noiseTarget > 0.f || v.noise > 0.f;
-+	const float sawLevel = kSawAmp * v.level;
-+	const float pulseLevel = kPulseAmp * v.level;
-+	static constexpr float kSign[2] = {1.f, -1.f};
++	d.sawFade = bitsOf(v.sawGain) != bitsOf(d.sawOn);
++	d.pulseFade = bitsOf(v.pulseGain) != bitsOf(d.pulseOn);
++	d.pulse = s.pulseOn || above(v.pulseGain, kGainEps);
++	d.sub = above(subTarget, 0.f) || above(v.sub, 0.f);
++	const bool noise = above(noiseTarget, 0.f) || above(v.noise, 0.f);
++	d.sawLevel = kSawAmp * v.level;
++	d.pulseLevel = kPulseAmp * v.level;
 +
-+	// Locals, so the loop keeps them in registers
-+	uint32_t phase = v.phase, subLow = v.subLow, pwPhase = v.pwPhase;
-+	float sawGain = v.sawGain, pulseGain = v.pulseGain;
-+	float sawAmp = sawLevel * sawGain, pulseAmp = pulseLevel * pulseGain;
-+	float subLvl = v.sub, noiseLvl = v.noise, dc = v.dc, nLp = v.noiseLp, nHp = v.noiseHp;
++	d.phase = v.phase;
++	d.subLow = v.subLow;
++	d.pwPhase = v.pwPhase;
++	d.sawGain = v.sawGain;
++	d.pulseGain = v.pulseGain;
++	d.sawAmp = d.sawLevel * d.sawGain;
++	d.pulseAmp = d.pulseLevel * d.pulseGain;
++	d.subLvl = v.sub;
++
++	// Pass 1. Four samples go in NEON when nothing fades or ramps but the width (a step of at most 4 increments a
++	// block, for the edge test), at under fs / 16 (so the tests' sums can't wrap), and no step falls among them:
++	// samples phase + k inc, k = 1 to 4, all clear of the PolyBLEP's 2 samples each side of the wrap, and the pulse's
++	// phase since its edge likewise, stepping by inc - dPw.
++	const bool fourOk =
++	    !d.sawFade && !(d.pulse && d.pulseFade) && bitsOf(d.dSub) == 0u && d.inc < (1u << 28)
++	    && (!d.pulse || (d.dPw >= -3 * static_cast<int32_t>(d.inc) && d.dPw <= static_cast<int32_t>(d.inc)));
++	int32_t i = 0;
++	if (fourOk) {
++		const uint32_t inc4 = d.inc2 + d.inc2;
++		const uint32_t pwStep = d.inc - static_cast<uint32_t>(d.dPw);
++		const uint32_t sawRoom = ~(inc4 + d.inc2 + d.inc); // 2^32 - 1 - 7 inc
++		const uint32_t pulseRoom = ~(inc4 + 3u * pwStep);  // 2^32 - 1 - 4 inc - 3 step
++		const uint32x4_t incs = {d.inc, d.inc2, d.inc2 + d.inc, inc4};
++		const uint32x4_t dPws = {0u, static_cast<uint32_t>(d.dPw), 2u * static_cast<uint32_t>(d.dPw),
++		                         3u * static_cast<uint32_t>(d.dPw)};
++		const float32x4_t one = vdupq_n_f32(1.f);
++		const float32x4_t saw = vdupq_n_f32(d.sawAmp);
++		const float32x4_t pulseHi = vdupq_n_f32(d.pulseAmp), pulseLo = vdupq_n_f32(-d.pulseAmp);
++		// The sub's +-subLvl, set again only when the flip-flop has flipped (in a step done one sample at a time)
++		uint32_t subLowV = d.subLow;
++		float32x4_t subV = vdupq_n_f32(d.subLow ? -d.subLvl : d.subLvl);
++		while (i < n) {
++			const bool clear = i + 4 <= n && (d.phase + d.inc + d.inc2 - inc4) <= sawRoom
++			                   && (!d.pulse || (d.phase + d.inc - d.pwPhase + d.inc2 - inc4) <= pulseRoom);
++			if (!clear) {
++				out[i++] = d.step();
++				continue;
++			}
++			// x = (2 pos - 1) sawAmp (+ +-pulseAmp) (+ +-subLvl): v1.63's sums with the step corrections 0, the
++			// switch levels held. vcvt by 31 fraction bits is 2 pos exactly.
++			const uint32x4_t ph = vaddq_u32(vdupq_n_u32(d.phase), incs);
++			float32x4_t x = vmulq_f32(vsubq_f32(vcvtq_n_f32_u32(ph, 31), one), saw);
++			if (d.pulse) {
++				const uint32x4_t low = vcltq_u32(ph, vaddq_u32(vdupq_n_u32(d.pwPhase), dPws));
++				x = vaddq_f32(x, vbslq_f32(low, pulseLo, pulseHi));
++				d.pwPhase += 4u * static_cast<uint32_t>(d.dPw);
++			}
++			if (d.sub) {
++				if (d.subLow != subLowV) [[unlikely]] {
++					subLowV = d.subLow;
++					subV = vdupq_n_f32(d.subLow ? -d.subLvl : d.subLvl);
++				}
++				x = vaddq_f32(x, subV);
++			}
++			vst1q_f32(out + i, x);
++			d.phase += inc4;
++			i += 4;
++		}
++	}
++	else {
++		for (; i < n; i++) {
++			out[i] = d.step();
++		}
++	}
++
++	// Pass 2: the noise. Its white noise four samples at a time in NEON, ahead of its filters, which go one sample at a
++	// time; the low pass's next sample worked out a sample ahead, so the loop doesn't wait on it.
++	float nLp = v.noiseLp, nHp = v.noiseHp;
 +	uint32_t seed = v.seed;
-+
-+	for (int32_t i = 0; i < n; i++) {
-+		phase += inc;
-+		subLow ^= static_cast<uint32_t>(phase < inc); // wrapped: the sub flips every cycle
-+		const float pos = static_cast<float>(phase) * (1.f / 4294967296.f);
-+		if (sawFade) {
-+			sawGain += (sawOn - sawGain) * kSwitchRamp;
-+			sawAmp = sawLevel * sawGain;
-+		}
-+
-+		float blepReset = 0.f;
-+		if (phase < inc2 || phase > nearTop) [[unlikely]] {
-+			blepReset = polyBlep(pos, cps, invDt);
-+		}
-+		float x = (2.f * pos - 1.f - blepReset) * sawAmp;
-+		if (pulse) {
-+			if (pulseFade) {
-+				pulseGain += (pulseOn - pulseGain) * kSwitchRamp;
-+				pulseAmp = pulseLevel * pulseGain;
++	if (noise) {
++		float noiseLvl = v.noise;
++		float w[kNoisePage];
++		for (int32_t base = 0; base < n; base += kNoisePage) {
++			const int32_t m = std::min(n - base, kNoisePage);
++			whiteNoise(w, m, seed);
++			float* o = out + base;
++			float lpNext = kNoiseLpA * nLp + w[0];
++			for (int32_t k = 0; k < m - 1; k++) {
++				nLp = lpNext;
++				lpNext = kNoiseLpA * nLp + w[k + 1];
++				noiseLvl += dNoise;
++				nHp = kNoiseHpA * nHp + (1.f - kNoiseHpA) * nLp;
++				o[k] += (nLp - nHp) * noiseLvl;
 +			}
-+			float p = kSign[phase < pwPhase] - blepReset; // low for the first part of the cycle
-+			const uint32_t pw2 = phase - pwPhase;         // the phase since the rising edge, wrapped
-+			if (pw2 < inc2 || pw2 > nearTop) [[unlikely]] {
-+				p += polyBlep(static_cast<float>(pw2) * (1.f / 4294967296.f), cps, invDt);
-+			}
-+			x += p * pulseAmp;
-+			pwPhase += dPw;
-+		}
-+		if (sub) {
-+			subLvl += dSub;
-+			x += kSign[subLow] * (1.f - std::fabs(blepReset)) * subLvl;
-+		}
-+		if (noise) {
++			nLp = lpNext;
 +			noiseLvl += dNoise;
-+			const float white = (uniform(seed) + uniform(seed)) * 0.7f;
-+			nLp = kNoiseLpA * nLp + (1.f - kNoiseLpA) * white;
 +			nHp = kNoiseHpA * nHp + (1.f - kNoiseHpA) * nLp;
-+			x += (nLp - nHp) * noiseLvl;
++			o[m - 1] += (nLp - nHp) * noiseLvl;
 +		}
-+		// The coupling cap after the DCO: takes the pulse's DC off. The TPT one pole (lp = dc + g'(x - dc), dc moving
-+		// on by twice that) folded so only one multiply-add waits on the last sample: out = (x - dc)(1 - g'),
-+		// dc = dc(1 - 2g') + 2g' x
-+		out[i] = (x - dc) * (1.f - kDcG);
-+		dc = dc * (1.f - 2.f * kDcG) + (2.f * kDcG) * x;
 +	}
 +
-+	v.phase = phase;
-+	v.subLow = subLow;
-+	v.sawGain = sawGain;
-+	v.pulseGain = pulse ? pulseGain : pulseOn;
++	// Pass 3: the coupling cap after the DCO, which takes the pulse's DC off. The TPT one pole (lp = dc + g'(x - dc),
++	// dc moving on by twice that) folded so only one multiply-add waits on the last sample: out = (x - dc)(1 - g'),
++	// dc = dc(1 - 2g') + 2g' x. Its next input's share worked out a sample ahead, so the loop waits only on dc's
++	// multiply-add.
++	constexpr float kDcKeep = 1.f - 2.f * kDcG, kDcIn = 2.f * kDcG, kDcOut = 1.f - kDcG;
++	float dc = v.dc;
++	float x = out[0];
++	float bx = kDcIn * x;
++	if (n >= 2) {
++		float xNext = out[1];
++		float y = (x - dc) * kDcOut;
++		dc = dc * kDcKeep + bx;
++		bx = kDcIn * xNext;
++		x = xNext;
++		for (int32_t k = 1; k < n - 1; k++) {
++			// Plain C, left to the compiler's scheduler: the loop waits only on dc's multiply-add
++			const float t = x - dc;
++			out[k - 1] = y;
++			xNext = out[k + 1];
++			const float bxNext = kDcIn * xNext;
++			y = t * kDcOut;
++			dc = dc * kDcKeep + bx;
++			bx = bxNext;
++			x = xNext;
++		}
++		out[n - 2] = y;
++	}
++	out[n - 1] = (x - dc) * kDcOut;
++	dc = dc * kDcKeep + bx;
++
++	v.phase = d.phase;
++	v.subLow = d.subLow;
++	v.sawGain = d.sawGain;
++	v.pulseGain = d.pulse ? d.pulseGain : d.pulseOn;
 +	v.pwPhase = pwPhaseTarget;
 +	v.sub = subTarget;
 +	v.noise = noiseTarget;
@@ -5761,10 +6156,10 @@ index 000000000..43865e2a0
 +} // namespace deluge::dsp::drum_synth::bruno106
 diff --git a/src/deluge/dsp/drum_synth/bruno106.h b/src/deluge/dsp/drum_synth/bruno106.h
 new file mode 100644
-index 000000000..e1cb6cd25
+index 000000000..ea4422ab3
 --- /dev/null
 +++ b/src/deluge/dsp/drum_synth/bruno106.h
-@@ -0,0 +1,56 @@
+@@ -0,0 +1,55 @@
 +/*
 + * BRUNO106: the DCO voice of Ultramaster KR-106 as a Deluge synth engine.
 + *
@@ -5815,7 +6210,6 @@ index 000000000..e1cb6cd25
 +/// Render n samples into out (overwriting), a full saw being 1. baseIncrement is the Deluge's pitch, a cycle being
 +/// 2^32.
 +void render(Voice& v, const Settings& s, uint32_t baseIncrement, float* out, int32_t n);
-+
 +/// KR-106's Juno-106 sub and noise sliders (0 to 1) to their levels in the mix
 +float subLevel(float slider);
 +float noiseLevel(float slider);
@@ -8013,10 +8407,10 @@ index 000000000..37fadbabc
 +} // namespace deluge::dsp::drum_synth::cyc
 diff --git a/src/deluge/dsp/drum_synth/drum_synth.cpp b/src/deluge/dsp/drum_synth/drum_synth.cpp
 new file mode 100644
-index 000000000..8c1c71715
+index 000000000..979058908
 --- /dev/null
 +++ b/src/deluge/dsp/drum_synth/drum_synth.cpp
-@@ -0,0 +1,2333 @@
+@@ -0,0 +1,2334 @@
 +/*
 + * Drum synth voices for the Deluge, ported from the drum, snare, cymbal and hi-hat voices of the LXR-02 firmware.
 + *
@@ -10079,9 +10473,10 @@ index 000000000..8c1c71715
 +	std::array<float, kChunk> chunk;
 +	int32_t* out = buffer;
 +	int32_t remaining = numSamples;
++	const brophet::Pitch pitch = brophet::pitchFor(xia_.brophet, s, basePhaseIncrement);
 +	while (remaining > 0) {
 +		const int32_t n = std::min(remaining, kChunk);
-+		brophet::render(xia_.brophet, s, basePhaseIncrement, env, chunk.data(), n);
++		brophet::render(xia_.brophet, s, pitch, env, chunk.data(), n);
 +		// A full saw lands as the LXR engines' full sine does.
 +		addFloatChunk(out, chunk.data(), n, amplitude, amplitudeIncrement);
 +		out += n;
@@ -20240,6 +20635,389 @@ index 000000000..f04262041
 +    -3212,  -3012,  -2811,  -2611,  -2410,  -2210,  -2009,  -1809,  -1608,  -1407,  -1206,  -1005,  -804,   -603,
 +    -402,   -201,
 +};
+diff --git a/src/deluge/dsp/dx/EngineMkI.cpp b/src/deluge/dsp/dx/EngineMkI.cpp
+index 02aad3a7f..cca83ce7b 100644
+--- a/src/deluge/dsp/dx/EngineMkI.cpp
++++ b/src/deluge/dsp/dx/EngineMkI.cpp
+@@ -31,8 +31,6 @@
+ using std::max;
+ using std::min;
+ 
+-const int32_t __attribute__((aligned(16))) zeros[DX_MAX_N] = {0};
+-
+ static const uint16_t NEGATIVE_BIT = 0x8000;
+ static const uint16_t ENV_BITDEPTH = 14;
+ 
+@@ -75,6 +73,14 @@ EngineMkI::EngineMkI() {
+ 		float x1 = (pow(2, float(i) / bitReso) - 1) * 4096;
+ 		sinExpTable[i] = round(x1);
+ 	}
++
++	for (int i = 0; i < 2048; i++) {
++		const int index = (i & 1024) ? (i & 1023) ^ 1023 : (i & 1023);
++		tables_.sinLogHalf[i] = sinLogTable[index];
++	}
++	for (int i = 0; i < 1024; i++) {
++		tables_.sinExpRev[i] = 4096 + sinExpTable[i ^ 1023];
++	}
+ }
+ 
+ inline int32_t mkiSin(int32_t phase, uint16_t env) {
+@@ -96,144 +102,174 @@ inline int32_t mkiSin(int32_t phase, uint16_t env) {
+ 		return result << 13;
+ }
+ 
+-void EngineMkI::compute(int32_t* output, int n, const int32_t* input, int32_t phase0, int32_t freq, int32_t gain1,
+-                        int32_t gain2, int32_t dgain, bool add) {
+-	int32_t gain = gain1;
+-	int32_t phase = phase0;
+-	const int32_t* adder = add ? output : zeros;
++// The kernels render() uses. Same output as mkiSin() and v1.63's member computes, bit for bit, made cheaper for the
++// A9 (about 12 instructions a sine instead of about 25, and no branches):
++// - the sine is read from a half wave table, not a quarter wave picked by a switch (FM moves the quadrant every few
++//   samples, so the compare chain kept mispredicting); the exp table is stored reversed with its 4096 added; the sign
++//   is an XOR, as (-result - 1) is ~result
++// - frequencies stay in registers (the output store made the compiler reload them every sample)
++// - no zeros table: not adding skips the read
++namespace {
++
++using Tables = EngineMkI::Tables;
++
++[[gnu::always_inline]] inline uint16_t readTable(const uint16_t* table, uint32_t byteOffset) {
++	return *reinterpret_cast<const uint16_t*>(reinterpret_cast<const uint8_t*>(table) + byteOffset);
++}
++
++struct TablePointers {
++	const uint16_t* log;
++	const uint16_t* exp;
++};
++
++/// The two table addresses, each held in a register for the whole loop: GCC otherwise rebuilds them from `this` plus
++/// a constant at every read (two instructions a read)
++[[gnu::always_inline]] inline TablePointers tablePointers(const Tables& t) {
++	TablePointers p{t.sinLogHalf, t.sinExpRev};
++	asm("" : "+r"(p.log), "+r"(p.exp));
++	return p;
++}
+ 
++[[gnu::always_inline]] inline int32_t mkiSinFast(TablePointers t, int32_t phase, int32_t env) {
++	// sinLog(): phase bits 12-22 pick the half wave sample, bit 23 is the sign (table values are under 0x8000, so
++	// OR-ing the sign in is adding it). Offsets are in bytes so each read is one ldrh
++	const uint32_t p = static_cast<uint32_t>(phase);
++	const uint32_t logSin = readTable(t.log, (p >> 11) & 0xFFE) + ((p >> 8) & NEGATIVE_BIT);
++	// As the uint16_t sum (env is passed truncated to 16 bits there): only the low 16 bits count
++	const uint32_t expVal = logSin + static_cast<uint32_t>(env);
++	const uint32_t signMask = static_cast<uint32_t>(static_cast<int32_t>(expVal << 16) >> 31);
++	const uint32_t result = readTable(t.exp, (expVal << 1) & 0x7FE) >> ((expVal >> 10) & 31);
++	return static_cast<int32_t>((result ^ signMask) << 13);
++}
++
++template <bool kAdd>
++[[gnu::always_inline]] inline void mkiComputeFast(const Tables& tables, int32_t* output, int n, const int32_t* input,
++                                                  int32_t phase, const int32_t freq, int32_t gain,
++                                                  const int32_t dgain) {
++	const TablePointers t = tablePointers(tables);
++	// input can be output (an op modulating its own bus), so element by element as before
+ 	for (int i = 0; i < n; i++) {
+ 		gain += dgain;
+-		int32_t y = mkiSin((phase + input[i]), gain);
+-		output[i] = y + adder[i];
++		int32_t y = mkiSinFast(t, phase + input[i], gain);
++		if constexpr (kAdd) {
++			y += output[i];
++		}
++		output[i] = y;
+ 		phase += freq;
+ 	}
+ }
+ 
+-void EngineMkI::compute_pure(int32_t* output, int n, int32_t phase0, int32_t freq, int32_t gain1, int32_t gain2,
+-                             int32_t dgain, bool add) {
+-	int32_t gain = gain1;
+-	int32_t phase = phase0;
+-	const int32_t* adder = add ? output : zeros;
+-
++template <bool kAdd>
++[[gnu::always_inline]] inline void mkiComputePureFast(const Tables& tables, int32_t* output, int n, int32_t phase,
++                                                      const int32_t freq, int32_t gain, const int32_t dgain) {
++	const TablePointers t = tablePointers(tables);
+ 	for (int i = 0; i < n; i++) {
+ 		gain += dgain;
+-		int32_t y = mkiSin(phase, gain);
+-		output[i] = y + adder[i];
++		int32_t y = mkiSinFast(t, phase, gain);
++		if constexpr (kAdd) {
++			y += output[i];
++		}
++		output[i] = y;
+ 		phase += freq;
+ 	}
+ }
+ 
+-void EngineMkI::compute_fb(int32_t* output, int n, int32_t phase0, int32_t freq, int32_t gain1, int32_t gain2,
+-                           int32_t dgain, int32_t* fb_buf, int fb_shift, bool add) {
+-	int32_t gain = gain1;
+-	int32_t phase = phase0;
+-	const int32_t* adder = add ? output : zeros;
++template <bool kAdd>
++[[gnu::always_inline]] inline void mkiComputeFbFast(const Tables& tables, int32_t* output, int n, int32_t phase,
++                                                    const int32_t freq, int32_t gain, const int32_t dgain,
++                                                    int32_t* fb_buf, const int fb_shift) {
++	const TablePointers t = tablePointers(tables);
+ 	int32_t y0 = fb_buf[0];
+ 	int32_t y = fb_buf[1];
+-
++	const int shift = fb_shift + 1;
+ 	for (int i = 0; i < n; i++) {
+ 		gain += dgain;
+-		int32_t scaled_fb = (y0 + y) >> (fb_shift + 1);
++		const int32_t scaled_fb = (y0 + y) >> shift;
+ 		y0 = y;
+-		y = mkiSin((phase + scaled_fb), gain);
+-		output[i] = y + adder[i];
++		y = mkiSinFast(t, phase + scaled_fb, gain);
++		output[i] = kAdd ? y + output[i] : y;
+ 		phase += freq;
+ 	}
+-
+ 	fb_buf[0] = y0;
+ 	fb_buf[1] = y;
+ }
+ 
+-// exclusively used for ALGO 6 with feedback
+-void EngineMkI::compute_fb2(int32_t* output, int n, FmOpParams* parms, int32_t gain01, int32_t gain02, int32_t dgain0,
+-                            int32_t* fb_buf, int fb_shift) {
+-	int32_t dgain[2];
+-	int32_t gain[2];
+-	int32_t phase[2];
++// ALGO 6 with feedback: ops 0 and 1, the pair in the loop
++void mkiComputeFb2Fast(const Tables& tables, int32_t* output, int n, FmOpParams* parms, int32_t gain01,
++                       const int32_t dgain0, int32_t* fb_buf, const int fb_shift) {
++	const TablePointers t = tablePointers(tables);
+ 	int32_t y0 = fb_buf[0];
+ 	int32_t y = fb_buf[1];
+-
+-	phase[0] = parms[0].phase;
+-	phase[1] = parms[1].phase;
++	int32_t phase0 = parms[0].phase;
++	int32_t phase1 = parms[1].phase;
++	const int32_t freq0 = parms[0].freq;
++	const int32_t freq1 = parms[1].freq;
+ 
+ 	parms[1].gain_out = (ENV_MAX - (parms[1].level_in >> (28 - ENV_BITDEPTH)));
+ 
+-	gain[0] = gain01;
+-	gain[1] = parms[1].gain_out == 0 ? (ENV_MAX - 1) : parms[1].gain_out;
+-
+-	dgain[0] = dgain0;
+-	dgain[1] = (parms[1].gain_out - (parms[1].gain_out == 0 ? (ENV_MAX - 1) : parms[1].gain_out));
++	int32_t gain0 = gain01;
++	int32_t gain1 = parms[1].gain_out == 0 ? (ENV_MAX - 1) : parms[1].gain_out;
++	const int32_t dgain1 = (parms[1].gain_out - (parms[1].gain_out == 0 ? (ENV_MAX - 1) : parms[1].gain_out));
+ 
++	const int shift = fb_shift + 1;
+ 	for (int i = 0; i < n; i++) {
+-		int32_t scaled_fb = (y0 + y) >> (fb_shift + 1);
+-
+-		// op 0
+-		gain[0] += dgain[0];
++		const int32_t scaled_fb = (y0 + y) >> shift;
++		gain0 += dgain0;
+ 		y0 = y;
+-		y = mkiSin(phase[0] + scaled_fb, gain[0]);
+-		phase[0] += parms[0].freq;
+-
+-		// op 1
+-		gain[1] += dgain[1];
+-		y = mkiSin(phase[1] + y, gain[1]);
+-		phase[1] += parms[1].freq;
+-
++		y = mkiSinFast(t, phase0 + scaled_fb, gain0);
++		phase0 += freq0;
++		gain1 += dgain1;
++		y = mkiSinFast(t, phase1 + y, gain1);
++		phase1 += freq1;
+ 		output[i] = y;
+ 	}
+ 	fb_buf[0] = y0;
+ 	fb_buf[1] = y;
+ }
+ 
+-// exclusively used for ALGO 4 with feedback
+-void EngineMkI::compute_fb3(int32_t* output, int n, FmOpParams* parms, int32_t gain01, int32_t gain02, int32_t dgain0,
+-                            int32_t* fb_buf, int fb_shift) {
+-	int32_t dgain[3];
+-	int32_t gain[3];
+-	int32_t phase[3];
++// ALGO 4 with feedback: ops 0, 1 and 2, the three in the loop
++void mkiComputeFb3Fast(const Tables& tables, int32_t* output, int n, FmOpParams* parms, int32_t gain01,
++                       const int32_t dgain0, int32_t* fb_buf, const int fb_shift) {
++	const TablePointers t = tablePointers(tables);
+ 	int32_t y0 = fb_buf[0];
+ 	int32_t y = fb_buf[1];
+-
+-	phase[0] = parms[0].phase;
+-	phase[1] = parms[1].phase;
+-	phase[2] = parms[2].phase;
++	int32_t phase0 = parms[0].phase;
++	int32_t phase1 = parms[1].phase;
++	int32_t phase2 = parms[2].phase;
++	const int32_t freq0 = parms[0].freq;
++	const int32_t freq1 = parms[1].freq;
++	const int32_t freq2 = parms[2].freq;
+ 
+ 	parms[1].gain_out = (ENV_MAX - (parms[1].level_in >> (28 - ENV_BITDEPTH)));
+ 	parms[2].gain_out = (ENV_MAX - (parms[2].level_in >> (28 - ENV_BITDEPTH)));
+ 
+-	gain[0] = gain01;
+-	gain[1] = parms[1].gain_out == 0 ? (ENV_MAX - 1) : parms[1].gain_out;
+-	gain[2] = parms[2].gain_out == 0 ? (ENV_MAX - 1) : parms[2].gain_out;
+-
+-	dgain[0] = dgain0;
+-	dgain[1] = (parms[1].gain_out - (parms[1].gain_out == 0 ? (ENV_MAX - 1) : parms[1].gain_out));
+-	dgain[2] = (parms[2].gain_out - (parms[2].gain_out == 0 ? (ENV_MAX - 1) : parms[2].gain_out));
++	int32_t gain0 = gain01;
++	int32_t gain1 = parms[1].gain_out == 0 ? (ENV_MAX - 1) : parms[1].gain_out;
++	int32_t gain2 = parms[2].gain_out == 0 ? (ENV_MAX - 1) : parms[2].gain_out;
++	const int32_t dgain1 = (parms[1].gain_out - (parms[1].gain_out == 0 ? (ENV_MAX - 1) : parms[1].gain_out));
++	const int32_t dgain2 = (parms[2].gain_out - (parms[2].gain_out == 0 ? (ENV_MAX - 1) : parms[2].gain_out));
+ 
++	const int shift = fb_shift + 1;
+ 	for (int i = 0; i < n; i++) {
+-		int32_t scaled_fb = (y0 + y) >> (fb_shift + 1);
+-
+-		// op 0
+-		gain[0] += dgain[0];
++		const int32_t scaled_fb = (y0 + y) >> shift;
++		gain0 += dgain0;
+ 		y0 = y;
+-		y = mkiSin(phase[0] + scaled_fb, gain[0]);
+-		phase[0] += parms[0].freq;
+-
+-		// op 1
+-		gain[1] += dgain[1];
+-		y = mkiSin(phase[1] + y, gain[1]);
+-		phase[1] += parms[1].freq;
+-
+-		// op 2
+-		gain[2] += dgain[2];
+-		y = mkiSin(phase[2] + y, gain[2]);
+-		phase[2] += parms[2].freq;
+-
++		y = mkiSinFast(t, phase0 + scaled_fb, gain0);
++		phase0 += freq0;
++		gain1 += dgain1;
++		y = mkiSinFast(t, phase1 + y, gain1);
++		phase1 += freq1;
++		gain2 += dgain2;
++		y = mkiSinFast(t, phase2 + y, gain2);
++		phase2 += freq2;
+ 		output[i] = y;
+ 	}
+ 	fb_buf[0] = y0;
+ 	fb_buf[1] = y;
+ }
+ 
++} // namespace
++
+ void EngineMkI::render(int32_t* output, int n, FmOpParams* params, int algorithm, int32_t* fb_buf,
+                        int32_t feedback_shift) {
+ 	const int kLevelThresh = ENV_MAX - 100;
+@@ -273,37 +309,47 @@ void EngineMkI::render(int32_t* output, int n, FmOpParams* params, int algorithm
+ 					switch (algorithm) {
+ 					// three operator feedback, process exception for ALGO 4
+ 					case 3:
+-						compute_fb3(outptr, n, params, gain1, gain2, dgain, fb_buf,
+-						            min((feedback_shift + 2), (int32_t)16));
++						mkiComputeFb3Fast(tables_, outptr, n, params, gain1, dgain, fb_buf,
++						                  min((feedback_shift + 2), (int32_t)16));
+ 						params[1].phase += params[1].freq * n; // hack, we already processed op-5 - op-4
+ 						params[2].phase += params[2].freq * n; // yuk yuk
+ 						op += 2;                               // ignore the 2 other operators
+ 						break;
+ 					// two operator feedback, process exception for ALGO 6
+ 					case 5:
+-						compute_fb2(outptr, n, params, gain1, gain2, dgain, fb_buf,
+-						            min((feedback_shift + 2), (int32_t)16));
++						mkiComputeFb2Fast(tables_, outptr, n, params, gain1, dgain, fb_buf,
++						                  min((feedback_shift + 2), (int32_t)16));
+ 						params[1].phase += params[1].freq * n; // yuk, hack, we already processed op-5
+ 						op++;                                  // ignore next operator;
+ 						break;
+-					case 31:
+-						// one operator feedback, process exception for ALGO 32
+-						compute_fb(outptr, n, param.phase, param.freq, gain1, gain2, dgain, fb_buf,
+-						           min((feedback_shift + 2), (int32_t)16), add);
+-						break;
+-					default:
+-						// one operator feedback, normal process
+-						compute_fb(outptr, n, param.phase, param.freq, gain1, gain2, dgain, fb_buf, feedback_shift,
+-						           add);
++					default: {
++						// one operator feedback: ALGO 32's is two steps gentler
++						const int shift =
++						    (algorithm == 31) ? min((feedback_shift + 2), (int32_t)16) : (int)feedback_shift;
++						if (add) {
++							mkiComputeFbFast<true>(tables_, outptr, n, param.phase, param.freq, gain1, dgain, fb_buf,
++							                       shift);
++						}
++						else {
++							mkiComputeFbFast<false>(tables_, outptr, n, param.phase, param.freq, gain1, dgain, fb_buf,
++							                        shift);
++						}
+ 						break;
+ 					}
++					}
++				}
++				else if (add) {
++					mkiComputePureFast<true>(tables_, outptr, n, param.phase, param.freq, gain1, dgain);
+ 				}
+ 				else {
+-					compute_pure(outptr, n, param.phase, param.freq, gain1, gain2, dgain, add);
++					mkiComputePureFast<false>(tables_, outptr, n, param.phase, param.freq, gain1, dgain);
+ 				}
+ 			}
++			else if (add) {
++				mkiComputeFast<true>(tables_, outptr, n, buf_[inbus - 1].get(), param.phase, param.freq, gain1, dgain);
++			}
+ 			else {
+-				compute(outptr, n, buf_[inbus - 1].get(), param.phase, param.freq, gain1, gain2, dgain, add);
++				mkiComputeFast<false>(tables_, outptr, n, buf_[inbus - 1].get(), param.phase, param.freq, gain1, dgain);
+ 			}
+ 
+ 			has_contents[outbus] = true;
+diff --git a/src/deluge/dsp/dx/EngineMkI.h b/src/deluge/dsp/dx/EngineMkI.h
+index 946abcf0c..7ddd85eba 100644
+--- a/src/deluge/dsp/dx/EngineMkI.h
++++ b/src/deluge/dsp/dx/EngineMkI.h
+@@ -28,18 +28,13 @@ public:
+ 	void render(int32_t* output, int n, FmOpParams* params, int algorithm, int32_t* fb_buf,
+ 	            int32_t feedback_shift) override;
+ 
+-	void compute(int32_t* output, int n, const int32_t* input, int32_t phase0, int32_t freq, int32_t gain1,
+-	             int32_t gain2, int32_t dgain, bool add);
+-
+-	void compute_pure(int32_t* output, int n, int32_t phase0, int32_t freq, int32_t gain1, int32_t gain2, int32_t dgain,
+-	                  bool add);
+-
+-	void compute_fb(int32_t* output, int n, int32_t phase0, int32_t freq, int32_t gain1, int32_t gain2, int32_t dgain,
+-	                int32_t* fb_buf, int fb_gain, bool add);
+-
+-	void compute_fb2(int32_t* output, int n, FmOpParams* params, int32_t gain01, int32_t gain02, int32_t dgain0,
+-	                 int32_t* fb_buf, int fb_shift);
+-
+-	void compute_fb3(int32_t* output, int n, FmOpParams* params, int32_t gain01, int32_t gain02, int32_t dgain0,
+-	                 int32_t* fb_buf, int fb_shift);
++	/// render()'s tables, made from the stock ones so the output is the same bit for bit: the log sine over half a
++	/// wave (the mirrored quarter baked in), and the exp table read backwards with its 4096 added
++	struct Tables {
++		uint16_t sinLogHalf[2048];
++		uint16_t sinExpRev[1024];
++	};
++
++private:
++	Tables tables_;
+ };
 diff --git a/src/deluge/dsp/dx/aligned_buf.h b/src/deluge/dsp/dx/aligned_buf.h
 index a6d15453b..288d1e2e0 100644
 --- a/src/deluge/dsp/dx/aligned_buf.h
@@ -20254,10 +21032,10 @@ index a6d15453b..288d1e2e0 100644
  template <typename T, size_t size, size_t alignment = 16>
 diff --git a/src/deluge/dsp/filter/broog.cpp b/src/deluge/dsp/filter/broog.cpp
 new file mode 100644
-index 000000000..b170720ec
+index 000000000..a557cda68
 --- /dev/null
 +++ b/src/deluge/dsp/filter/broog.cpp
-@@ -0,0 +1,565 @@
+@@ -0,0 +1,727 @@
 +/*
 + * BROOG filter: the transistor ladder of a 1970s three oscillator monosynth, after Idle Foundry's CA-72.
 + *
@@ -20562,6 +21340,7 @@ index 000000000..b170720ec
 +/// u and the next sample's fed back sum S' = p.s + Q u. So a sample waits only on the pair's tanh (one divide) and two
 +/// multiply-adds, not on the four stages one after another. The coefficients step every kRun samples while they ramp.
 +constexpr int32_t kRun = 8;
++static_assert(kRun == 8, "plainScalar counts runs by a shift");
 +
 +struct Par {
 +	float m00, m10, m11, m20, m21, m22, m30, m31, m32, m33; ///< M, lower triangular
@@ -20633,48 +21412,6 @@ index 000000000..b170720ec
 +	return k + p.tGain * t;
 +}
 +
-+/// A run of m samples of the plain mono ladder in parallel form, as tickPar() one sample at a time gives them, bit for
-+/// bit, with its work moved round so the A9 has something to issue while it waits: its VFP issues in order, so a
-+/// sample's chain (the pair's tanh and its divide, about 60 cycles) used to hold up the state update and the output
-+/// behind it. Here a sample's state update, the next sample's input and fed back sum and the last sample's output all
-+/// wait on nothing the chain is working out, so they fill its gaps. xGain / xOff take the input to (x + bias) / top.
-+[[gnu::always_inline]] inline void runParMono(q31_t* s, int32_t m, int32_t inc, BroogFilter::State& st, const Par& p,
-+                                              float xGain, float xOff, float outGain) {
-+	float s0 = st.s[0], s1 = st.s[1], s2 = st.s[2], s3 = st.s[3];
-+	// Sample 0: its state is already up to date
-+	float pre = preFor(st, p);
-+	float u = st.u;
-+	float sum = pre + p.q * u; // S for this sample
-+	float uN = pairStep((static_cast<float>(*s) * xGain + xOff) - p.kIT * pre, u, p.keep * u + p.tOff, p);
-+	// The next sample's fed back sum and input, ready before its chain starts
-+	pre = (p.p0 * s0 + p.p1 * s1) + (p.p2 * s2 + p.p3 * s3);
-+	q31_t* const end = s + (m - 1) * inc;
-+	float c = (static_cast<float>(*std::min(s + inc, end)) * xGain + xOff) - p.kIT * pre;
-+	for (q31_t* at = s + inc; at <= end; at += inc) {
-+		// uN is this sample's u, c its input less the fed back sum; s0..s3 the last sample's states
-+		const float uNext = pairStep(c, uN, p.keep * uN + p.tOff, p);
-+		// Off the chain: the last sample's output, its state update with the u it made, this sample's S, and the
-+		// next sample's fed back sum and input (this one's again on the last, unused)
-+		*s = q31_from_float((sum + p.g4 * uN) * outGain);
-+		s = at;
-+		sum = pre + p.q * uN;
-+		const float n0 = p.m00 * s0 + p.b0 * uN;
-+		const float n1 = (p.m10 * s0 + p.m11 * s1) + p.b1 * uN;
-+		const float n2 = (p.m20 * s0 + p.m21 * s1) + (p.m22 * s2 + p.b2 * uN);
-+		const float n3 = (p.m30 * s0 + p.m31 * s1) + (p.m32 * s2 + p.m33 * s3) + p.b3 * uN;
-+		s0 = n0, s1 = n1, s2 = n2, s3 = n3;
-+		pre = (p.p0 * s0 + p.p1 * s1) + (p.p2 * s2 + p.p3 * s3);
-+		c = (static_cast<float>(*std::min(at + inc, end)) * xGain + xOff) - p.kIT * pre;
-+		uN = uNext;
-+	}
-+	*s = q31_from_float((sum + p.g4 * uN) * outGain);
-+	st.s[0] = p.m00 * s0 + p.b0 * uN;
-+	st.s[1] = (p.m10 * s0 + p.m11 * s1) + p.b1 * uN;
-+	st.s[2] = (p.m20 * s0 + p.m21 * s1) + (p.m22 * s2 + p.b2 * uN);
-+	st.s[3] = (p.m30 * s0 + p.m31 * s1) + (p.m32 * s2 + p.m33 * s3) + p.b3 * uN;
-+	st.u = uN;
-+}
-+
 +/// The coefficients for a run of m samples, done into the buffer, at the ramp's middle
 +[[gnu::always_inline]] inline Par parAt(const BroogFilter::Coefs& c, const BroogFilter::Coefs& d, int32_t done,
 +                                        int32_t m, const Pair& pr) {
@@ -20694,6 +21431,218 @@ index 000000000..b170720ec
 +}
 +} // namespace
 +
++namespace {
++// The plain mono ladder, scalar. On the A9 the VFP and NEON units never run at once: every switch from one to
++// the other waits for the first to finish all it has in flight (A9 NEON MPE TRM, 3.4.10). So the per-sample loop is
++// VFP only, as plain C in GCC's own schedule, and the NEON work goes in passes of its own around it: the coefficients
++// of 8 runs at a time, the input to float and the output back to q31 a chunk at a time.
++
++constexpr int32_t kChunk = 64; ///< Samples taken to float and back at a time
++constexpr int32_t kBatchS = 8; ///< Runs whose coefficients are worked out together (a multiple of 4)
++
++/// A batch of runs' coefficients (parFor()'s), one array per value, run r's at [r]
++struct BatchS {
++	alignas(16) float d[kBatchS], e1[kBatchS], e2[kBatchS], e3[kBatchS], b0[kBatchS], b1[kBatchS], b2[kBatchS],
++	    b3[kBatchS];
++	alignas(16) float c0[kBatchS], c1[kBatchS], c2[kBatchS], h[kBatchS], p0[kBatchS], p1[kBatchS], p2[kBatchS],
++	    p3[kBatchS];
++	alignas(16) float q[kBatchS], g4[kBatchS], kIT[kBatchS], bU[kBatchS], keep[kBatchS], tGain[kBatchS], tOff[kBatchS];
++};
++
++/// parAt() and parFor() for runs first .. first + num - 1 (runs of len samples from done0, the last cut at n), four
++/// runs at a time in NEON lanes, each value by the same steps in the same order as parFor's
++void batchS(BatchS& b, const BroogFilter::Run& run, int32_t done0, int32_t len, int32_t n, int32_t num) {
++	const float32x4_t one = vdupq_n_f32(1.f), two = vdupq_n_f32(2.f);
++	const int32x4_t step = {0, len, 2 * len, 3 * len};
++	for (int32_t r = 0; r < num; r += 4) {
++		const int32x4_t done = vaddq_s32(vdupq_n_s32(done0 + r * len), step);
++		const int32x4_t m = vminq_s32(vdupq_n_s32(len), vsubq_s32(vdupq_n_s32(n), done));
++		const float32x4_t mid =
++		    vmlaq_f32(vcvtq_f32_s32(done), vdupq_n_f32(0.5f), vcvtq_f32_s32(vaddq_s32(m, vdupq_n_s32(1))));
++		const float32x4_t g = vmlaq_f32(vdupq_n_f32(run.c.g), vdupq_n_f32(run.d.g), mid);
++		const float32x4_t k = vmlaq_f32(vdupq_n_f32(run.c.k), vdupq_n_f32(run.d.k), mid);
++		const float32x4_t inv = vmlaq_f32(vdupq_n_f32(run.c.inv), vdupq_n_f32(run.d.inv), mid);
++		const float32x4_t g2 = vmulq_f32(g, g), g3 = vmulq_f32(g2, g), g4 = vmulq_f32(g2, g2), h = vsubq_f32(one, g);
++		const float32x4_t h2 = vmulq_f32(two, h);
++		const float32x4_t d = vsubq_f32(h2, one), e1 = vmulq_f32(h2, g), e2 = vmulq_f32(h2, g2), e3 = vmulq_f32(h2, g3);
++		const float32x4_t b0 = vmulq_f32(two, g), b1 = vmulq_f32(two, g2), b2 = vmulq_f32(two, g3),
++		                  b3 = vmulq_f32(two, g4);
++		const float32x4_t c0 = vmulq_f32(h, g3), c1 = vmulq_f32(h, g2), c2 = vmulq_f32(h, g);
++		const float32x4_t q = vmlaq_f32(vmlaq_f32(vmlaq_f32(vmulq_f32(c0, b0), c1, b1), c2, b2), h, b3);
++		const float32x4_t invTop = vdupq_n_f32(run.pair.invTop);
++		vst1q_f32(b.d + r, d);
++		vst1q_f32(b.e1 + r, e1);
++		vst1q_f32(b.e2 + r, e2);
++		vst1q_f32(b.e3 + r, e3);
++		vst1q_f32(b.b0 + r, b0);
++		vst1q_f32(b.b1 + r, b1);
++		vst1q_f32(b.b2 + r, b2);
++		vst1q_f32(b.b3 + r, b3);
++		vst1q_f32(b.c0 + r, c0);
++		vst1q_f32(b.c1 + r, c1);
++		vst1q_f32(b.c2 + r, c2);
++		vst1q_f32(b.h + r, h);
++		vst1q_f32(b.p0 + r, vmlaq_f32(vmlaq_f32(vmlaq_f32(vmulq_f32(c0, d), c1, e1), c2, e2), h, e3));
++		vst1q_f32(b.p1 + r, vmlaq_f32(vmlaq_f32(vmulq_f32(c1, d), c2, e1), h, e2));
++		vst1q_f32(b.p2 + r, vmlaq_f32(vmulq_f32(c2, d), h, e1));
++		vst1q_f32(b.p3 + r, vmulq_f32(h, d));
++		vst1q_f32(b.q + r, q);
++		vst1q_f32(b.g4 + r, g4);
++		vst1q_f32(b.kIT + r, vmulq_f32(k, invTop));
++		vst1q_f32(b.bU + r, vmulq_f32(vmlaq_f32(vmulq_f32(k, q), k, g4), invTop));
++		vst1q_f32(b.keep + r, vsubq_f32(one, inv));
++		vst1q_f32(b.tGain + r, vmulq_f32(inv, vdupq_n_f32(run.pair.top)));
++		vst1q_f32(b.tOff + r, vmulq_f32(vnegq_f32(inv), vdupq_n_f32(run.pair.restBias)));
++	}
++}
++
++/// Run r's coefficients from a batch
++[[gnu::always_inline]] inline Par parFrom(const BatchS& b, int32_t r) {
++	Par p;
++	p.m00 = p.m11 = p.m22 = p.m33 = b.d[r];
++	p.m10 = p.m21 = p.m32 = b.e1[r];
++	p.m20 = p.m31 = b.e2[r];
++	p.m30 = b.e3[r];
++	p.b0 = b.b0[r], p.b1 = b.b1[r], p.b2 = b.b2[r], p.b3 = b.b3[r];
++	p.c0 = b.c0[r], p.c1 = b.c1[r], p.c2 = b.c2[r], p.h = b.h[r];
++	p.p0 = b.p0[r], p.p1 = b.p1[r], p.p2 = b.p2[r], p.p3 = b.p3[r];
++	p.q = b.q[r], p.g4 = b.g4[r], p.kIT = b.kIT[r], p.bU = b.bU[r];
++	p.keep = b.keep[r], p.tGain = b.tGain[r], p.tOff = b.tOff[r];
++	return p;
++}
++
++/// x held to -lim..lim (lim above 0) on the integer core: |x| as bits against lim's, and if over, lim with x's sign.
++/// The same answer as clampNeon(), without a trip to the NEON unit and back in the middle of the sample's chain.
++[[gnu::always_inline]] inline float clampInt(float x, float lim) {
++	const int32_t bits = std::bit_cast<int32_t>(x);
++	const int32_t limBits = std::bit_cast<int32_t>(lim);
++	const int32_t held = (bits & INT32_MIN) | limBits;
++	return std::bit_cast<float>(((bits & INT32_MAX) > limBits) ? held : bits);
++}
++
++/// pairStep() with the clamp on the integer core
++[[gnu::always_inline]] inline float pairStepS(float c, float u, float k, const Par& p) {
++	const float arg = clampInt(c - p.bU * u, 3.f);
++	const float a2 = arg * arg;
++	const float t = arg * (27.f + a2) / (27.f + 9.f * a2);
++	return k + p.tGain * t;
++}
++
++/// m samples of a run, in place: v1.63's runParMono() loop, the same sums in the same order (bit for bit as tickPar()),
++/// on the input already as (x + bias) / top and leaving the output before outGain. pre carries the fed back sum in
++/// (preFor() at a run's start) and out, so a run can go on in the next chunk.
++[[gnu::always_inline]] inline void runParF(float* x, int32_t m, BroogFilter::State& st, float& preIo, const Par& p) {
++	float s0 = st.s[0], s1 = st.s[1], s2 = st.s[2], s3 = st.s[3];
++	float pre = preIo;
++	const float u = st.u;
++	float sum = pre + p.q * u; // S for this sample
++	float uN = pairStepS(*x - p.kIT * pre, u, p.keep * u + p.tOff, p);
++	// The next sample's fed back sum and input, ready before its chain starts
++	pre = (p.p0 * s0 + p.p1 * s1) + (p.p2 * s2 + p.p3 * s3);
++	float* const end = x + (m - 1);
++	float c = *std::min(x + 1, end) - p.kIT * pre;
++	for (float* at = x + 1; at <= end; at++) {
++		const float uNext = pairStepS(c, uN, p.keep * uN + p.tOff, p);
++		*x = sum + p.g4 * uN;
++		x = at;
++		sum = pre + p.q * uN;
++		const float n0 = p.m00 * s0 + p.b0 * uN;
++		const float n1 = (p.m10 * s0 + p.m11 * s1) + p.b1 * uN;
++		const float n2 = (p.m20 * s0 + p.m21 * s1) + (p.m22 * s2 + p.b2 * uN);
++		const float n3 = (p.m30 * s0 + p.m31 * s1) + (p.m32 * s2 + p.m33 * s3) + p.b3 * uN;
++		s0 = n0, s1 = n1, s2 = n2, s3 = n3;
++		pre = (p.p0 * s0 + p.p1 * s1) + (p.p2 * s2 + p.p3 * s3);
++		c = *std::min(at + 1, end) - p.kIT * pre;
++		uN = uNext;
++	}
++	*x = sum + p.g4 * uN;
++	st.s[0] = p.m00 * s0 + p.b0 * uN;
++	st.s[1] = (p.m10 * s0 + p.m11 * s1) + p.b1 * uN;
++	st.s[2] = (p.m20 * s0 + p.m21 * s1) + (p.m22 * s2 + p.b2 * uN);
++	st.s[3] = (p.m30 * s0 + p.m31 * s1) + (p.m32 * s2 + p.m33 * s3) + p.b3 * uN;
++	st.u = uN;
++	preIo = pre;
++}
++
++/// n samples of q31 to the ladder's input, (x + bias) / top, as x * xGain + xOff
++void toLadder(float* to, const q31_t* s, int32_t n, int32_t inc, float xGain, float xOff) {
++	int32_t i = 0;
++	if (inc == 1) {
++		const float32x4_t g = vdupq_n_f32(xGain), o = vdupq_n_f32(xOff);
++		for (; i + 8 <= n; i += 8) { // (two at a time: the A9 waits out each one's latency)
++			const float32x4_t a = vcvtq_f32_s32(vld1q_s32(s + i)), b = vcvtq_f32_s32(vld1q_s32(s + i + 4));
++			vst1q_f32(to + i, vmlaq_f32(o, a, g));
++			vst1q_f32(to + i + 4, vmlaq_f32(o, b, g));
++		}
++		for (; i + 4 <= n; i += 4) {
++			vst1q_f32(to + i, vmlaq_f32(o, vcvtq_f32_s32(vld1q_s32(s + i)), g));
++		}
++	}
++	for (; i < n; i++) {
++		to[i] = static_cast<float>(s[i * inc]) * xGain + xOff;
++	}
++}
++
++/// n ladder outputs back to q31, by outGain
++void fromLadder(q31_t* s, const float* from, int32_t n, int32_t inc, float outGain) {
++	int32_t i = 0;
++	if (inc == 1) {
++		const float32x4_t g = vdupq_n_f32(outGain);
++		for (; i + 8 <= n; i += 8) {
++			const float32x4_t a = vmulq_f32(vld1q_f32(from + i), g), b = vmulq_f32(vld1q_f32(from + i + 4), g);
++			vst1q_s32(s + i, vcvtq_n_s32_f32(a, 31));
++			vst1q_s32(s + i + 4, vcvtq_n_s32_f32(b, 31));
++		}
++		for (; i + 4 <= n; i += 4) {
++			vst1q_s32(s + i, vcvtq_n_s32_f32(vmulq_f32(vld1q_f32(from + i), g), 31));
++		}
++	}
++	for (; i < n; i++) {
++		s[i * inc] = q31_from_float(from[i] * outGain);
++	}
++}
++
++/// The plain mono ladder for a buffer of n samples, as BroogFilter::doFilter's v1.63 loop ran it (runs of len samples,
++/// each with its own coefficients and its first sample's sum from its states), bit for bit as tickPar()
++void plainScalar(q31_t* s, int32_t n, int32_t inc, BroogFilter::State& st, const BroogFilter::Run& run, bool moving) {
++	const int32_t len = moving ? kRun : n;
++	const float xGain = run.inGain * run.pair.invTop, xOff = kBias * run.pair.invTop; // (x + bias) / top
++	alignas(16) float buf[kChunk];
++	BatchS b;
++	int32_t runs = 0, r = 0;
++	BroogFilter::State x = st;
++	Par p;
++	float pre = 0.f;
++	int32_t left = 0; // samples left in the run
++	for (int32_t done = 0; done < n;) {
++		const int32_t cn = std::min(kChunk, n - done);
++		q31_t* const cs = s + done * inc;
++		toLadder(buf, cs, cn, inc, xGain, xOff);
++		for (int32_t i = 0; i < cn;) {
++			if (left == 0) { // A run starts
++				if (r == runs) {
++					// (Runs counted by a shift: the A9 has no divide)
++					runs = moving ? std::min<int32_t>(kBatchS, (n - done - i + kRun - 1) >> 3) : 1;
++					batchS(b, run, done + i, len, n, runs);
++					r = 0;
++				}
++				p = parFrom(b, r++);
++				left = std::min(len, n - done - i);
++				pre = preFor(x, p);
++			}
++			const int32_t m = std::min(left, cn - i);
++			runParF(buf + i, m, x, pre, p);
++			i += m;
++			left -= m;
++		}
++		fromLadder(cs, buf, cn, inc, run.outGain);
++		done += cn;
++	}
++	st = x;
++}
++
++} // namespace
++
 +void BroogFilter::doFilter(q31_t* startSample, q31_t* endSample, int32_t sampleIncrement) {
 +	const int32_t n = static_cast<int32_t>((endSample - startSample + sampleIncrement - 1) / sampleIncrement);
 +	if (n <= 0) {
@@ -20704,16 +21653,7 @@ index 000000000..b170720ec
 +	Coefs c = run.c;
 +	*startSample = add_saturate(*startSample, static_cast<q31_t>(hiss(seed_) / run.inGain));
 +	if (run.fm == nullptr) {
-+		// The input as (x + bias) / top in one multiply-add
-+		const float xGain = run.inGain * run.pair.invTop, xOff = kBias * run.pair.invTop;
-+		const int32_t len = moving(run) ? kRun : n;
-+		q31_t* s = startSample;
-+		for (int32_t done = 0; done < n; done += len) {
-+			const int32_t m = std::min(len, n - done);
-+			const Par p = parAt(run.c, run.d, done, m, run.pair);
-+			runParMono(s, m, sampleIncrement, st, p, xGain, xOff, run.outGain);
-+			s += m * sampleIncrement;
-+		}
++		plainScalar(startSample, n, sampleIncrement, st, run, moving(run));
 +	}
 +	else {
 +		const float* fm = run.fm;
@@ -20905,10 +21845,10 @@ index 000000000..5ca5f9fd7
 +} // namespace deluge::dsp::filter
 diff --git a/src/deluge/dsp/filter/brophet.cpp b/src/deluge/dsp/filter/brophet.cpp
 new file mode 100644
-index 000000000..00c526902
+index 000000000..076cbd217
 --- /dev/null
 +++ b/src/deluge/dsp/filter/brophet.cpp
-@@ -0,0 +1,264 @@
+@@ -0,0 +1,337 @@
 +/*
 + * BROPHET filter: the "old" filter of Pro-54, Cmajor's port of Native Instruments' Pro-53.
 + *
@@ -21020,31 +21960,104 @@ index 000000000..00c526902
 +}
 +} // namespace
 +
-+// The plain loops run the parallel form (tickPar), its coefficients stepping every kRun samples while the cutoff moves
-+// and held across the buffer when it doesn't. The voice FEEDBACK loops run tick(), ramping every sample.
++namespace {
++/// Samples the plain loops convert at a time (q31 to float in, float to q31 out), on the stack
++constexpr int32_t kChunk = 64;
++
++/// q31 in as floats times the input gain (the drive comes later): four at a time when the samples are packed
++[[gnu::always_inline]] inline void inToFloat(const q31_t* s, int32_t inc, float* x, int32_t n, float gain) {
++	int32_t i = 0;
++	if (inc == 1) {
++		for (; i + 4 <= n; i += 4) {
++			vst1q_f32(x + i, vmulq_n_f32(vcvtq_f32_s32(vld1q_s32(s + i)), gain));
++		}
++	}
++	for (; i < n; i++) {
++		x[i] = static_cast<float>(s[i * inc]) * gain;
++	}
++}
++
++/// The outputs times the output gain back to q31, saturating (as q31_from_float, vcvt.s32.f32 #31)
++[[gnu::always_inline]] inline void outToQ31(const float* y, int32_t n, q31_t* s, int32_t inc, float gain) {
++	int32_t i = 0;
++	if (inc == 1) {
++		for (; i + 4 <= n; i += 4) {
++			vst1q_s32(s + i, vcvtq_n_s32_f32(vmulq_n_f32(vld1q_f32(y + i), gain), 31));
++		}
++	}
++	for (; i < n; i++) {
++		s[i * inc] = q31_from_float(y[i] * gain);
++	}
++}
++} // namespace
++
++// The plain loops run the parallel form (tickPar, its sums as there), its coefficients stepping every kRun samples
++// while the cutoff moves and held across the buffer when it doesn't. The samples go in and out as floats through a
++// buffer, so the loop moves no value between the FPU and the integer core. The voice FEEDBACK loops run tick(),
++// ramping every sample.
++
++template <bool kDrive>
++[[gnu::noinline, gnu::hot]] void BrophetFilter::runPar(float* x, int32_t m, State& st, float& y0, const Par& pIn,
++                                                       float ceil, float invCeil, float wet) {
++	const Par p = pIn; // a copy, so the stores to x can't be the coefficients: they stay in registers
++	// The chain from one sample to the next: x - sat, y = Y0 + G x, its clipper, sat. Everything else (the next Y0,
++	// the states, the DC blocker) waits only on x - sat, so it runs while the chain does.
++	float bpf = st.bpf, lpf = st.lpf, nbpf = st.nbpf, nlpf = st.nlpf, sat = st.sat, dc = st.dc, y0v = y0;
++	for (int32_t i = 0; i < m; i++) {
++		float in = x[i];
++		if constexpr (kDrive) {
++			in = driveIn(in, ceil, invCeil, wet);
++		}
++		const float xs = in - sat;
++		const float y = y0v + p.g * xs;
++		const float yc = fastClamp(y, -4.f, 4.f);
++		sat = yc * (0.13335f - (0.13335f * 0.125f) * std::fabs(yc));
++		y0v = ((p.r0 * bpf + p.r1 * lpf) + (p.r2 * nbpf + p.r3 * nlpf)) + (p.rx * xs + p.rc);
++		const float bpf1 = (p.a11 * bpf + p.a12 * lpf) + p.f * xs;
++		const float lpf1 = (p.a21 * bpf + p.a22 * lpf) + (p.f2 * xs + 1.0e-7f);
++		nbpf = (p.fd2 * lpf1 + p.a33 * nbpf) + p.a34 * nlpf;
++		nlpf = nlpf + p.fn * nbpf;
++		bpf = bpf1, lpf = lpf1;
++		const float out = y - dc;
++		dc += out * kDcCoef;
++		x[i] = out;
++	}
++	st = {bpf, lpf, nbpf, nlpf, sat, dc};
++	y0 = y0v;
++}
 +
 +template <bool kDrive>
 +void BrophetFilter::runMono(q31_t* startSample, q31_t* endSample, int32_t sampleIncrement) {
 +	const int32_t n = static_cast<int32_t>((endSample - startSample + sampleIncrement - 1) / sampleIncrement);
-+	const Coefs from = coefsFor(w_);
-+	const Coefs to = coefsFor(wTarget_);
++	const Coefs from = coefsForNoFlags(w_);
++	const Coefs to = coefsForNoFlags(wTarget_);
 +	const float inv = (n > 0) ? 1.f / static_cast<float>(n) : 0.f;
 +	const float stepF = (to.f - from.f) * inv, stepFn = (to.fn - from.fn) * inv;
-+	const int32_t len = (stepF != 0.f || stepFn != 0.f) ? kRun : std::max<int32_t>(n, 1);
-+	const float d = d_, dn = dn_, inGain = inGain_, outGain = outGain_, ceil = ceil_, invCeil = invCeil_, wet = wet_;
++	const int32_t len = (nonZeroF(stepF) || nonZeroF(stepFn)) ? kRun : std::max<int32_t>(n, 1);
++	const float d = d_, inGain = inGain_, outGain = outGain_, ceil = ceil_, invCeil = invCeil_, wet = wet_;
 +	State st = l;
++	Par p;
++	float y0 = 0.f;
++	int32_t runLeft = 0;
++	float x[kChunk];
 +	q31_t* s = startSample;
-+	for (int32_t done = 0; done < n; done += len) {
-+		const int32_t m = std::min(len, n - done);
-+		const Par p = parFor(coefsAt(from, stepF, stepFn, done, m), d, dn);
-+		float y0 = y0For(st, p);
-+		for (int32_t i = 0; i < m; i++, s += sampleIncrement) {
-+			float x = static_cast<float>(*s) * inGain;
-+			if constexpr (kDrive) {
-+				x = driveIn(x, ceil, invCeil, wet);
++	for (int32_t done = 0; done < n;) {
++		const int32_t cn = std::min(kChunk, n - done);
++		inToFloat(s, sampleIncrement, x, cn, inGain);
++		for (int32_t i = 0; i < cn;) {
++			if (runLeft == 0) {
++				runLeft = std::min(len, n - done - i);
++				p = parForSame(coefsAt(from, stepF, stepFn, done + i, runLeft).f, d);
++				y0 = y0For(st, p);
 +			}
-+			*s = toQ31(tickPar(x, st, y0, p) * outGain);
++			const int32_t j = std::min(runLeft, cn - i);
++			runPar<kDrive>(x + i, j, st, y0, p, ceil, invCeil, wet);
++			i += j;
++			runLeft -= j;
 +		}
++		outToQ31(x, cn, s, sampleIncrement, outGain);
++		s += cn * sampleIncrement;
++		done += cn;
 +	}
 +	l = st;
 +	w_ = wTarget_;
@@ -21175,10 +22188,10 @@ index 000000000..00c526902
 +} // namespace deluge::dsp::filter
 diff --git a/src/deluge/dsp/filter/brophet.h b/src/deluge/dsp/filter/brophet.h
 new file mode 100644
-index 000000000..69232c251
+index 000000000..da62643e7
 --- /dev/null
 +++ b/src/deluge/dsp/filter/brophet.h
-@@ -0,0 +1,203 @@
+@@ -0,0 +1,248 @@
 +/*
 + * BROPHET filter: the "old" filter of Pro-54, Cmajor's port of Native Instruments' Pro-53.
 + *
@@ -21195,6 +22208,7 @@ index 000000000..69232c251
 +#include "dsp/filter/filter.h"
 +#include "util/fixedpoint.h"
 +#include <arm_neon.h>
++#include <bit>
 +
 +namespace deluge::dsp::filter {
 +
@@ -21307,6 +22321,37 @@ index 000000000..69232c251
 +		return p;
 +	}
 +
++	/// parFor() for this filter's own coefficients, whose two stages always share their frequency and damping (fmax_
++	/// and fnmax_, d_ and dn_ are set together, so c.f == c.fn and d == dn): the same values from the same operations,
++	/// with each term the two stages share worked out once (y0nbpf is a21, y0nlpf a22, a33 a11, a34 a12, and so on)
++	[[gnu::always_inline]] static inline Par parForSame(float f, float d) {
++		Par p;
++		p.f = f;
++		p.f2 = f * f;
++		p.a11 = 1.f - f * d;
++		p.a12 = -f;
++		p.a21 = f * p.a11;
++		p.a22 = 1.f - p.f2;
++		p.fn = f;
++		p.fd2 = f * d;
++		p.a33 = p.a11;
++		p.a34 = p.a12;
++		const float k = f * p.fd2; // fn fd2
++		const float y0bpf = k * p.a21, y0lpf = k * p.a22, y0nbpf = p.a21, y0nlpf = p.a22;
++		const float y0c = k * 1.0e-7f;
++		p.g = k * p.f2;
++		// parFor()'s sums over the rows of A without its zero terms (adding a zero product changes nothing), in its
++		// order
++		const float fd2a21 = p.fd2 * p.a21, fd2a22 = p.fd2 * p.a22;
++		p.r0 = ((y0bpf * p.a11 + y0lpf * p.a21) + y0nbpf * fd2a21) + y0nlpf * y0bpf;
++		p.r1 = ((y0bpf * p.a12 + y0lpf * p.a22) + y0nbpf * fd2a22) + y0nlpf * y0lpf;
++		p.r2 = y0nbpf * p.a33 + y0nlpf * y0nbpf;
++		p.r3 = y0nbpf * p.a34 + y0nlpf * y0nlpf;
++		p.rx = ((y0bpf * f + y0lpf * p.f2) + y0nbpf * (p.fd2 * p.f2)) + y0nlpf * p.g;
++		p.rc = ((y0c + y0lpf * 1.0e-7f) + y0nbpf * (p.fd2 * 1.0e-7f)) + y0nlpf * y0c;
++		return p;
++	}
++
 +	/// Y0 for a channel's states at these coefficients (a run's first sample)
 +	[[gnu::always_inline]] static inline float y0For(const State& s, const Par& p) {
 +		return p.fn * p.fd2 * (p.a21 * s.bpf + p.a22 * s.lpf + 1.0e-7f) + p.fn * p.a33 * s.nbpf
@@ -21348,6 +22393,16 @@ index 000000000..69232c251
 +		c.fn = std::clamp(w, 0.f, fnmax_);
 +		return c;
 +	}
++	/// coefsFor() clamping through NEON (no float compare, so no wait for its flags): the same for any cutoff (0 or
++	/// more)
++	[[nodiscard]] Coefs coefsForNoFlags(float w) const {
++		Coefs c;
++		c.f = fastClamp(w, 0.f, fmax_);
++		c.fn = fastClamp(w, 0.f, fnmax_);
++		return c;
++	}
++	/// x != 0 as an integer test (a float compare waits for the FPU's flags on the A9)
++	[[gnu::always_inline]] static inline bool nonZeroF(float x) { return (std::bit_cast<uint32_t>(x) << 1) != 0u; }
 +
 +	/// The DC blocker: about 0.8 Hz, as Pro-54 (pitchToFreq(-40) * 2 pi / 44100)
 +	static constexpr float kDcCoef = 1.1586e-4f;
@@ -21359,6 +22414,9 @@ index 000000000..69232c251
 +	static constexpr int32_t kRun = 8;
 +	template <bool kDrive>
 +	void runMono(q31_t* startSample, q31_t* endSample, int32_t sampleIncrement);
++	/// The parallel form over m samples (x in, the outputs out, in place): runMono()'s loop
++	template <bool kDrive>
++	static void runPar(float* x, int32_t m, State& st, float& y0, const Par& p, float ceil, float invCeil, float wet);
 +	template <bool kDrive>
 +	void runStereo(q31_t* startSample, q31_t* endSample);
 +	template <bool kDrive>
@@ -27475,10 +28533,10 @@ index 000000000..ece9673ce
 +} // namespace deluge::dsp
 diff --git a/src/deluge/dsp/tb303/open303.cpp b/src/deluge/dsp/tb303/open303.cpp
 new file mode 100644
-index 000000000..54e29af07
+index 000000000..b83d3a86e
 --- /dev/null
 +++ b/src/deluge/dsp/tb303/open303.cpp
-@@ -0,0 +1,900 @@
+@@ -0,0 +1,917 @@
 +/*
 + * Copyright © 2026 Synthstrom Audible Limited
 + *
@@ -27801,7 +28859,7 @@ index 000000000..54e29af07
 +	filter.setSampleRate(oversampledRate());
 +	highpass1.setup(OnePole::HIGHPASS, fishBass ? 12.f : 44.486f, oversampledRate());
 +	// The decimator's state belongs to the old rate. The filter's coefficients jump to the new one.
-+	antiAlias.reset();
++	decimator.reset();
 +	filterJump = true;
 +}
 +
@@ -27932,7 +28990,7 @@ index 000000000..54e29af07
 +		highpass2.reset();
 +		allpass.reset();
 +		notch.reset();
-+		antiAlias.reset();
++		decimator.reset();
 +		ampDeClicker.reset();
 +		driveLowIn = driveLowOut = driveTone = 0.f;
 +		mufflerLow = 0.f;
@@ -28027,7 +29085,7 @@ index 000000000..54e29af07
 +	highpass2.reset();
 +	allpass.reset();
 +	notch.reset();
-+	antiAlias.reset();
++	decimator.reset();
 +	ampDeClicker.reset();
 +	driveLowIn = driveLowOut = driveTone = 0.f;
 +	mufflerLow = 0.f;
@@ -28092,7 +29150,7 @@ index 000000000..54e29af07
 +	uint32_t increment = phaseIncrement;
 +	OnePole inputHighpass = highpass1;
 +	TeeBeeFilter ladder = filter;
-+	AntiAliasFilter decimator = antiAlias;
++	HalfbandDecimator decimatorNow = decimator;
 +	float amp = lastAmp;
 +
 +	// The plain loop's amplitude: the note steady through the buffer, so its decay or release as one sum. A note just
@@ -28192,6 +29250,7 @@ index 000000000..54e29af07
 +
 +				ladder.step();
 +				float out = 0.f;
++				float x0 = 0.f; // At 2x, the earlier of the pair for the decimator
 +#pragma GCC unroll 2
 +				for (int32_t j = 0; j < oversampling; j++) {
 +					int32_t index = phaseNow >> fracBits;
@@ -28200,7 +29259,17 @@ index 000000000..54e29af07
 +					float x = waveLevel * readTable(wave, index, frac);
 +					x = inputHighpass.process(-x);
 +					x = ladder.process<mode, true>(x);
-+					out = (oversampling > 1) ? decimator.process(x) : x;
++					if constexpr (oversampling > 1) {
++						if (j == 0) {
++							x0 = x;
++						}
++						else {
++							out = decimatorNow.process(x0, x);
++						}
++					}
++					else {
++						out = x;
++					}
 +				}
 +				out = allpassNow.process(out);
 +				out = highpass2Now.process(out);
@@ -28255,6 +29324,7 @@ index 000000000..54e29af07
 +				}
 +				ladder.step();
 +				float out = 0.f;
++				float x0 = 0.f; // At 2x, the earlier of the pair for the decimator
 +				for (int32_t j = 0; j < oversampling; j++) {
 +					int32_t index = phaseNow >> fracBits;
 +					float frac = (float)(phaseNow & ((1u << fracBits) - 1)) * (1.f / (1u << fracBits));
@@ -28290,7 +29360,12 @@ index 000000000..54e29af07
 +						out = mLow + high;
 +					}
 +					if constexpr (oversampling > 1) {
-+						out = decimator.process(out);
++						if (j == 0) {
++							x0 = out;
++						}
++						else {
++							out = decimatorNow.process(x0, out);
++						}
 +					}
 +				}
 +				out = allpass.process(out);
@@ -28316,7 +29391,7 @@ index 000000000..54e29af07
 +	phaseIncrement = increment;
 +	highpass1 = inputHighpass;
 +	filter = ladder;
-+	antiAlias = decimator;
++	decimator = decimatorNow;
 +	lastAmp = amp;
 +	driveLowIn = lowIn;
 +	driveLowOut = lowOut;
@@ -28381,10 +29456,10 @@ index 000000000..54e29af07
 +#endif
 diff --git a/src/deluge/dsp/tb303/open303.h b/src/deluge/dsp/tb303/open303.h
 new file mode 100644
-index 000000000..d20f4aed7
+index 000000000..9190cfdcb
 --- /dev/null
 +++ b/src/deluge/dsp/tb303/open303.h
-@@ -0,0 +1,517 @@
+@@ -0,0 +1,538 @@
 +/*
 + * Copyright © 2026 Synthstrom Audible Limited
 + *
@@ -28584,38 +29659,59 @@ index 000000000..d20f4aed7
 +	float x1 = 0.f, x2 = 0.f, y1 = 0.f, y2 = 0.f;
 +};
 +
-+/// The 2x decimator's lowpass: a 10th order elliptic to the spec of Open303's 4x one (0.1 dB ripple to 19.9 kHz,
-+/// 96 dB down from 24 kHz), which is all the half band needs. Split into biquads so it holds up in single precision.
-+class AntiAliasFilter {
++/// The 2x decimator: a polyphase IIR halfband, two chains of four allpasses, one per oversampled phase (Laurent de
++/// Soras' hiir design): flat to 18 kHz, -3 dB at 22.05 kHz, 103 dB down from 26.1 kHz. Replaced a 10th order elliptic
++/// in Bribes CPU pass 3 at about a third of its cost (its phase near the top differs, and 18 to 22 kHz rolls off: not
++/// heard in a blind A/B).
++class HalfbandDecimator {
 +public:
-+	[[gnu::always_inline]] inline float process(float in) {
-+		float x = in;
-+#pragma GCC unroll 5
-+		for (int32_t s = 0; s < kNumSections; s++) {
-+			// Transposed direct form II
-+			const float* c = kSections[s];
-+			std::array<float, 2>& z = state[s];
-+			float y = c[0] * x + z[0];
-+			z[0] = c[1] * x + c[3] * y + z[1];
-+			z[1] = c[2] * x + c[4] * y;
-+			x = y;
++	/// The two oversampled samples, the earlier first, in; one sample out
++	[[gnu::always_inline]] inline float process(float x0, float x1) {
++		// Each allpass, (c + z^-1) / (1 + c z^-1) at the output rate, as y = c x + k with k = x - c y kept for the next
++		// sample: one multiply-add on the chain, the other off it. The later sample takes coefficients 0, 2, 4, 6, the
++		// earlier 1, 3, 5, 7, side by side in NEON's two lanes (in d16 to d31, which leaves the scalar maths around it
++		// its registers).
++#if defined(__ARM_NEON) || defined(__ARM_NEON__)
++		float32x2_t v = vset_lane_f32(x0, vdup_n_f32(x1), 1);
++#pragma GCC unroll 4
++		for (int32_t s = 0; s < kNumStages; s++) {
++			const float32x2_t c = vld1_f32(kCoefs[s]);
++			const float32x2_t y = vmla_f32(state[s], c, v);
++			state[s] = vmls_f32(v, c, y);
++			v = y;
 +		}
-+		return x;
++		return 0.5f * (vget_lane_f32(v, 0) + vget_lane_f32(v, 1));
++#else
++		float a = x1;
++		float b = x0;
++#pragma GCC unroll 4
++		for (int32_t s = 0; s < kNumStages; s++) {
++			const float ya = kCoefs[s][0] * a + state[s][0];
++			state[s][0] = a - kCoefs[s][0] * ya;
++			a = ya;
++			const float yb = kCoefs[s][1] * b + state[s][1];
++			state[s][1] = b - kCoefs[s][1] * yb;
++			b = yb;
++		}
++		return 0.5f * (a + b);
++#endif
 +	}
 +	void reset() { state = {}; }
 +
 +private:
-+	static constexpr int32_t kNumSections = 5;
-+	// b0, b1, b2, -a1, -a2 for each section, from scipy.signal.ellip(10, 0.1, 96, 19869.255, fs=88200, output="sos")
-+	static constexpr float kSections[kNumSections][5] = {
-+	    {0.0027827938807907684f, 0.0052355831267349761f, 0.0027827938807907689f, 1.0823603008568117f,
-+	     -0.33987110827288941f},
-+	    {1.f, 1.235988887664109f, 1.f, 0.83705509050142057f, -0.5034760784124237f},
-+	    {1.f, 0.66247475173152548f, 1.f, 0.55470586887303197f, -0.69808653803085274f},
-+	    {1.f, 0.34482356832549166f, 1.f, 0.36257905143423175f, -0.84718697139064403f},
-+	    {1.f, 0.21300777179850966f, 1.f, 0.27650982059747592f, -0.95341969281014882f},
++	static constexpr int32_t kNumStages = 4;
++	// hiir's compute_coefs_spec_order_tbw(8, (26100 - 18000) / 2 / 88200), in pairs: the later sample's, the earlier's
++	static constexpr float kCoefs[kNumStages][2] = {
++	    {0.037626514021033682f, 0.14025808959464806f},
++	    {0.28292026604941256f, 0.43826926324487847f},
++	    {0.58653433161680857f, 0.71885551178769624f},
++	    {0.83581470660382784f, 0.94476504906938996f},
 +	};
-+	std::array<std::array<float, 2>, kNumSections> state{};
++#if defined(__ARM_NEON) || defined(__ARM_NEON__)
++	std::array<float32x2_t, kNumStages> state{};
++#else
++	std::array<std::array<float, 2>, kNumStages> state{};
++#endif
 +};
 +
 +/// Open303's TeeBeeFilter: a ladder with a highpass in its feedback path. Open303 leaves it linear (its saturation is
@@ -28898,7 +29994,7 @@ index 000000000..d20f4aed7
 +	Biquad ampDeClicker;
 +	OnePole highpass1, highpass2, allpass;
 +	Biquad notch;
-+	AntiAliasFilter antiAlias;
++	HalfbandDecimator decimator; ///< 2x only
 +};
 +
 +} // namespace deluge::dsp::tb303
@@ -39008,6 +40104,53 @@ index 039e1203c..400832800 100644
  	bool canDisplayFavourites() override { return true; }
  
  protected:
+diff --git a/src/deluge/gui/ui/keyboard/chords.cpp b/src/deluge/gui/ui/keyboard/chords.cpp
+index 1a863982d..4fab3c6bf 100644
+--- a/src/deluge/gui/ui/keyboard/chords.cpp
++++ b/src/deluge/gui/ui/keyboard/chords.cpp
+@@ -51,13 +51,7 @@ ChordQuality getChordQuality(NoteSet& notes) {
+ 	}
+ }
+ 
+-ChordList::ChordList()
+-    : chords{
+-          kEmptyChord, kMajor,  kMinor,  k6,      k2,   k69,      kSus2,    kSus4,   k7,         k7Sus4,      k7Sus2,
+-          kM7,         kMinor7, kMinor2, kMinor4, kDim, kFullDim, kAug,     kMinor6, kMinorMaj7, kMinor7b5,   kMinor9b5,
+-          kMinor7b5b9, k9,      kM9,     kMinor9, k11,  kM11,     kMinor11, k13,     kM13,       kM13Sharp11, kMinor13,
+-      } {
+-}
++ChordList::ChordList() = default;
+ 
+ Voicing ChordList::getChordVoicing(int8_t chordNo) {
+ 	// Check if chord number is valid
+@@ -312,4 +306,11 @@ PLACE_SDRAM_DATA const std::array<const Chord, 10> otherChords = {
+     kEmptyChord, kEmptyChord, kEmptyChord, kEmptyChord, kEmptyChord,
+ };
+ 
++// After the chords above: this copies them during static initialisation, in definition order within this file.
++PLACE_SDRAM_DATA const Chord ChordList::chords[kUniqueChords] = {
++    kEmptyChord, kMajor,  kMinor,  k6,      k2,   k69,      kSus2,    kSus4,   k7,         k7Sus4,      k7Sus2,
++    kM7,         kMinor7, kMinor2, kMinor4, kDim, kFullDim, kAug,     kMinor6, kMinorMaj7, kMinor7b5,   kMinor9b5,
++    kMinor7b5b9, k9,      kM9,     kMinor9, k11,  kM11,     kMinor11, k13,     kM13,       kM13Sharp11, kMinor13,
++};
++
+ } // namespace deluge::gui::ui::keyboard
+diff --git a/src/deluge/gui/ui/keyboard/chords.h b/src/deluge/gui/ui/keyboard/chords.h
+index be34ef822..db596348f 100644
+--- a/src/deluge/gui/ui/keyboard/chords.h
++++ b/src/deluge/gui/ui/keyboard/chords.h
+@@ -152,7 +152,10 @@ public:
+ 	void adjustChordRowOffset(int8_t offset);
+ 	void adjustVoicingOffset(int8_t chordNo, int8_t offset);
+ 
+-	Chord chords[kUniqueChords];
++	/// The chord library itself is the same for every clip, so it's one shared table rather than a 1848-byte copy in
++	/// every InstrumentClip's KeyboardState (Bribes fast-RAM trim: InstrumentClip 3136 -> 1288 bytes, 4 KB -> 2 KB
++	/// slot).
++	static const Chord chords[kUniqueChords];
+ 	int8_t voicingOffset[kUniqueChords] = {0};
+ 	uint8_t chordRowOffset = 0;
+ 
 diff --git a/src/deluge/gui/ui/keyboard/keyboard_screen.cpp b/src/deluge/gui/ui/keyboard/keyboard_screen.cpp
 index 3b9089ec8..0679f9646 100644
 --- a/src/deluge/gui/ui/keyboard/keyboard_screen.cpp
@@ -50716,7 +51859,7 @@ index 8ba4446a9..b40f41e82 100644
  	NumericLayer* topLayer = nullptr;
  	int8_t nextTransitionDirection = 0;
 diff --git a/src/deluge/hid/hid_sysex.cpp b/src/deluge/hid/hid_sysex.cpp
-index 51a40bfd2..44169c9cd 100644
+index 51a40bfd2..548d998f6 100644
 --- a/src/deluge/hid/hid_sysex.cpp
 +++ b/src/deluge/hid/hid_sysex.cpp
 @@ -1,15 +1,82 @@
@@ -51061,7 +52204,7 @@ index 51a40bfd2..44169c9cd 100644
 +char const* const* pickerKeyOptions = nullptr;
 +size_t pickerKeyCount = 0;
 +bool pickerWasOpen = false;
-+uint8_t pickerBody[4 + (kPickerNameMax + 1) * (kPickerMaxOptions + 1)];
++PLACE_SDRAM_BSS uint8_t pickerBody[4 + (kPickerNameMax + 1) * (kPickerMaxOptions + 1)];
 +int32_t pickerBodyLen = 0;
 +int32_t pendingPick = -1; ///< Option the tablet tapped, chosen from the UI timer
 +/// Browser action the tablet asked for, run from the UI timer: 0 none, 1 go to item pendingBrowserItem, 2 press SELECT,
@@ -51147,7 +52290,7 @@ index 51a40bfd2..44169c9cd 100644
 +}
 +
 +// Browser (preset, song, pattern and sample browsers): the window of names around the selected item
-+uint8_t browserBody[8 + (kBrowserNameMax + 1) + (kBrowserNameMax + 2) * kBrowserWindow];
++PLACE_SDRAM_BSS uint8_t browserBody[8 + (kBrowserNameMax + 1) + (kBrowserNameMax + 2) * kBrowserWindow];
 +int32_t browserBodyLen = 0;
 +bool browserWasOpen = false;
 +uint32_t browserKeyDir = 0;     ///< Hash of the folder path
@@ -51331,7 +52474,7 @@ index 51a40bfd2..44169c9cd 100644
 +/// Send one companion message, whole or not at all: false (nothing sent) if there isn't room in the cable's buffer
 +/// for all of it (a sysex cut off when the buffer fills is lost on the tablet) or the body is too big
 +bool sendFramed(MIDICable& cable, uint8_t const* header, bool withSeq, uint8_t const* body, int32_t bodyLen) {
-+	static uint8_t msg[7 + 1 + kMaxFramedBody + 1];
++	PLACE_SDRAM_BSS static uint8_t msg[7 + 1 + kMaxFramedBody + 1];
 +	if (bodyLen > kMaxFramedBody || static_cast<int32_t>(cable.sendBufferSpace()) < bodyLen + 24) {
 +		return false;
 +	}
@@ -51363,11 +52506,11 @@ index 51a40bfd2..44169c9cd 100644
 +constexpr int32_t kWaveBodyMax = 8 + 1 + kWaveMaxMarkers * 3 + 1 + kStateNameMax + 2 * kWaveCols;
 +constexpr int32_t kWaveNoCol = 0x3FFF;
 +
-+WaveformRenderData waveChunks[kWaveChunks];
++PLACE_SDRAM_BSS WaveformRenderData waveChunks[kWaveChunks];
 +Sample* waveSample = nullptr;
-+uint8_t waveBody[kWaveBodyMax];
++PLACE_SDRAM_BSS uint8_t waveBody[kWaveBodyMax];
 +int32_t waveBodyLen = 0;
-+uint8_t lastWave[kWaveBodyMax];
++PLACE_SDRAM_BSS uint8_t lastWave[kWaveBodyMax];
 +int32_t lastWaveLen = 0;
 +bool waveWasOpen = false;
 +uint32_t waveLastSendTime = 0;
@@ -51809,15 +52952,15 @@ index 51a40bfd2..44169c9cd 100644
 +constexpr int32_t kKnobTextMax = 10;
 +constexpr int32_t kParamsBodyMax = 4 + (kNumKnobs + kMaxEngineKnobs) * (8 + kKnobNameMax + kKnobTextMax);
 +
-+uint8_t paramsBody[kParamsBodyMax];
++PLACE_SDRAM_BSS uint8_t paramsBody[kParamsBodyMax];
 +struct EngineName {
 +	uint32_t param;
 +	char name[kKnobNameMax + 1];
 +};
-+EngineName engineNames[kMaxEngineKnobs]; ///< The engine controls sent in the last PARAMS, by param
++PLACE_SDRAM_BSS EngineName engineNames[kMaxEngineKnobs]; ///< The engine controls sent in the last PARAMS, by param
 +int32_t numEngineNames = 0;
 +int32_t paramsBodyLen = 0;
-+uint8_t lastParams[kParamsBodyMax];
++PLACE_SDRAM_BSS uint8_t lastParams[kParamsBodyMax];
 +int32_t lastParamsLen = 0;
 +
 +/// The sound being played and its params: the synth, or the kit's selected row. False if neither.
@@ -52156,7 +53299,7 @@ index 51a40bfd2..44169c9cd 100644
 +// ---- Gold knobs: what each of the 8 mod buttons puts on the two gold knobs ----
 +constexpr uint8_t kGoldHeader[7] = {0xF0, 0x00, 0x21, 0x7B, 0x01, 0x02, 0x55};
 +constexpr int32_t kGoldBodyMax = 4 + 16 * (6 + kStateNameMax);
-+uint8_t lastGold[kGoldBodyMax];
++PLACE_SDRAM_BSS uint8_t lastGold[kGoldBodyMax];
 +int32_t lastGoldLen = 0;
 +
 +/// A gold knob's name as the Deluge's OLED popup gives it, in English. Engine controls take the name of their pad.
@@ -52349,7 +53492,7 @@ index 51a40bfd2..44169c9cd 100644
 +constexpr int32_t kMaxPanelControls = 48; ///< The most any engine's panel has
 +constexpr int32_t kPanelRowsMax = 16;     ///< Kit rows a drum panel lists (TRIBE, CYC, LXR, GIN)
 +constexpr int32_t kPanelRowNameMax = 10;  ///< Characters of each row's name sent
-+uint8_t lastPanel[3 + 2 * kMaxPanelControls + 3 + kPanelRowsMax * (2 + kPanelRowNameMax) + 12];
++PLACE_SDRAM_BSS uint8_t lastPanel[3 + 2 * kMaxPanelControls + 3 + kPanelRowsMax * (2 + kPanelRowNameMax) + 12];
 +int32_t lastPanelLen = 0;
 +constexpr int32_t kPanelPollMs = 15; ///< How often an open engine panel is checked for knob turns
 +// What the panel shows for a setting a zero amount leaves open (the Deluge deletes a cable set to 0): kept per sound
@@ -54807,7 +55950,7 @@ index 51a40bfd2..44169c9cd 100644
 +		if (w.table == nullptr && w.frames != 0) {
 +			continue; // Can't be, but never read through a null table
 +		}
-+		static uint8_t body[13 + kWaveNameMax + kWaveChunkFrames * kWavePoints];
++		PLACE_SDRAM_BSS static uint8_t body[13 + kWaveNameMax + kWaveChunkFrames * kWavePoints];
 +		const int32_t first = std::max<int32_t>(w.next, 0);
 +		const int32_t count = std::min<int32_t>(kWaveChunkFrames, w.frames - first);
 +		int32_t i = 0;
@@ -55001,7 +56144,7 @@ index 51a40bfd2..44169c9cd 100644
 +	    {{DKind::STANDARD, P::LOCAL_ENV_##e##_SUSTAIN}, S_ENV}, {                                                      \
 +		{DKind::STANDARD, P::LOCAL_ENV_##e##_RELEASE}, S_ENV                                                           \
 +	}
-+constexpr SoundControl kSoundTable[] = {
++PLACE_SDRAM_RODATA constexpr SoundControl kSoundTable[] = {
 +    // 0 OSC 1: type, level, transpose, PW, wave position, carrier feedback
 +    {{DKind::OSC_TYPE, 0, 12}, S_OSC1, 4},
 +    {{DKind::STANDARD, P::LOCAL_OSC_A_VOLUME}, S_OSC1},
@@ -55142,7 +56285,7 @@ index 51a40bfd2..44169c9cd 100644
 +constexpr int32_t kSoundMaskBytes = (kNumSound + 6) / 7;
 +constexpr int32_t kSoundTextMax = 12;
 +constexpr uint8_t kSoundHeader[7] = {0xF0, 0x00, 0x21, 0x7B, 0x01, 0x02, 0x5B};
-+uint8_t lastSound[4 + kSoundMaskBytes + 2 * kNumSound + 1 + 8 * (2 + kSoundTextMax)];
++PLACE_SDRAM_BSS uint8_t lastSound[4 + kSoundMaskBytes + 2 * kNumSound + 1 + 8 * (2 + kSoundTextMax)];
 +int32_t lastSoundLen = 0;
 +uint16_t pendingSound[kNumSound];
 +uint64_t pendingSoundMask[2] = {0, 0};
@@ -55320,16 +56463,16 @@ index 51a40bfd2..44169c9cd 100644
 +constexpr int32_t kMaxClips = 64;
 +constexpr int32_t kSongNameMax = 12;
 +constexpr int32_t kMaxInstances = 64;
-+uint8_t songBody[4 + kMaxClips * (12 + kSongNameMax)];
++PLACE_SDRAM_BSS uint8_t songBody[4 + kMaxClips * (12 + kSongNameMax)];
 +int32_t songBodyLen = 0;
-+uint8_t lastOutputs[4 + kMaxOutputs * (6 + kSongNameMax)];
++PLACE_SDRAM_BSS uint8_t lastOutputs[4 + kMaxOutputs * (6 + kSongNameMax)];
 +constexpr uint8_t kUsbHeader[7] = {0xF0, 0x00, 0x21, 0x7B, 0x01, 0x02, 0x5C};
 +uint8_t lastUsb[8 + kMaxOutputs * 2];
 +int32_t lastUsbLen = 0;
 +int32_t lastOutputsLen = 0;
-+uint8_t lastClips[sizeof(songBody)];
++PLACE_SDRAM_BSS uint8_t lastClips[sizeof(songBody)];
 +int32_t lastClipsLen = 0;
-+uint8_t lastArranger[16 + kMaxOutputs + kMaxInstances * 13];
++PLACE_SDRAM_BSS uint8_t lastArranger[16 + kMaxOutputs + kMaxInstances * 13];
 +uint8_t lastClipPos[4 + kMaxClips * 2];
 +int32_t lastClipPosLen = 0;
 +bool refreshPanels = false; ///< Keepalive: resend the picker, and any closed panel, in case one was missed
@@ -55604,7 +56747,7 @@ index 51a40bfd2..44169c9cd 100644
 +
 +constexpr int32_t kMaxKitSampleRows = 32;
 +constexpr int32_t kKitFileMax = 20;
-+uint8_t lastKitSamples[4 + kMaxKitSampleRows * (4 + kSongNameMax + kKitFileMax)];
++PLACE_SDRAM_BSS uint8_t lastKitSamples[4 + kMaxKitSampleRows * (4 + kSongNameMax + kKitFileMax)];
 +int32_t lastKitSamplesLen = 0;
 +uint8_t lastKitActive[8];
 +int32_t lastKitActiveLen = 0;
@@ -56462,7 +57605,7 @@ index 51a40bfd2..44169c9cd 100644
 +		uint32_t size;
 +		uint32_t count;
 +	};
-+	static Bucket buckets[kRamMapSizes];
++	PLACE_SDRAM_BSS static Bucket buckets[kRamMapSizes];
 +	int32_t numBuckets = 0;
 +	uint32_t otherBytes = 0;
 +	uint32_t otherCount = 0;
@@ -58683,6 +59826,29 @@ index 753db1c3a..3f9ea5992 100644
  
  /***********************************************************************************************************************
  Private global variables and functions
+diff --git a/src/deluge/memory/general_memory_allocator.cpp b/src/deluge/memory/general_memory_allocator.cpp
+index 6f96bee9f..5b3267f31 100644
+--- a/src/deluge/memory/general_memory_allocator.cpp
++++ b/src/deluge/memory/general_memory_allocator.cpp
+@@ -19,6 +19,7 @@
+ 
+ #include "definitions_cxx.hpp"
+ #include "io/debug/log.h"
++#include "memory/slow_block.h"
+ #include "memory/stealable.h"
+ #include "processing/engines/audio_engine.h"
+ 
+@@ -106,6 +107,10 @@ void GeneralMemoryAllocator::checkStack(char const* caller) {
+ uint32_t totalMallocTime = 0;
+ int32_t numMallocTimes = 0;
+ #endif
++namespace deluge::memory {
++PLACE_SDRAM_BSS alignas(8) uint8_t slowBlockSpare[kSlowBlockSpareSize];
++} // namespace deluge::memory
++
+ extern "C" void* delugeAlloc(unsigned int requiredSize, bool mayUseOnChipRam) {
+ 	return GeneralMemoryAllocator::get().alloc(requiredSize, mayUseOnChipRam, false, nullptr);
+ }
 diff --git a/src/deluge/memory/lazy_block.h b/src/deluge/memory/lazy_block.h
 new file mode 100644
 index 000000000..e5646d53b
@@ -58791,6 +59957,84 @@ index a3eb6d175..81487ffc4 100644
  		}
  		else {
  			obj = objects_.top();
+diff --git a/src/deluge/memory/slow_block.h b/src/deluge/memory/slow_block.h
+new file mode 100644
+index 000000000..6d4b39a0b
+--- /dev/null
++++ b/src/deluge/memory/slow_block.h
+@@ -0,0 +1,72 @@
++/*
++ * Copyright © 2026 thisisbribery
++ *
++ * This file is part of The Synthstrom Audible Deluge Firmware.
++ *
++ * The Synthstrom Audible Deluge Firmware is free software: you can redistribute it and/or modify it under the
++ * terms of the GNU General Public License as published by the Free Software Foundation,
++ * either version 3 of the License, or (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY;
++ * without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
++ * See the GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License along with this program.
++ * If not, see <https://www.gnu.org/licenses/>.
++ */
++
++#pragma once
++
++#include "memory/general_memory_allocator.h"
++#include <cstddef>
++#include <cstdint>
++#include <new>
++
++namespace deluge::memory {
++
++constexpr size_t kSlowBlockSpareSize = 512;
++/// SlowBlock's last-resort storage, in SDRAM (general_memory_allocator.cpp)
++extern uint8_t slowBlockSpare[kSlowBlockSpareSize];
++
++/// A T owned by pointer and kept on the slow (SDRAM) heap, made along with its owner. For state that only loading,
++/// saving and editing touch: keeping it out of the object keeps the owner (and its allocation size class) small in fast
++/// RAM. Always valid: if SDRAM can't be had it falls back to fast RAM, and only if that fails too to a shared spare.
++template <typename T>
++class SlowBlock {
++public:
++	SlowBlock() { make(); }
++	~SlowBlock() { free(); }
++	SlowBlock(const SlowBlock&) = delete;
++	SlowBlock& operator=(const SlowBlock&) = delete;
++
++	[[nodiscard]] T* get() const { return block_; }
++	T* operator->() const { return block_; }
++	T& operator*() const { return *block_; }
++
++private:
++	[[gnu::noinline, gnu::cold]] void make() {
++		void* address = GeneralMemoryAllocator::get().allocLowSpeed(sizeof(T));
++		if (address == nullptr) [[unlikely]] {
++			address = GeneralMemoryAllocator::get().allocMaxSpeed(sizeof(T));
++		}
++		block_ = (address != nullptr) ? new (address) T() : new (&spare()) T();
++	}
++
++	[[gnu::noinline, gnu::cold]] void free() {
++		if (block_ != &spare()) {
++			block_->~T();
++			GeneralMemoryAllocator::get().dealloc(block_);
++		}
++		block_ = nullptr;
++	}
++
++	/// Last resort if there's no memory at all: one spare block shared by everything, so the owner still works
++	static T& spare() {
++		static_assert(sizeof(T) <= kSlowBlockSpareSize && alignof(T) <= 8, "SlowBlock spare too small for this type");
++		return *reinterpret_cast<T*>(slowBlockSpare);
++	}
++
++	T* block_ = nullptr;
++};
++
++} // namespace deluge::memory
 diff --git a/src/deluge/model/action/action.h b/src/deluge/model/action/action.h
 index e781b4179..e40c57ca3 100644
 --- a/src/deluge/model/action/action.h
@@ -58970,7 +60214,7 @@ index 0a87d46cb..c8b92d362 100644
  }
  
 diff --git a/src/deluge/model/clip/instrument_clip.cpp b/src/deluge/model/clip/instrument_clip.cpp
-index babfd8541..b48a11bef 100644
+index babfd8541..8e1a4995e 100644
 --- a/src/deluge/model/clip/instrument_clip.cpp
 +++ b/src/deluge/model/clip/instrument_clip.cpp
 @@ -27,13 +27,16 @@
@@ -59172,6 +60416,19 @@ index babfd8541..b48a11bef 100644
  	return true;
  }
  
+@@ -2309,10 +2421,10 @@ Error InstrumentClip::setAudioInstrument(Instrument* newInstrument, Song* song,
+ 
+ 	// Arp stuff, so long as not a Kit (but remember, Sound/Synth is the only other option in this function)
+ 	if (newInstrument->type == OutputType::SYNTH) {
+-		arpSettings.cloneFrom(&((SoundInstrument*)newInstrument)->defaultArpSettings);
++		arpSettings.cloneFrom(((SoundInstrument*)newInstrument)->defaultArpSettings.get());
+ 	}
+ 	else if (newInstrument->type == OutputType::KIT) {
+-		arpSettings.cloneFrom(&((Kit*)newInstrument)->defaultArpSettings);
++		arpSettings.cloneFrom(((Kit*)newInstrument)->defaultArpSettings.get());
+ 	}
+ 
+ 	if (shouldSetupPatching) {
 @@ -2392,6 +2504,16 @@ void InstrumentClip::writeDataToFile(Serializer& writer, Song* song) {
  	writer.writeAttribute("drumsZoomLevel", keyboardState.drums.zoom_level);
  	writer.writeAttribute("inKeyScrollOffset", keyboardState.inKey.scrollOffset);
@@ -59210,6 +60467,32 @@ index babfd8541..b48a11bef 100644
  		else if (!strcmp(tagName, "inKeyRowInterval")) {
  			keyboardState.inKey.rowInterval = reader.readTagOrAttributeValueInt();
  		}
+@@ -2711,10 +2847,10 @@ someError:
+ 						}
+ 						outputTypeWhileLoading = output->type;
+ 						if (outputTypeWhileLoading == OutputType::SYNTH) {
+-							arpSettings.cloneFrom(&((SoundInstrument*)output)->defaultArpSettings);
++							arpSettings.cloneFrom(((SoundInstrument*)output)->defaultArpSettings.get());
+ 						}
+ 						else if (outputTypeWhileLoading == OutputType::KIT) {
+-							arpSettings.cloneFrom(&((Kit*)output)->defaultArpSettings);
++							arpSettings.cloneFrom(((Kit*)output)->defaultArpSettings.get());
+ 						}
+ 					}
+ 					reader.exitTag("referToTrackId");
+@@ -2748,10 +2884,10 @@ loadInstrument:
+ 				}
+ 
+ 				if (outputTypeWhileLoading == OutputType::SYNTH) {
+-					arpSettings.cloneFrom(&((SoundInstrument*)output)->defaultArpSettings);
++					arpSettings.cloneFrom(((SoundInstrument*)output)->defaultArpSettings.get());
+ 				}
+ 				else if (outputTypeWhileLoading == OutputType::KIT) {
+-					arpSettings.cloneFrom(&((Kit*)output)->defaultArpSettings);
++					arpSettings.cloneFrom(((Kit*)output)->defaultArpSettings.get());
+ 				}
+ 
+ 				// Add the Instrument to the Song
 @@ -3663,6 +3799,162 @@ void InstrumentClip::ensureScrollWithinKitBounds() {
  }
  
@@ -61007,7 +62290,7 @@ index 000000000..61180b22b
 +
 +} // namespace deluge::default_instruments
 diff --git a/src/deluge/model/instrument/kit.cpp b/src/deluge/model/instrument/kit.cpp
-index b742ae70e..12ce0b5e3 100644
+index b742ae70e..0b2ad175b 100644
 --- a/src/deluge/model/instrument/kit.cpp
 +++ b/src/deluge/model/instrument/kit.cpp
 @@ -30,6 +30,7 @@
@@ -61018,7 +62301,7 @@ index b742ae70e..12ce0b5e3 100644
  #include "model/drum/gate_drum.h"
  #include "model/drum/midi_drum.h"
  #include "model/drum/non_audio_drum.h"
-@@ -41,11 +42,18 @@
+@@ -41,16 +42,23 @@
  #include "playback/mode/playback_mode.h"
  #include "playback/mode/session.h"
  #include "processing/engines/audio_engine.h"
@@ -61037,6 +62320,12 @@ index b742ae70e..12ce0b5e3 100644
  
  namespace params = deluge::modulation::params;
  
+ Kit::Kit() : Instrument(OutputType::KIT), drumsWithRenderingActive(sizeof(Drum*)), arpeggiator(), defaultArpSettings() {
+-	defaultArpSettings.numOctaves = 1;
++	defaultArpSettings->numOctaves = 1;
+ 	firstDrum = nullptr;
+ 	selectedDrum = nullptr;
+ 	drumsWithRenderingActive.emptyingShouldFreeMemory = false;
 @@ -117,6 +125,14 @@ bool Kit::writeDataToFile(Serializer& writer, Clip* clipForSavingOutputOnly, Son
  	}
  
@@ -61080,6 +62369,17 @@ index b742ae70e..12ce0b5e3 100644
  		else if (!strcmp(tagName, "selectedDrumIndex")) {
  			selectedDrumIndex = reader.readTagOrAttributeValueInt();
  			reader.exitTag("selectedDrumIndex");
+@@ -309,8 +346,8 @@ doReadDrum:
+ 			reader.exitTag();
+ 		}
+ 		else {
+-			Error result = GlobalEffectableForClip::readTagFromFile(reader, tagName, &paramManager,
+-			                                                        readAutomationUpToPos, &defaultArpSettings, song);
++			Error result = GlobalEffectableForClip::readTagFromFile(
++			    reader, tagName, &paramManager, readAutomationUpToPos, defaultArpSettings.get(), song);
+ 			if (result == Error::NONE) {}
+ 			else if (result != Error::RESULT_TAG_UNUSED) {
+ 				return result;
 @@ -538,6 +575,8 @@ bool Kit::renderGlobalEffectableForClip(ModelStackWithTimelineCounter* modelStac
                                          int32_t amplitudeAtStart, int32_t amplitudeAtEnd) {
  	bool rendered = false;
@@ -61111,6 +62411,15 @@ index b742ae70e..12ce0b5e3 100644
  
  		NoteRowVector* noteRows = &((InstrumentClip*)activeClip)->noteRows;
  
+@@ -848,7 +891,7 @@ void Kit::renderNonAudioArpPostOutput(std::span<StereoSample> output) {
+ 
+ void Kit::beenEdited(bool shouldMoveToEmptySlot) {
+ 	if (activeClip) {
+-		defaultArpSettings.cloneFrom(&((InstrumentClip*)activeClip)->arpSettings);
++		defaultArpSettings->cloneFrom(&((InstrumentClip*)activeClip)->arpSettings);
+ 	}
+ 	Instrument::beenEdited(shouldMoveToEmptySlot);
+ }
 @@ -1288,6 +1331,23 @@ int32_t Kit::doTickForwardForArp(ModelStack* modelStack, int32_t currentPos) {
  	return ticksTilNextArpEvent;
  }
@@ -61238,13 +62547,24 @@ index b742ae70e..12ce0b5e3 100644
  	for (Drum* thisDrum = firstDrum; thisDrum; thisDrum = thisDrum->next) {
  		if (thisDrum->type == DrumType::GATE) {
 diff --git a/src/deluge/model/instrument/kit.h b/src/deluge/model/instrument/kit.h
-index 4b7f94fbd..bf717681e 100644
+index 4b7f94fbd..ede27bd72 100644
 --- a/src/deluge/model/instrument/kit.h
 +++ b/src/deluge/model/instrument/kit.h
-@@ -37,6 +37,20 @@ public:
+@@ -19,6 +19,7 @@
+ 
+ #include "definitions_cxx.hpp"
+ #include "dsp/stereo_sample.h"
++#include "memory/slow_block.h"
+ #include "model/global_effectable/global_effectable_for_clip.h"
+ #include "model/instrument/instrument.h"
+ #include "modulation/arpeggiator.h"
+@@ -36,7 +37,22 @@ public:
+ 	Kit();
  
  	ArpeggiatorForKit arpeggiator;
- 	ArpeggiatorSettings defaultArpSettings;
+-	ArpeggiatorSettings defaultArpSettings;
++	/// Only loading, saving and new clips use this, so it lives in SDRAM (Bribes fast-RAM trim).
++	deluge::memory::SlowBlock<ArpeggiatorSettings> defaultArpSettings;
 +	/// On a preset kit (LXR, Cycles): the preset last kept from its Kit presets list, the file name without .XML, or
 +	/// "*" for Default. Empty if none was. Saved with the kit.
 +	String presetName;
@@ -61262,7 +62582,7 @@ index 4b7f94fbd..bf717681e 100644
  
  	Drum* getNextDrum(Drum* fromSoundSource);
  	Drum* getPrevDrum(Drum* fromSoundSource);
-@@ -172,6 +186,7 @@ protected:
+@@ -172,6 +188,7 @@ protected:
  	bool isKit() override { return true; }
  
  private:
@@ -63208,7 +64528,7 @@ index accabdcf2..2d0c59986 100644
  	}
  	else if (drum) {
 diff --git a/src/deluge/model/note/note_row.h b/src/deluge/model/note/note_row.h
-index ca04ec3f5..9a2db6046 100644
+index ca04ec3f5..32ed08c43 100644
 --- a/src/deluge/model/note/note_row.h
 +++ b/src/deluge/model/note/note_row.h
 @@ -38,6 +38,8 @@
@@ -63228,7 +64548,7 @@ index ca04ec3f5..9a2db6046 100644
  };
  
  struct PendingNoteOnList {
-@@ -126,8 +129,9 @@ public:
+@@ -126,8 +129,13 @@ public:
  
  	int16_t y; // This has to be at the top
  	bool muted;
@@ -63237,9 +64557,23 @@ index ca04ec3f5..9a2db6046 100644
 +	int8_t monoSoundingOctave = 0; // Mono synth or MIDI clips: the octave the row's note started in
 +	bool mutedBeforeStemExport;    // Used by stem export to restore previous state
 +	bool exportStem;               // Used by stem export to flag if this note row should be exported
++	// Bribes fast-RAM trim: these two bytes sit here, in what was padding, instead of each taking 4 bytes further down.
++	// NoteRow 256 -> 248 bytes, so a clip's row vector holds its first 8 rows in a 2 KB allocator slot, not 4 KB.
++	uint8_t probabilityValue;
++	uint8_t fillValue;
  
  	int32_t loopLengthIfIndependent; // 0 means obeying parent
  	int32_t lastProcessedPosIfIndependent;
+@@ -145,9 +153,7 @@ public:
+ 	DrumName* firstOldDrumName;
+ 	NoteVector notes;
+ 	// values for whole row
+-	uint8_t probabilityValue;
+ 	Iterance iteranceValue;
+-	uint8_t fillValue;
+ 	// These are deprecated, and only used during loading for compatibility with old song files
+ 	LearnedMIDI muteMIDICommand;
+ 	LearnedMIDI midiInput;
 diff --git a/src/deluge/model/output.cpp b/src/deluge/model/output.cpp
 index 6db9d8696..f8da20cb0 100644
 --- a/src/deluge/model/output.cpp
@@ -63681,7 +65015,7 @@ index 000000000..6e97d47f9
 +
 +} // namespace deluge::scenes
 diff --git a/src/deluge/model/song/song.cpp b/src/deluge/model/song/song.cpp
-index d935c3c5f..dcb1c2a53 100644
+index d935c3c5f..13b263d7d 100644
 --- a/src/deluge/model/song/song.cpp
 +++ b/src/deluge/model/song/song.cpp
 @@ -17,15 +17,18 @@
@@ -63971,7 +65305,22 @@ index d935c3c5f..dcb1c2a53 100644
  	setupPatchingForAllParamManagers();
  	AudioEngine::logAction("aaa4.3");
  
-@@ -2513,7 +2645,14 @@ void Song::renderAudio(std::span<StereoSample> outputBuffer, int32_t* reverbBuff
+@@ -2348,6 +2480,14 @@ skipInstance:
+ 	sortOutWhichClipsAreActiveWithoutSendingPGMs(modelStack, playbackWillStartInArrangerAtPos);
+ 	AudioEngine::logAction("aaa5.2");
+ 
++	// Bribes fast-RAM trim: loading appends note rows one at a time, which leaves each clip's row vector in a bigger
++	// allocation than it needs (8 kit rows sat in a 4 KB block). Give the spare back now the rows are all in.
++	for (Clip* clip : AllClips::everywhere(this)) {
++		if (clip->type == ClipType::INSTRUMENT) {
++			static_cast<InstrumentClip*>(clip)->noteRows.shrinkAllocationToFit();
++		}
++	}
++
+ 	AudioEngine::routineWithClusterLoading();
+ 
+ 	return Error::NONE;
+@@ -2513,7 +2653,14 @@ void Song::renderAudio(std::span<StereoSample> outputBuffer, int32_t* reverbBuff
  	ModelStack* modelStack = setupModelStackWithSong(modelStackMemory, this);
  
  	AudioEngine::logAction("Start output render");
@@ -63987,7 +65336,7 @@ index d935c3c5f..dcb1c2a53 100644
  		if (!output->inValidState) {
  			continue;
  		}
-@@ -2522,8 +2661,38 @@ void Song::renderAudio(std::span<StereoSample> outputBuffer, int32_t* reverbBuff
+@@ -2522,8 +2669,38 @@ void Song::renderAudio(std::span<StereoSample> outputBuffer, int32_t* reverbBuff
  		    (output->getActiveClip() && isClipActive(output->getActiveClip()->getClipBeingRecordedFrom()));
  		ENTER_CRITICAL_SECTION();
  		if (output->shouldRenderInSong()) {
@@ -64028,7 +65377,7 @@ index d935c3c5f..dcb1c2a53 100644
  		}
  		EXIT_CRITICAL_SECTION();
  #if DO_AUDIO_LOG
-@@ -2532,6 +2701,11 @@ void Song::renderAudio(std::span<StereoSample> outputBuffer, int32_t* reverbBuff
+@@ -2532,6 +2709,11 @@ void Song::renderAudio(std::span<StereoSample> outputBuffer, int32_t* reverbBuff
  		AudioEngine::logAction(buf);
  #endif
  	}
@@ -64040,7 +65389,7 @@ index d935c3c5f..dcb1c2a53 100644
  	AudioEngine::logAction("done rendering outputs");
  	// If recording the "MIX", this is the place where we want to grab it - before any master FX or volume applied
  	// Go through each SampleRecorder, feeding them audio
-@@ -2623,7 +2797,7 @@ void Song::setTimePerTimerTick(uint64_t newTimeBig, bool shouldLogAction) {
+@@ -2623,7 +2805,7 @@ void Song::setTimePerTimerTick(uint64_t newTimeBig, bool shouldLogAction) {
  }
  
  bool Song::hasAnySwing() {
@@ -64049,7 +65398,7 @@ index d935c3c5f..dcb1c2a53 100644
  }
  
  void Song::resyncLFOs(bool reset_state) {
-@@ -3432,6 +3606,9 @@ void Song::replaceInstrument(Instrument* oldOutput, Instrument* newOutput, bool
+@@ -3432,6 +3614,9 @@ void Song::replaceInstrument(Instrument* oldOutput, Instrument* newOutput, bool
  		}
  	}
  
@@ -64059,7 +65408,7 @@ index d935c3c5f..dcb1c2a53 100644
  	// We don't detach the Instrument's activeClip here anymore. This happens in InstrumentClip::changeInstrument(),
  	// called below. If we changed it here, near-future calls to the audio routine could cause new voices to be
  	// sounded, with no later unassignment.
-@@ -3822,6 +3999,66 @@ void Song::setupPatchingForAllParamManagers() {
+@@ -3822,6 +4007,66 @@ void Song::setupPatchingForAllParamManagers() {
  	}
  }
  
@@ -64126,7 +65475,20 @@ index d935c3c5f..dcb1c2a53 100644
  // Returns NULL if couldn't find one.
  // Supply stealInto to have it delete the "backed up" element, putting the contents into stealInto.
  ParamManager* Song::getBackedUpParamManagerForExactClip(ModControllableAudio* modControllable, Clip* clip,
-@@ -4830,7 +5067,7 @@ bool Song::shouldOldOutputBeReplaced(Clip* clip, Availability* availabilityRequi
+@@ -4378,10 +4623,10 @@ void Song::sortOutWhichClipsAreActiveWithoutSendingPGMs(ModelStack* modelStack,
+ 		if (output->getActiveClip()) {
+ 			if (output->type == OutputType::SYNTH) {
+ 				((SoundInstrument*)output)
+-				    ->defaultArpSettings.cloneFrom(&((InstrumentClip*)output->getActiveClip())->arpSettings);
++				    ->defaultArpSettings->cloneFrom(&((InstrumentClip*)output->getActiveClip())->arpSettings);
+ 			}
+ 			else if (output->type == OutputType::KIT) {
+-				((Kit*)output)->defaultArpSettings.cloneFrom(&((InstrumentClip*)output->getActiveClip())->arpSettings);
++				((Kit*)output)->defaultArpSettings->cloneFrom(&((InstrumentClip*)output->getActiveClip())->arpSettings);
+ 			}
+ 		}
+ 
+@@ -4830,7 +5075,7 @@ bool Song::shouldOldOutputBeReplaced(Clip* clip, Availability* availabilityRequi
  	}
  }
  
@@ -64135,7 +65497,7 @@ index d935c3c5f..dcb1c2a53 100644
  	if (output->type == OutputType::AUDIO) {
  		return output;
  	}
-@@ -4931,13 +5168,13 @@ Output* Song::navigateThroughPresetsForInstrument(Output* output, int32_t offset
+@@ -4931,13 +5176,13 @@ Output* Song::navigateThroughPresetsForInstrument(Output* output, int32_t offset
  			((MIDIInstrument*)oldNonAudioInstrument)->channelSuffix = newChannelSuffix;
  		}
  
@@ -64152,7 +65514,7 @@ index d935c3c5f..dcb1c2a53 100644
  		if (results.error == Error::NO_ERROR_BUT_GET_OUT) {
  removeWorkingAnimationAndGetOut:
  			if (display->haveOLED()) {
-@@ -5073,39 +5310,43 @@ gotAnInstrument: {}
+@@ -5073,39 +5318,43 @@ gotAnInstrument: {}
  
  	// Synth or Kit
  	else {
@@ -64223,7 +65585,7 @@ index d935c3c5f..dcb1c2a53 100644
  		}
  
  		display->displayLoadingAnimationText("Loading");
-@@ -5334,6 +5575,8 @@ Instrument* Song::getNonAudioInstrumentToSwitchTo(OutputType newOutputType, Avai
+@@ -5334,6 +5583,8 @@ Instrument* Song::getNonAudioInstrumentToSwitchTo(OutputType newOutputType, Avai
  		if (availabilityRequirement == Availability::ANY) {
  			break;
  		}
@@ -64232,7 +65594,7 @@ index d935c3c5f..dcb1c2a53 100644
  		else if (availabilityRequirement == Availability::INSTRUMENT_AVAILABLE_IN_SESSION) {
  			if (!newInstrument || !getClipWithOutput(newInstrument, true)) {
  				break;
-@@ -5740,29 +5983,62 @@ Clip* Song::replaceInstrumentClipWithAudioClip(Clip* oldClip, int32_t clipIndex)
+@@ -5740,29 +5991,62 @@ Clip* Song::replaceInstrumentClipWithAudioClip(Clip* oldClip, int32_t clipIndex)
  	return newClip;
  }
  
@@ -66835,6 +68197,103 @@ index a5d24d74c..415d27813 100644
  	void paramHasAutomationNow(ParamCollectionSummary* summary, int32_t p);
  	void paramHasNoAutomationNow(ModelStackWithParamCollection const* modelStack, int32_t p);
  
+diff --git a/src/deluge/modulation/patch/patch_cable.h b/src/deluge/modulation/patch/patch_cable.h
+index 1c600e238..da9926ab9 100644
+--- a/src/deluge/modulation/patch/patch_cable.h
++++ b/src/deluge/modulation/patch/patch_cable.h
+@@ -20,6 +20,7 @@
+ #include "modulation/automation/auto_param.h"
+ #include "modulation/params/param_descriptor.h"
+ #include "util/fixedpoint.h"
++#include <array>
+ #include <cstdint>
+ 
+ class Sound;
+@@ -35,6 +36,14 @@ Polarity stringToPolarity(std::string_view string);
+ std::string_view polarityToString(Polarity polarity);
+ std::string_view polarityToStringShort(const Polarity polarity);
+ 
++/// Range adjustments for the cables of the Sound being patched right now (Patcher writes entry i for the i-th
++/// range-adjusting Destination). The last entry is the neutral value, for cables nothing adjusts the range of.
++/// A cable keeps an index into this table instead of a pointer: PatchCable 32 -> 28 bytes, so a PatchCableSet
++/// (32 cables) is 928 bytes and fits a 1 KB allocator slot instead of a 2 KB one (Bribes fast-RAM trim).
++constexpr int32_t kNeutralRangeAdjustmentValue = 536870912;
++constexpr uint8_t kNeutralRangeAdjustmentIndex = kMaxNumPatchCables;
++extern std::array<int32_t, kMaxNumPatchCables + 1> rangeFinalValues;
++
+ class PatchCable {
+ public:
+ 	PatchCable() = default;
+@@ -62,13 +71,15 @@ public:
+ 		return (value / 2) + (std::numeric_limits<int32_t>::max() / 2); // Convert from bipolar to unipolar
+ 	}
+ 	[[gnu::always_inline]] [[nodiscard]] int32_t applyRangeAdjustment(int32_t value) const {
+-		int32_t small = multiply_32x32_rshift32(value, *this->rangeAdjustmentPointer);
++		int32_t small = multiply_32x32_rshift32(value, rangeFinalValues[this->rangeAdjustmentIndex]);
+ 		return signed_saturate<32 - 5>(small) << 3; // Not sure if these limits are as wide as they could be...
+ 	}
+ 
+ 	PatchSource from{PatchSource::NONE};
+ 	Polarity polarity{Polarity::BIPOLAR};
++	uint8_t rangeAdjustmentIndex = kNeutralRangeAdjustmentIndex; // into rangeFinalValues; set by setupPatching()
+ 	ParamDescriptor destinationParamDescriptor;
+ 	AutoParam param; // Amounts have to be within +1073741824 and -1073741824
+-	int32_t const* rangeAdjustmentPointer = nullptr;
+ };
++
++static_assert(sizeof(PatchCable) == 28, "PatchCable grew: PatchCableSet must stay <= 1016 bytes (1 KB slot)");
+diff --git a/src/deluge/modulation/patch/patch_cable_set.cpp b/src/deluge/modulation/patch/patch_cable_set.cpp
+index 9c2872c18..4088fec03 100644
+--- a/src/deluge/modulation/patch/patch_cable_set.cpp
++++ b/src/deluge/modulation/patch/patch_cable_set.cpp
+@@ -127,9 +127,6 @@ Destination* PatchCableSet::getDestinationForParam(int32_t p) {
+ 	return nullptr;
+ }
+ 
+-const int32_t neutralRangeAdjustmentValue = 536870912;
+-extern int32_t rangeFinalValues[];
+-
+ void PatchCableSet::setupPatching(ModelStackWithParamCollection const* modelStack) {
+ 
+ 	// Deallocate any old memory
+@@ -184,7 +181,7 @@ goAgainWithoutIncrement:
+ 		ParamDescriptor* ourDescriptor = &patchCables[c].destinationParamDescriptor;
+ 
+ 		// Initialize this other stuff at the same time:
+-		patchCables[c].rangeAdjustmentPointer = &neutralRangeAdjustmentValue;
++		patchCables[c].rangeAdjustmentIndex = kNeutralRangeAdjustmentIndex;
+ 
+ 		// If range-adjust*ing*...
+ 		if (!ourDescriptor->isJustAParam()) {
+@@ -292,7 +289,7 @@ goAgainWithoutIncrement:
+ 				int32_t c = getPatchCableIndex(destination->destinationParamDescriptor.getBottomLevelSource(),
+ 				                               cableDestination);
+ 				if (c != 255) {
+-					patchCables[c].rangeAdjustmentPointer = &rangeFinalValues[i];
++					patchCables[c].rangeAdjustmentIndex = i;
+ 				}
+ 
+ 				// Ensure that any changes to the range/depth (because of sources patched to the range/depth, i.e. the
+diff --git a/src/deluge/modulation/patch/patcher.cpp b/src/deluge/modulation/patch/patcher.cpp
+index 882165dfe..df3762461 100644
+--- a/src/deluge/modulation/patch/patcher.cpp
++++ b/src/deluge/modulation/patch/patcher.cpp
+@@ -56,8 +56,13 @@ void Patcher::recalculateFinalValueForParamWithNoCables(int32_t p, Sound& sound,
+ 	param_final_values_[p - config.firstParam] = final_value;
+ }
+ 
+-int32_t rangeFinalValues[kMaxNumPatchCables]; // TODO: storing these in permanent memory per voice could save a tiny bit
+-                                              // of time... actually so minor though, maybe not worth it.
++// TODO: storing these in permanent memory per voice could save a tiny bit of time... actually so minor though, maybe
++// not worth it. The last entry is never written: it's the neutral value (see patch_cable.h).
++std::array<int32_t, kMaxNumPatchCables + 1> rangeFinalValues = [] {
++	std::array<int32_t, kMaxNumPatchCables + 1> values{};
++	values[kNeutralRangeAdjustmentIndex] = kNeutralRangeAdjustmentValue;
++	return values;
++}();
+ 
+ // You may as well check sourcesChanged before calling this.
+ void Patcher::performPatching(uint32_t sourcesChanged, Sound& sound, ParamManagerForTimeline& param_manager) {
 diff --git a/src/deluge/playback/autofill.cpp b/src/deluge/playback/autofill.cpp
 new file mode 100644
 index 000000000..80d9a9518
@@ -69304,7 +70763,7 @@ index 000000000..830e7bb92
 +
 +} // namespace deluge::dsp::drum_synth
 diff --git a/src/deluge/processing/sound/sound.cpp b/src/deluge/processing/sound/sound.cpp
-index 5f4a82450..153a33828 100644
+index 5f4a82450..d11d7fd17 100644
 --- a/src/deluge/processing/sound/sound.cpp
 +++ b/src/deluge/processing/sound/sound.cpp
 @@ -21,6 +21,7 @@
@@ -70386,7 +71845,7 @@ index 5f4a82450..153a33828 100644
  	// Change mod knob functions over. Switching *to* FM...
  	if (synthMode == SynthMode::FM && oldSynthMode != SynthMode::FM) {
  		for (int32_t f = 0; f < kNumModButtons; f++) {
-@@ -3099,6 +3821,143 @@ void Sound::setSynthMode(SynthMode value, Song* song) {
+@@ -3099,6 +3821,181 @@ void Sound::setSynthMode(SynthMode value, Song* song) {
  	setupPatchingForAllParamManagers(song);
  }
  
@@ -70469,29 +71928,67 @@ index 5f4a82450..153a33828 100644
 +
 +	PatchedParamSet* patchedParams = paramManager->getPatchedParamSet();
 +	deluge::dsp::tb303::Controls controls;
-+	const float cutoffKnob = tb303Knob(patchedParams, params::LOCAL_LPF_FREQ);
-+	controls.cutoff = tb303FishRange ? tb303ExpKnob(cutoffKnob, kTb303FishCutoffMin, kTb303FishCutoffMax)
-+	                                 : tb303ExpKnob(cutoffKnob, kTb303CutoffMin, kTb303CutoffMax);
++
++	// The knobs with libm in their mapping, worked out again only when their values move: a still knob gives the same
++	// answer it did last time. Kept in the engine state block; without one (no memory), worked out every time.
++	EngineFxState* engineFx = engineFx_.getOrMake();
++	EngineFxState::Tb303Mapping scratch;
++	EngineFxState::Tb303Mapping& map = engineFx ? engineFx->tb303Mapping : scratch;
++	const int32_t cutoffValue = patchedParams->getValue(params::LOCAL_LPF_FREQ);
++	const int32_t decayValue = patchedParams->getValue(kTb303DecayParam);
++	const int32_t accentDecayValue = patchedParams->getValue(kTb303AccentDecayParam);
++	const int32_t slideValue = patchedParams->getValue(kTb303SlideParam);
++	const int32_t ampDecayValue = patchedParams->getValue(kTb303AmpDecayParam);
++	const int32_t softAttackValue = patchedParams->getValue(kTb303SoftAttackParam);
++	const bool remap = !map.valid;
++	if (remap || cutoffValue != map.cutoffKnob || tb303FishRange != map.fishRange) [[unlikely]] {
++		const float cutoffKnob = tb303Knob(patchedParams, params::LOCAL_LPF_FREQ);
++		map.cutoff = tb303FishRange ? tb303ExpKnob(cutoffKnob, kTb303FishCutoffMin, kTb303FishCutoffMax)
++		                            : tb303ExpKnob(cutoffKnob, kTb303CutoffMin, kTb303CutoffMax);
++		map.cutoffKnob = cutoffValue;
++		map.fishRange = tb303FishRange;
++	}
++	if (remap || decayValue != map.decayKnob || accentDecayValue != map.accentDecayKnob) [[unlikely]] {
++		map.decay = tb303Decay(tb303Knob(patchedParams, kTb303DecayParam));
++		// The Devil Fish. Accent decay: the 303's half of Decay at the knob's centre, an eighth of that to 8 times it.
++		map.accentDecay =
++		    std::clamp(0.5f * map.decay * std::exp2(6.f * (tb303Knob(patchedParams, kTb303AccentDecayParam) - 0.5f)),
++		               10.f, 3000.f);
++		map.decayKnob = decayValue;
++		map.accentDecayKnob = accentDecayValue;
++	}
++	if (remap || slideValue != map.slideKnob) [[unlikely]] {
++		map.slideTime = tb303ExpKnob(tb303Knob(patchedParams, kTb303SlideParam), kTb303SlideMin, kTb303SlideMax);
++		map.slideKnob = slideValue;
++	}
++	if (remap || ampDecayValue != map.ampDecayKnob) [[unlikely]] {
++		// Amp decay: 60 ms to Open303's 1230 ms at the centre, on up to holding for as long as the note does at the top
++		const float ampDecay = tb303Knob(patchedParams, kTb303AmpDecayParam);
++		map.ampDecay = kTb303AmpDecayMin * std::pow(kTb303AmpDecayMid / kTb303AmpDecayMin, 2.f * ampDecay);
++		map.ampSustain = (ampDecay >= 0.98f) ? 1.f : 0.f;
++		map.ampDecayKnob = ampDecayValue;
++	}
++	if (remap || softAttackValue != map.softAttackKnob) [[unlikely]] {
++		// Soft attack: none at the bottom, then 0.3 to 30 ms
++		const float softAttack = tb303Knob(patchedParams, kTb303SoftAttackParam);
++		map.softAttack = (softAttack > 0.f) ? 0.3f * std::exp2(6.6438562f * softAttack) : 0.f;
++		map.softAttackKnob = softAttackValue;
++	}
++	map.valid = true;
++
++	controls.cutoff = map.cutoff;
 +	controls.resonance = 100.f * tb303Knob(patchedParams, params::LOCAL_LPF_RESONANCE);
 +	controls.envMod = 100.f * tb303Knob(patchedParams, kTb303EnvModParam);
-+	controls.decay = tb303Decay(tb303Knob(patchedParams, kTb303DecayParam));
++	controls.decay = map.decay;
 +	controls.accent = 100.f * tb303Knob(patchedParams, kTb303AccentParam);
 +	controls.waveform = tb303Knob(patchedParams, kTb303WaveformParam);
-+	controls.slideTime = tb303ExpKnob(tb303Knob(patchedParams, kTb303SlideParam), kTb303SlideMin, kTb303SlideMax);
++	controls.slideTime = map.slideTime;
 +	controls.drive = tb303Knob(patchedParams, kTb303DriveParam);
-+	// Amp decay: 60 ms to Open303's 1230 ms at the centre, on up to holding for as long as the note does at the top
-+	const float ampDecay = tb303Knob(patchedParams, kTb303AmpDecayParam);
-+	controls.ampDecay = kTb303AmpDecayMin * std::pow(kTb303AmpDecayMid / kTb303AmpDecayMin, 2.f * ampDecay);
-+	controls.ampSustain = (ampDecay >= 0.98f) ? 1.f : 0.f;
++	controls.ampDecay = map.ampDecay;
++	controls.ampSustain = map.ampSustain;
 +	controls.filterMode = tb303FilterMode;
-+
-+	// The Devil Fish. Accent decay: the 303's half of Decay at the knob's centre, an eighth of that to 8 times it.
-+	controls.accentDecay =
-+	    std::clamp(0.5f * controls.decay * std::exp2(6.f * (tb303Knob(patchedParams, kTb303AccentDecayParam) - 0.5f)),
-+	               10.f, 3000.f);
-+	// Soft attack: none at the bottom, then 0.3 to 30 ms
-+	const float softAttack = tb303Knob(patchedParams, kTb303SoftAttackParam);
-+	controls.softAttack = (softAttack > 0.f) ? 0.3f * std::exp2(6.6438562f * softAttack) : 0.f;
++	controls.accentDecay = map.accentDecay;
++	controls.softAttack = map.softAttack;
 +	// Tracking and filter FM are off at the centre. Tracking: right up to 150% (over-tracking), left down to -100%.
 +	// Filter FM: up to 8 octaves of cutoff per unit of VCA output, each side its own polarity, finer near the centre.
 +	const float tracking = 2.f * tb303Knob(patchedParams, kTb303TrackingParam) - 1.f;
@@ -70530,7 +72027,7 @@ index 5f4a82450..153a33828 100644
  void Sound::setModulatorTranspose(int32_t m, int32_t value, ModelStackWithSoundFlags* modelStack) {
  	modulatorTranspose[m] = value;
  	recalculateAllVoicePhaseIncrements(modelStack);
-@@ -3212,7 +4071,7 @@ bool Sound::anyNoteIsOn() {
+@@ -3212,7 +4109,7 @@ bool Sound::anyNoteIsOn() {
  		return (getArp()->hasAnyInputNotesActive());
  	}
  
@@ -70539,7 +72036,7 @@ index 5f4a82450..153a33828 100644
  }
  
  bool Sound::hasFilters() {
-@@ -3401,6 +4260,7 @@ Error Sound::readSourceFromFile(Deserializer& reader, int32_t s, ParamManagerFor
+@@ -3401,6 +4298,7 @@ Error Sound::readSourceFromFile(Deserializer& reader, int32_t s, ParamManagerFor
  				return Error::INSUFFICIENT_RAM;
  			}
  			int len = reader.readTagOrAttributeValueHexBytes(patch->params, 156);
@@ -70547,7 +72044,7 @@ index 5f4a82450..153a33828 100644
  			reader.exitTag("dx7patch");
  		}
  		else if (!strcmp(tagName, "dx7randomdetune")) {
-@@ -3411,6 +4271,21 @@ Error Sound::readSourceFromFile(Deserializer& reader, int32_t s, ParamManagerFor
+@@ -3411,6 +4309,21 @@ Error Sound::readSourceFromFile(Deserializer& reader, int32_t s, ParamManagerFor
  			patch->random_detune = reader.readTagOrAttributeValueInt();
  			reader.exitTag("dx7randomdetune");
  		}
@@ -70569,7 +72066,7 @@ index 5f4a82450..153a33828 100644
  		else if (!strcmp(tagName, "dx7enginemode")) {
  			DxPatch* patch = source->ensureDxPatch();
  			if (patch == nullptr) {
-@@ -3433,6 +4308,26 @@ Error Sound::readSourceFromFile(Deserializer& reader, int32_t s, ParamManagerFor
+@@ -3433,6 +4346,26 @@ Error Sound::readSourceFromFile(Deserializer& reader, int32_t s, ParamManagerFor
  			source->timeStretchAmount = reader.readTagOrAttributeValueInt();
  			reader.exitTag("timeStretchAmount");
  		}
@@ -70596,7 +72093,7 @@ index 5f4a82450..153a33828 100644
  		else if (!strcmp(tagName, "linearInterpolation")) {
  			if (reader.readTagOrAttributeValueInt()) {
  				source->sampleControls.interpolationMode = InterpolationMode::LINEAR;
-@@ -3634,6 +4529,18 @@ void Sound::writeSourceToFile(Serializer& writer, int32_t s, char const* tagName
+@@ -3634,6 +4567,18 @@ void Sound::writeSourceToFile(Serializer& writer, int32_t s, char const* tagName
  
  	if (synthMode != SynthMode::FM) {
  		writer.writeAttribute("type", oscTypeToString(source->oscType));
@@ -70615,7 +72112,7 @@ index 5f4a82450..153a33828 100644
  	}
  
  	// If (multi)sample...
-@@ -3643,6 +4550,9 @@ void Sound::writeSourceToFile(Serializer& writer, int32_t s, char const* tagName
+@@ -3643,6 +4588,9 @@ void Sound::writeSourceToFile(Serializer& writer, int32_t s, char const* tagName
  		writer.writeAttribute("reversed", source->sampleControls.reversed);
  		writer.writeAttribute("timeStretchEnable", source->sampleControls.pitchAndSpeedAreIndependent);
  		writer.writeAttribute("timeStretchAmount", source->timeStretchAmount);
@@ -70625,7 +72122,7 @@ index 5f4a82450..153a33828 100644
  		if (source->sampleControls.interpolationMode == InterpolationMode::LINEAR) {
  			writer.writeAttribute("linearInterpolation", 1);
  		}
-@@ -3767,6 +4677,11 @@ void Sound::writeSourceToFile(Serializer& writer, int32_t s, char const* tagName
+@@ -3767,6 +4715,11 @@ void Sound::writeSourceToFile(Serializer& writer, int32_t s, char const* tagName
  			}
  			goto justCloseTag;
  		}
@@ -70637,7 +72134,7 @@ index 5f4a82450..153a33828 100644
  		else {
  justCloseTag:
  			writer.closeTag();
-@@ -3856,6 +4771,18 @@ bool Sound::readParamTagFromFile(Deserializer& reader, char const* tagName, Para
+@@ -3856,6 +4809,18 @@ bool Sound::readParamTagFromFile(Deserializer& reader, char const* tagName, Para
  		patchedParams->readParam(reader, patchedParamsSummary, params::LOCAL_FOLD, readAutomationUpToPos);
  		reader.exitTag("waveFold");
  	}
@@ -70656,7 +72153,7 @@ index 5f4a82450..153a33828 100644
  
  	else if (!strcmp(tagName, "envelope1")) {
  		reader.match('{');
-@@ -4038,9 +4965,20 @@ bool Sound::readParamTagFromFile(Deserializer& reader, char const* tagName, Para
+@@ -4038,9 +5003,20 @@ bool Sound::readParamTagFromFile(Deserializer& reader, char const* tagName, Para
  		reader.exitTag("delayRate");
  	}
  	else if (!strcmp(tagName, "delayFeedback")) {
@@ -70677,7 +72174,7 @@ index 5f4a82450..153a33828 100644
  	else if (!strcmp(tagName, "reverbAmount")) {
  		patchedParams->readParam(reader, patchedParamsSummary, params::GLOBAL_REVERB_AMOUNT, readAutomationUpToPos);
  		reader.exitTag("reverbAmount");
-@@ -4120,6 +5058,11 @@ void Sound::writeParamsToFile(Serializer& writer, ParamManager* paramManager, bo
+@@ -4120,6 +5096,11 @@ void Sound::writeParamsToFile(Serializer& writer, ParamManager* paramManager, bo
  
  	patchedParams->writeParamAsAttribute(writer, "delayRate", params::GLOBAL_DELAY_RATE, writeAutomation);
  	patchedParams->writeParamAsAttribute(writer, "delayFeedback", params::GLOBAL_DELAY_FEEDBACK, writeAutomation);
@@ -70689,7 +72186,7 @@ index 5f4a82450..153a33828 100644
  
  	patchedParams->writeParamAsAttribute(writer, "reverbAmount", params::GLOBAL_REVERB_AMOUNT, writeAutomation);
  
-@@ -4133,6 +5076,10 @@ void Sound::writeParamsToFile(Serializer& writer, ParamManager* paramManager, bo
+@@ -4133,6 +5114,10 @@ void Sound::writeParamsToFile(Serializer& writer, ParamManager* paramManager, bo
  	patchedParams->writeParamAsAttribute(writer, "hpfMorph", params::LOCAL_HPF_MORPH, writeAutomation);
  
  	patchedParams->writeParamAsAttribute(writer, "waveFold", params::LOCAL_FOLD, writeAutomation);
@@ -70700,7 +72197,7 @@ index 5f4a82450..153a33828 100644
  
  	writer.writeOpeningTagEnd();
  
-@@ -4182,6 +5129,16 @@ void Sound::writeToFile(Serializer& writer, bool savingSong, ParamManager* param
+@@ -4182,6 +5167,16 @@ void Sound::writeToFile(Serializer& writer, bool savingSong, ParamManager* param
  	}
  
  	writer.writeAttribute("mode", (char*)synthModeToString(synthMode));
@@ -70717,7 +72214,7 @@ index 5f4a82450..153a33828 100644
  
  	if (transpose != 0) {
  		writer.writeAttribute("transpose", transpose);
-@@ -4255,6 +5212,14 @@ void Sound::writeToFile(Serializer& writer, bool savingSong, ParamManager* param
+@@ -4255,6 +5250,14 @@ void Sound::writeToFile(Serializer& writer, bool savingSong, ParamManager* param
  	writer.writeAttribute("spread", unisonStereoSpread, false);
  	writer.closeTag();
  
@@ -70732,7 +72229,7 @@ index 5f4a82450..153a33828 100644
  	if (paramManager) {
  		writer.writeOpeningTagBeginning("defaultParams", true);
  		Sound::writeParamsToFile(writer, paramManager, false);
-@@ -4441,6 +5406,22 @@ ModelStackWithAutoParam* Sound::getParamFromModEncoder(int32_t whichModEncoder,
+@@ -4441,6 +5444,22 @@ ModelStackWithAutoParam* Sound::getParamFromModEncoder(int32_t whichModEncoder,
  	if (isUIModeActive(UI_MODE_MACRO_SETTING_UP)) {
  		return modelStack->addParam(nullptr, nullptr, 0, nullptr); // "none"
  	}
@@ -70755,7 +72252,7 @@ index 5f4a82450..153a33828 100644
  	return getParamFromModEncoderDeeper(whichModEncoder, modelStack, allowCreation);
  }
  
-@@ -4818,10 +5799,25 @@ bool Sound::renderingVoicesInStereo(ModelStackWithSoundFlags* modelStack) {
+@@ -4818,10 +5837,25 @@ bool Sound::renderingVoicesInStereo(ModelStackWithSoundFlags* modelStack) {
  		return true;
  	}
  
@@ -70781,7 +72278,7 @@ index 5f4a82450..153a33828 100644
  	uint32_t mustExamineSourceInEachVoice = 0;
  
  	// Have a look at what samples, if any, are in each Source
-@@ -4948,6 +5944,9 @@ void Sound::killAllVoices() {
+@@ -4948,6 +5982,9 @@ void Sound::killAllVoices() {
  		voice->setAsUnassigned(nullptr);
  	}
  	voices_.clear();
@@ -70792,7 +72289,7 @@ index 5f4a82450..153a33828 100644
  
  const Sound::ActiveVoice& Sound::getLowestPriorityVoice() const {
 diff --git a/src/deluge/processing/sound/sound.h b/src/deluge/processing/sound/sound.h
-index 504b075f1..24a438231 100644
+index 504b075f1..f7fa730ff 100644
 --- a/src/deluge/processing/sound/sound.h
 +++ b/src/deluge/processing/sound/sound.h
 @@ -18,6 +18,9 @@
@@ -70982,7 +72479,7 @@ index 504b075f1..24a438231 100644
  
  	/// @brief Get the number of active voices
  	[[nodiscard]] size_t numActiveVoices() const { return voices_.size(); }
-@@ -334,6 +445,15 @@ public:
+@@ -334,6 +445,23 @@ public:
  	virtual const char* getName() { return nullptr; }
  
  private:
@@ -70993,12 +72490,20 @@ index 504b075f1..24a438231 100644
 +		// The 303's saturation state, as each voice keeps its own
 +		deluge::dsp::Saturator::Channel tb303Saturation{};
 +		uint32_t tb303ClassicSaturation = 2147483648u;
++		/// The 303's knob mapping (its powf, logf and exp2f), kept from the last render with the knob values it came
++		/// from, so a buffer with those knobs still skips it
++		struct Tb303Mapping {
++			int32_t cutoffKnob, decayKnob, accentDecayKnob, slideKnob, ampDecayKnob, softAttackKnob;
++			float cutoff, decay, accentDecay, slideTime, ampDecay, ampSustain, softAttack;
++			bool fishRange;
++			bool valid = false;
++		} tb303Mapping;
 +	};
 +	deluge::memory::LazyBlock<EngineFxState> engineFx_;
  	uint32_t getGlobalLFOPhaseIncrement(LFO_ID lfoId, deluge::modulation::params::Global param);
  	void recalculateFineTuner();
  	void recalculateModulatorTransposer(uint8_t m, ModelStackWithSoundFlags* modelStack);
-@@ -366,6 +486,9 @@ private:
+@@ -366,6 +494,9 @@ private:
  	// we're constantly cycling between a minimum and maximum number of voices.
  	deluge::fast_vector<ActiveVoice> voices_;
  
@@ -71117,9 +72622,27 @@ index c6decafd3..084c9a158 100644
  	            int32_t fromMIDIChannel = MIDI_CHANNEL_NONE, uint32_t sampleSyncLength = 0, int32_t ticksLate = 0,
  	            uint32_t samplesLate = 0) override;
 diff --git a/src/deluge/processing/sound/sound_instrument.cpp b/src/deluge/processing/sound/sound_instrument.cpp
-index 37cb92e0f..f640f660e 100644
+index 37cb92e0f..d7ab923b3 100644
 --- a/src/deluge/processing/sound/sound_instrument.cpp
 +++ b/src/deluge/processing/sound/sound_instrument.cpp
+@@ -82,7 +82,7 @@ Error SoundInstrument::readFromFile(Deserializer& reader, Song* song, Clip* clip
+ 	ModelStackWithModControllable* modelStack =
+ 	    setupModelStackWithSong(modelStackMemory, song)->addTimelineCounter(clip)->addModControllableButNoNoteRow(this);
+ 
+-	return Sound::readFromFile(reader, modelStack, readAutomationUpToPos, &defaultArpSettings);
++	return Sound::readFromFile(reader, modelStack, readAutomationUpToPos, defaultArpSettings.get());
+ }
+ 
+ void SoundInstrument::cutAllSound() {
+@@ -405,7 +405,7 @@ void SoundInstrument::loadCrucialAudioFilesOnly() {
+ // Any time it gets edited, we want to grab the default arp settings from the activeClip
+ void SoundInstrument::beenEdited(bool shouldMoveToEmptySlot) {
+ 	if (activeClip) {
+-		defaultArpSettings.cloneFrom(&((InstrumentClip*)activeClip)->arpSettings);
++		defaultArpSettings->cloneFrom(&((InstrumentClip*)activeClip)->arpSettings);
+ 	}
+ 	Instrument::beenEdited(shouldMoveToEmptySlot);
+ }
 @@ -470,6 +470,10 @@ ArpeggiatorBase* SoundInstrument::getArp() {
  
  bool SoundInstrument::noteIsOn(int32_t noteCode, bool resetTimeEntered) {
@@ -71131,6 +72654,27 @@ index 37cb92e0f..f640f660e 100644
  	ArpeggiatorSettings* arpSettings = getArpSettings();
  
  	if (arpSettings != nullptr
+diff --git a/src/deluge/processing/sound/sound_instrument.h b/src/deluge/processing/sound/sound_instrument.h
+index dbaf8ee4b..59614ae18 100644
+--- a/src/deluge/processing/sound/sound_instrument.h
++++ b/src/deluge/processing/sound/sound_instrument.h
+@@ -18,6 +18,7 @@
+ #pragma once
+ 
+ #include "definitions_cxx.hpp"
++#include "memory/slow_block.h"
+ #include "model/instrument/melodic_instrument.h"
+ #include "modulation/arpeggiator.h"
+ #include "processing/sound/sound.h"
+@@ -84,5 +85,7 @@ public:
+ 	char const* getXMLTag() override { return "sound"; }
+ 	const char* getName() override { return name.get(); }
+ 
+-	ArpeggiatorSettings defaultArpSettings;
++	/// Only loading, saving and new clips use this, so it lives in SDRAM (Bribes fast-RAM trim: SoundInstrument
++	/// 2272 -> 1960 bytes, a 2 KB allocator slot instead of 4 KB).
++	deluge::memory::SlowBlock<ArpeggiatorSettings> defaultArpSettings;
+ };
 diff --git a/src/deluge/processing/source.cpp b/src/deluge/processing/source.cpp
 index 10cfe866f..14e37cd79 100644
 --- a/src/deluge/processing/source.cpp
@@ -71481,6 +73025,47 @@ index b2e373032..50316f348 100644
  
  Error openFavouriteFile(FilePointer* filePointer);
  Error loadFavouriteFile(FilePointer* filePointer, String* fileName);
+diff --git a/src/deluge/util/container/array/resizeable_array.cpp b/src/deluge/util/container/array/resizeable_array.cpp
+index 7741a3fe7..8fc1f97a8 100644
+--- a/src/deluge/util/container/array/resizeable_array.cpp
++++ b/src/deluge/util/container/array/resizeable_array.cpp
+@@ -233,6 +233,21 @@ void ResizeableArray::attemptMemoryShorten() {
+ 	}
+ }
+ 
++// Unlike attemptMemoryShorten(), this also works on on-chip memory, and keeps no spare elements. Only the plain layout
++// (elements from the start of the allocation, no wrap) is shortened; anything else is left as it is.
++void ResizeableArray::shrinkAllocationToFit() {
++	if (staticMemoryAllocationSize || memoryAllocationStart == nullptr || numElements <= 0) {
++		return;
++	}
++	LOCK_ENTRY
++	if (memory == memoryAllocationStart && memoryStart == 0 && numElements <= memorySize) {
++		uint32_t newAllocatedSize =
++		    GeneralMemoryAllocator::get().shortenRight(memoryAllocationStart, numElements * elementSize);
++		memorySize = newAllocatedSize / elementSize;
++	}
++	LOCK_EXIT
++}
++
+ void ResizeableArray::deleteAtIndex(int32_t i, int32_t numToDelete, bool mayShortenMemoryAfter) {
+ 	LOCK_ENTRY
+ 
+diff --git a/src/deluge/util/container/array/resizeable_array.h b/src/deluge/util/container/array/resizeable_array.h
+index 77aca2354..0a0cb23b6 100644
+--- a/src/deluge/util/container/array/resizeable_array.h
++++ b/src/deluge/util/container/array/resizeable_array.h
+@@ -41,6 +41,10 @@ public:
+ 	void swapElements(int32_t i1, int32_t i2);
+ 	void repositionElement(int32_t iFrom, int32_t iTo);
+ 	Error beenCloned();
++	/// Bribes: give back the spare tail of the allocation, for an array that's done growing (a loaded clip's note
++	/// rows). Only the allocator's size class shrinks (to the smallest that holds the elements); later inserts grow it
++	/// again.
++	void shrinkAllocationToFit();
+ 	void setMemory(void* newMemory, int32_t newMemorySize);
+ 	void setStaticMemory(void* newMemory, int32_t newMemorySize);
+ 
 diff --git a/src/deluge/util/functions.cpp b/src/deluge/util/functions.cpp
 index c1d99a448..4fd937c87 100644
 --- a/src/deluge/util/functions.cpp
@@ -73243,10 +74828,10 @@ index 714e25fcf..e4ebd54bb 100644
  In the main menu of the Deluge (accessed by pressing both "SHIFT" + the "SELECT" encoder) there is
 diff --git a/website/src/content/docs/features/drum_synth.mdx b/website/src/content/docs/features/drum_synth.mdx
 new file mode 100644
-index 000000000..cdc2c7bea
+index 000000000..facea4f49
 --- /dev/null
 +++ b/website/src/content/docs/features/drum_synth.mdx
-@@ -0,0 +1,601 @@
+@@ -0,0 +1,607 @@
 +---
 +title: Drum Synth
 +---
@@ -73824,6 +75409,12 @@ index 000000000..cdc2c7bea
 +**Cyc engines from v1.18.** The Cyc engines build their sines from a lookup table and do their phase modulation in whole numbers, instead of working each sine out in floating point every sample. Metal, Chord, Vtg Snr, Perc and Tone cost about a third to a quarter of what they did, so a Cycles kit and an LXR kit can play together with a 303 and a synth. The sound is the same: the table is accurate to about -106 dB. Metal's chaotic feedback means its waveform never comes out exactly the same from one build to the next, but its sound does.
 +
 +**Same sound, less CPU (v1.63).** A BROOG voice costs about a fifth less than in v1.62 and a 303 voice about an eighth less (2x, without drive, Clipper or high resonance; SHIK, drive and 1x gain a few percent), measured on the Deluge. Saturation and the crush types run several samples at once on the Deluge's NEON: on a BRIBERSAW chord the whole load fell from 75% to 64%. The output is the same as v1.62: bit for bit on BROOG, the 303 and HARD, VINTAGE, ULAW and JITTER crush, and within -90 dB on the saturation types (a reciprocal estimate stands in for one divide). BROOG's gain comes from the Deluge's processor doing one thing after another: each filter and oscillator step waited on the one before, so the steps are now ordered so the next one starts while the last finishes.
++
++**Less CPU, more room (v1.64).** Measured per voice on the Deluge against v1.63: DX7 patches on the accurate core (algorithms 4 and 6 with feedback) 17 to 26% cheaper and the modern core 6%, BROPHET 17%, BRUNO106 6 to 11%, BROOG 2 to 5%, a 303 at 2x 4 to 10% (1x 2%). With the CPU full, a BROPHET chord that lost 48 notes in the bench song now loses none. The output is the same as v1.63, bit for bit, except the 303's 2x decimator: it is now a polyphase IIR halfband (after Laurent de Soras' hiir design) in place of a 10th order elliptic, at about a third of its cost. Its phase near the top differs and 18 to 22 kHz rolls off a little; it was not heard in a blind A/B. The Deluge's processor runs its NEON and floating point units one at a time, each waiting for the other to finish, so the per-sample filter loops are now plain floating point with the NEON work in passes of their own around them.
++
++Fast memory: a patch cable is 28 bytes (a cable set fits a 1 KB slot instead of 2 KB), clips share one chord table, a note row is 248 bytes and the clips' row lists are trimmed after a song loads, and the default arpeggiator settings and Glass's buffers live in the larger, slower memory. A busy song that left 3 KB of fast memory free in v1.63 leaves 226 KB.
++
++BRIBERSAW reads about 75% again on the same chord, as in v1.61 and v1.62: its code is unchanged, and v1.63's 64% came from where that build happened to place it in memory.
 +
 +## Compatibility
 +
