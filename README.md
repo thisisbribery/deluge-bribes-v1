@@ -92,6 +92,7 @@ Presets (optional), copied to the same place on the SD card:
 <details>
 <summary>Changelog</summary>
 
+- **2026-12-13:** LXR kit levels fixed (no new firmware): copy `presets/KITS/LXR` over `KITS/LXR` again.
 - **v1.59:** BRIBERSAW presets.
 - **v1.40:** every Cycles and LXR kit preset has eight rows.
 - **v1.36:** WAVE presets' **CUSTOM 3** sets LFO 1's sweep of the wavetable position (it was Feedback). 9 DX7 voices and 128 BROPHET programs that played off C are retuned.
@@ -396,7 +397,7 @@ On an LXR, Cycles, GIN or TRIBE kit, **SHIFT + KIT** opens **Kit presets** (**PR
 The list is **Default** (the rows as SHIFT + KIT makes them) and then the presets in name order. On a GIN kit, Default is replaced by GIN's sixteen built in kits (on a TRIBE kit, TRIBE's eleven), so there's nothing to copy to the card. It opens on the preset the kit is on (kept with the kit when you save), or **Current** if it's on none of them.
 
 - **Cycles presets:** sixteen kits of my own, bank E of my Model:Cycles kits, converted for the Cyc engines: copy [`presets/KITS/CYCLES`](presets/KITS/CYCLES) to `KITS/CYCLES` on the card. Each has eight rows: the six from the Cycles, then a **CLAP** and a **PERC2** of its own.
-- **LXR presets:** sixteen kits by **Hrtl** from the free [LXR-02 pack Erica Synths released in 2022](https://www.ericasynths.lv/news/fresh-kits-and-patterns-lxr-02-hrtl/), converted for the drum synth: copy [`presets/KITS/LXR`](presets/KITS/LXR) to `KITS/LXR` on the card. Close to the originals rather than identical (see the folder's README). Each has an eighth row, **PERC**: the kit's own high tom voice a fifth up and shorter.
+- **LXR presets:** sixteen kits by **Hrtl** from the free [LXR-02 pack Erica Synths released in 2022](https://www.ericasynths.lv/news/fresh-kits-and-patterns-lxr-02-hrtl/), converted for the drum synth: copy [`presets/KITS/LXR`](presets/KITS/LXR) to `KITS/LXR` on the card. Close to the originals rather than identical (see the folder's README). Each has an eighth row, **PERC**: the kit's own high tom voice a fifth up and shorter. Every row sits between 15 dB under its kit's kick and the kick (levels fixed 2026-12-13: re-copy the folder if your card's kits are older).
 - **Presets with fewer rows:** a preset saved with six or seven rows still loads. The kit's rows above those keep the sounds they had.
 - **Making presets:** a preset is an ordinary kit file. Set the kit up, press **SAVE**, go into `KITS/LXR`, `KITS/CYCLES`, `KITS/GIN` or `KITS/TRIBE` (made the first time you open the list) and save, over an existing preset or under a new name. Only the preset rows are read back. [`tools/lxr_to_deluge.py`](tools/lxr_to_deluge.py) converts LXR-02 .SND kits.
 - **The kit takes the preset's name:** keeping a preset renames the kit after it, so the name stays on the display (and in Glass) after the next audition instead of going back to **KIT 0xx**. **Default** on an LXR or Cycles kit keeps the kit's own name. The renamed kit is the song's own until you save it as a kit.
@@ -602,6 +603,7 @@ Its twelve continuous settings (everything on MOD1 and MOD2 except Pitch, Click 
 <details>
 <summary>Changelog</summary>
 
+- **Presets update, 2026-12-13:** LXR kit levels fixed: quiet and silent hats, cymbals and toms brought up, every row within 15 dB of its kick.
 - **v1.56:** every drum engine 12 dB louder, level with sample rows.
 - **v1.49:** a drum engine kit row plays one voice and retriggers it.
 - **v1.45.1:** keeping a kit preset renames the kit after it.
@@ -2459,6 +2461,7 @@ My approach to Bribeluge isn't to stack features on top of the Deluge's existing
 
 Newest first: what changed in each release, why, and what it taught me.
 
+- **LXR kits, levels fixed (presets update, 2026-12-13, firmware still v1.66.1).** Every [LXR kit](#6-drum-synth) row can now be heard: re-copy [`presets/KITS/LXR`](presets/KITS/LXR) to `KITS/LXR` on the card. Hats and cymbals in many kits were near silent and some rows sat 20 to 30 dB under the kick; now every row is between 15 dB under its kit's kick and the kick. Only row volumes and high pass cutoffs change. Songs you already saved keep their old values, so load the kits fresh. Thanks to thejesiah on Reddit for the report. *Why:* a kit where you can't hear the hats looks broken, and turning the row up didn't bring them back. *Learned:* the converter that made the kits from LXR-02 files guessed two of the Deluge's curves and got both wrong. The Deluge squares its volume setting, so every level gap in a source kit doubled. And its high pass filter shuts completely from 40 up, where the converter thought 50 was 20 kHz, so hats meant to be filtered at 5 to 9 kHz were set to 42 to 45: shut. I measured the real filter by running the firmware's own code on the Mac. A preset kit now gets every row rendered and checked before it ships.
 - **v1.66.1: CHIP's Glass panel works.** Turning a knob on the [CHIP](#43-chip) panel in Glass (Hollow Tracker) now changes the sound and stays put. In v1.66 the panel showed the move, but the Deluge ignored it, so the knob jumped back about two seconds later; touching a control didn't light its gold knob pair either. Thanks to bushradio for the report. *Why:* a panel you can't turn is just a picture. *Learned:* the Deluge only accepted Glass moves for panels up to the one before CHIP. Each new panel has to be let through, and that was missed for CHIP, so the firmware now refuses to build if a new panel isn't.
 - **v1.66: CHIP.** A chiptune synth: [CHIP](#43-chip) is one oscillator with five families of old sound chips (SID-style, NES-style, 4-bit wavetable, POKEY-style and AY-style), frame-rate arps and drum macros at a SPEED from 6 to 400 Hz, VOL STEPS, a CHIP synth type with 32 presets, a Glass panel, and the CHIP filter: a 12 dB mode after the SID's that MORPH sweeps through low, band, high pass and notch. *Why:* a few people asked for a SID oscillator, and once I looked at what the old chips did between them it was clear a single oscillator could cover the lot without becoming a whole new engine. *What it taught me:* the first test bin's SPEED had four choices from 25 to 100 Hz, and every one of them was already fast enough to blur an arp into a chord, so turning it sounded like nothing happened. A rate control has to reach down to where you can count it. And the first bin used the stock filter: a chip synth without the chip's filter just sounds like a thin subtractive.
 

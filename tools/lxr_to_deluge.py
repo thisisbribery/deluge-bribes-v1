@@ -95,8 +95,16 @@ def cutoff_hz(value):
 
 
 def deluge_filter_user(hz):
-    """Deluge LPF / HPF frequency user value (0-50) for a cutoff, about 0.224 octaves a step from 20 kHz at 50"""
+    """Deluge LPF frequency user value (0-50) for a cutoff, as the shipped kits have it. The true LPF curve is 603 Hz at
+    25 and 0.448 octaves a step, but matching it darkens the kicks a lot through the 24 dB ladder, so the kits keep this
+    one (it only ever leaves the LPF more open than the LXR-02's)."""
     return clamp(50 + math.log2(max(hz, 20) / 20000) / 0.224, 0, 50)
+
+
+def deluge_hpf_user(hz):
+    """Deluge HPF frequency user value (0-50) for a cutoff: measured on the firmware's HpLadderFilter, 805 Hz at 25,
+    0.32 octaves a step, fully closed from 40 (harness lxrlevels/hpf, 2026-12-13)"""
+    return clamp(25 + math.log2(max(hz, 20) / 805.4) / 0.32, 1, 50)
 
 
 def noise_cutoff(hz):
@@ -170,14 +178,15 @@ def row(g, name, engine, n, decay_param):
         ftype, fr = g(f'PAR_FILTER_TYPE_{n}'), cutoff_hz(g(f'PAR_FILTER_FREQ_{n}'))
         res = clamp(g(f'PAR_RESO_{n}') / 127 * kMaxResonance, 0, 50)
         if ftype in (0, 6): lpf = deluge_filter_user(fr)
-        elif ftype == 1: hpf = deluge_filter_user(fr)
-        elif ftype in (2, 3): lpf, hpf = deluge_filter_user(fr * 2), deluge_filter_user(fr / 2)
+        elif ftype == 1: hpf = deluge_hpf_user(fr)
+        elif ftype in (2, 3): lpf, hpf = deluge_filter_user(fr * 2), deluge_hpf_user(fr / 2)
         else: res = 0
     rel = release_for(lxr_t60(dk))
 
     params = {
         'oscAVolume': 2**31 - 1, 'oscBVolume': -2**31, 'noiseVolume': -2**31,
-        'volume': user(round(kRowVolume * g(f'PAR_VOL{n}') / 127)),
+        # The Deluge squares its volume value, the LXR-02's is linear: square root, or every level gap doubles in dB
+        'volume': user(round(kRowVolume * math.sqrt(g(f'PAR_VOL{n}') / 127))),
         'pan': max(-2**31, min(2**31 - 1, (g(f'PAR_PAN{n}') - 64) * 2**25)),
         'lpfFrequency': 2**31 - 1 if lpf >= 50 else user(lpf),
         'lpfResonance': user(res) if lpf < 50 else -2**31,
