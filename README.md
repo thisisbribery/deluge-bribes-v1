@@ -1,6 +1,6 @@
 <a id="readme-top"></a>
 
-# BRIBELUGE: Deluge Bribes FW v1.66
+# BRIBELUGE: Deluge Bribes FW v1.66.1
 
 > **Contributing and beta testing:** anyone is welcome to contribute and beta test. Please send bug reports and feature requests through the [Issues](https://github.com/thisisbribery/deluge-bribes-v1/issues) tab, and code changes through [Pull requests](https://github.com/thisisbribery/deluge-bribes-v1/pulls). Fair warning: I'm not overly responsive, and this won't turn into a wild free-for-all feature set. It's designed to be a contained set of instruments. Open to input though! This repo is for Bribeluge only: to contribute to the Deluge firmware itself, go to the [community firmware](https://github.com/SynthstromAudible/DelugeFirmware) ([delugecommunity.com](https://delugecommunity.com/)).
 
@@ -10,7 +10,7 @@ I build Bribeluge for those who want more wonk, more destruction options, more s
 
 **Built on the community firmware:** Bribeluge is a set of additions. The firmware underneath is the work of Rohan Hill and Synthstrom Audible, who made the Deluge and open sourced its firmware, and of the volunteers who have built the [Deluge Community Firmware](https://delugecommunity.com/) since. Anything Bribeluge does that isn't in the numbered list below is theirs, not mine: see the community firmware's own [feature list](https://github.com/SynthstromAudible/DelugeFirmware/blob/v1.3.0/docs/community_features.md). More in [Design and credit](#design-and-credit).
 
-**Source code (GPL-3.0):** the complete source, with the community firmware's full history and contributors, is at [thisisbribery/DelugeFirmware](https://github.com/thisisbribery/DelugeFirmware), a fork of the community firmware. This release is tag [`bribes-v1.66`](https://github.com/thisisbribery/DelugeFirmware/tree/bribes-v1.66), the exact commit the bin was built from, and a full source download on the [v1.66 release](https://github.com/thisisbribery/deluge-bribes-v1/releases/tag/v1.66). See [Source code](#source-code).
+**Source code (GPL-3.0):** the complete source, with the community firmware's full history and contributors, is at [thisisbribery/DelugeFirmware](https://github.com/thisisbribery/DelugeFirmware), a fork of the community firmware. This release is tag [`bribes-v1.66.1`](https://github.com/thisisbribery/DelugeFirmware/tree/bribes-v1.66.1), the exact commit the bin was built from, and a full source download on the [v1.66 release](https://github.com/thisisbribery/deluge-bribes-v1/releases/tag/v1.66). See [Source code](#source-code).
 
 What Bribeluge adds:
 
@@ -70,9 +70,9 @@ Names in **bold capitals** in brackets are what the 7-segment display shows.
 
 **Everything in one zip:** the firmware, every preset below and the steps for putting them on the SD card download together from [thisisbribery.com/bribeluge](https://www.thisisbribery.com/bribeluge/#download). The files here are the same ones, piece by piece.
 
-[`firmware/deluge-bribes-v1.66.bin`](firmware/deluge-bribes-v1.66.bin)
+[`firmware/deluge-bribes-v1.66.1.bin`](firmware/deluge-bribes-v1.66.1.bin)
 
-SHA-256: `3e446c3f9fc3159d50b40b19d1319018f89341e94cba73f2d319f7b5951d587d`
+SHA-256: `48626b7675eeb275234c9502e7531fc2c0e49a9581e8fd340cebafe37fc3eb5e`
 
 Presets (optional), copied to the same place on the SD card:
 
@@ -105,7 +105,7 @@ Presets (optional), copied to the same place on the SD card:
 
 ## Install
 
-1. Copy `deluge-bribes-v1.66.bin` to the top level of the Deluge's SD card. Remove any other `.bin` files from the top level.
+1. Copy `deluge-bribes-v1.66.1.bin` to the top level of the Deluge's SD card. Remove any other `.bin` files from the top level.
 2. Turn the Deluge off.
 3. Hold **SHIFT** and switch the Deluge on. Let go once it starts loading the new firmware.
 
@@ -2045,7 +2045,7 @@ An audio clip can record or play the computer's audio: **AUDIO SOURCE > USB INPU
 - Bribeluge keeps its USB AUDIO settings in a different place in the Deluge's memory from the community firmware's, so they don't carry over if you go back and forth.
 - Kits are routed as a whole, not row by row.
 - **Windows:** since v1.56 MULTITRACK describes its channels the way Windows 11's built-in driver expects (eight out as 7.1, four in as quad); before, it could fail to load the device in that mode. The Windows side hasn't been confirmed on a Windows machine yet: reports welcome in [Issues](https://github.com/thisisbribery/deluge-bribes-v1/issues).
-- The full details, including sending a track out through an effect on the computer and back, are on the [USB audio page](https://github.com/thisisbribery/DelugeFirmware/blob/bribes-v1.66/website/src/content/docs/features/usb_audio.mdx) in the source.
+- The full details, including sending a track out through an effect on the computer and back, are on the [USB audio page](https://github.com/thisisbribery/DelugeFirmware/blob/bribes-v1.66.1/website/src/content/docs/features/usb_audio.mdx) in the source.
 
 USB audio is the community firmware's, by m-m-adams, merged after v1.3.0 and in Bribeluge ahead of a community release. The multitrack mode is sticknobills' [USB Multitrack Audio 2.0](https://github.com/sticknobills/DelugeFirmware/releases/tag/USB-Multitrack-Audio). See [Design and credit](#design-and-credit).
 
@@ -2459,6 +2459,7 @@ My approach to Bribeluge isn't to stack features on top of the Deluge's existing
 
 Newest first: what changed in each release, why, and what it taught me.
 
+- **v1.66.1: CHIP's Glass panel works.** Turning a knob on the [CHIP](#43-chip) panel in Glass (Hollow Tracker) now changes the sound and stays put. In v1.66 the panel showed the move, but the Deluge ignored it, so the knob jumped back about two seconds later; touching a control didn't light its gold knob pair either. Thanks to bushradio for the report. *Why:* a panel you can't turn is just a picture. *Learned:* the Deluge only accepted Glass moves for panels up to the one before CHIP. Each new panel has to be let through, and that was missed for CHIP, so the firmware now refuses to build if a new panel isn't.
 - **v1.66: CHIP.** A chiptune synth: [CHIP](#43-chip) is one oscillator with five families of old sound chips (SID-style, NES-style, 4-bit wavetable, POKEY-style and AY-style), frame-rate arps and drum macros at a SPEED from 6 to 400 Hz, VOL STEPS, a CHIP synth type with 32 presets, a Glass panel, and the CHIP filter: a 12 dB mode after the SID's that MORPH sweeps through low, band, high pass and notch. *Why:* a few people asked for a SID oscillator, and once I looked at what the old chips did between them it was clear a single oscillator could cover the lot without becoming a whole new engine. *What it taught me:* the first test bin's SPEED had four choices from 25 to 100 Hz, and every one of them was already fast enough to blur an arp into a chord, so turning it sounded like nothing happened. A rate control has to reach down to where you can count it. And the first bin used the stock filter: a chip synth without the chip's filter just sounds like a thin subtractive.
 
 - **v1.65: Scenes, hold to write.** With [scene mode](#42-scenes) on, nothing goes into a scene unless you hold **AFFECT ENTIRE** (or a scene pad). Hold it and whatever you change, in song view or any clip, locks into the focus scene. Let go and every knob, menu and pad edits the track as normal. In song view the hold locks the master FX, and a quick tap still toggles **AFFECT ENTIRE**. Each hold is one step of the usual undo: **BACK** takes it back, **SHIFT + BACK** puts it back. *Why:* in v1.61 every edit went into the scene as soon as scene mode was on, so anyone who left it on and kept playing was quietly overwriting their scenes. *What it taught me:* I went back to the hold because that's how I first set it up, and how the Octatrack does it. In v1.61 the hold felt like nothing happened, and the fix should have been to make the hold easier to see, not to write all the time. A mode that writes without you touching anything is the dangerous one.
