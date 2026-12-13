@@ -26453,10 +26453,10 @@ index 000000000..e9c4e641e
 +} // namespace deluge::dsp::microloops
 diff --git a/src/deluge/dsp/oscillators/bribersaw.cpp b/src/deluge/dsp/oscillators/bribersaw.cpp
 new file mode 100644
-index 000000000..7a5070d0c
+index 000000000..0935f3a12
 --- /dev/null
 +++ b/src/deluge/dsp/oscillators/bribersaw.cpp
-@@ -0,0 +1,430 @@
+@@ -0,0 +1,431 @@
 +/*
 + * Copyright (c) 2026 thisisbribery
 + *
@@ -26704,7 +26704,8 @@ index 000000000..7a5070d0c
 +	return pow2(3.f * s); // Three octaves, even in pitch across the knob
 +}
 +
-+void Bribersaw::start(uint32_t retriggerPhase) {
++void Bribersaw::start(uint32_t retriggerPhase, bool cheap) {
++	cheap_ = cheap;
 +	const bool random = (retriggerPhase == 0xFFFFFFFF);
 +	for (uint32_t& phase : phase_) {
 +		phase = random ? nextRandom() : retriggerPhase;
@@ -26714,7 +26715,7 @@ index 000000000..7a5070d0c
 +
 +void Bribersaw::render(int32_t* out, int32_t* outR, int32_t numSamples, const Settings& settings, int32_t amplitude,
 +                       int32_t amplitudeIncrement, bool applyAmplitude) {
-+	const int32_t numSaws = std::clamp<int32_t>(settings.density, 1, settings.cheap ? 3 : kMaxSaws);
++	const int32_t numSaws = std::clamp<int32_t>(settings.density, 1, cheap_ ? 3 : kMaxSaws);
 +
 +	// The work that hangs on DETUNE, DENSITY, SHIFT and WIDTH alone is kept from the last render, and only done again
 +	// when one of them moves: renders can be a handful of samples, and this was costing about as much as the saws
@@ -26750,7 +26751,7 @@ index 000000000..7a5070d0c
 +	if (shape < (1.f / 1024.f)) {
 +		shape = 0.f;
 +	}
-+	const float ratio = settings.cheap ? 1.f : cacheRatio_;
++	const float ratio = cacheRatio_;
 +	const bool shifting = ratio > 1.002f;
 +	const bool stereo = (outR != nullptr) && applyAmplitude && settings.width > 0;
 +
@@ -26889,10 +26890,10 @@ index 000000000..7a5070d0c
 +} // namespace deluge::dsp
 diff --git a/src/deluge/dsp/oscillators/bribersaw.h b/src/deluge/dsp/oscillators/bribersaw.h
 new file mode 100644
-index 000000000..e6a1d8247
+index 000000000..01afad97c
 --- /dev/null
 +++ b/src/deluge/dsp/oscillators/bribersaw.h
-@@ -0,0 +1,94 @@
+@@ -0,0 +1,97 @@
 +/*
 + * Copyright (c) 2026 thisisbribery
 + *
@@ -26952,11 +26953,13 @@ index 000000000..e6a1d8247
 +		int32_t width;           ///< 0 to 50
 +		int32_t subLevel;        ///< 0 (off) to 50
 +		bool subSquare;          ///< The sub is a square (else a saw)
-+		bool cheap;              ///< The CPU is dire: 3 saws at most, no SHIFT
 +	};
 +
-+	/// Start a note: every saw at retriggerPhase, or (0xFFFFFFFF) each at its own random phase
-+	void start(uint32_t retriggerPhase);
++	/// Start a note: every saw at retriggerPhase, or (0xFFFFFFFF) each at its own random phase. cheap (the CPU is dire
++	/// as the note starts): this note plays 3 saws at most, for its whole length. Decided once per note, never per
++	/// render: a sound that changed as the CPU load moved would flutter (it did, with SHIFT dropping out under load and
++	/// coming back an eighth of a second later). SHIFT always plays: it's the sound, not a quality setting.
++	void start(uint32_t retriggerPhase, bool cheap);
 +
 +	/// Render numSamples. With applyAmplitude, adds the saws at the stock SAW's level times the amplitude, which slides
 +	/// by amplitudeIncrement each sample. Without (ring mod), writes them at a fixed level: about 2^29 for a full saw.
@@ -26972,6 +26975,7 @@ index 000000000..e6a1d8247
 +private:
 +	uint32_t phase_[kMaxSaws];
 +	uint32_t subPhase_;
++	bool cheap_ = false; ///< This note started with the CPU dire: 3 saws at most
 +
 +	// What render's setup last worked out, kept while DETUNE, DENSITY, SHIFT and WIDTH stay the same
 +	int32_t cacheWaveIndex_ = 0;
@@ -33167,10 +33171,10 @@ index 000000000..9872e7267
 +} // namespace deluge::gui::context_menu
 diff --git a/src/deluge/gui/context_menu/synth_instrument.cpp b/src/deluge/gui/context_menu/synth_instrument.cpp
 new file mode 100644
-index 000000000..af330779b
+index 000000000..6b9805409
 --- /dev/null
 +++ b/src/deluge/gui/context_menu/synth_instrument.cpp
-@@ -0,0 +1,548 @@
+@@ -0,0 +1,601 @@
 +/*
 + * Copyright © 2026 the Deluge community.
 + *
@@ -33390,6 +33394,17 @@ index 000000000..af330779b
 +	}
 +	if (synthType.chip && synth->sources[0].oscType != OscType::CHIP) {
 +		synth->sources[0].setOscType(OscType::CHIP);
++	}
++	if (synthType.bribersaw || synthType.chip) {
++		// The gold knobs every BRIBERSAW and CHIP preset has, so the init plays like them: SHAPE (pulse width) and
++		// portamento on Custom 1's pair, SHIFT / SYNC (osc 1 feedback) and DETUNE / WAVE (wave index) on Custom 2 / 3,
++		// not the blank synth's decimation and bitcrush
++		namespace params = deluge::modulation::params;
++		synth->modKnobs[6][0].paramDescriptor.setToHaveParamOnly(params::LOCAL_OSC_A_PHASE_WIDTH);
++		synth->modKnobs[6][1].paramDescriptor.setToHaveParamOnly(params::UNPATCHED_START
++		                                                         + params::UNPATCHED_PORTAMENTO);
++		synth->modKnobs[7][0].paramDescriptor.setToHaveParamOnly(params::LOCAL_CARRIER_0_FEEDBACK);
++		synth->modKnobs[7][1].paramDescriptor.setToHaveParamOnly(params::LOCAL_OSC_A_WAVE_INDEX);
 +	}
 +	if (synthType.mode == SynthMode::TB303) {
 +		synth->setSynthMode(SynthMode::TB303, currentSong);
@@ -33629,12 +33644,14 @@ index 000000000..af330779b
 +}
 +
 +std::span<char const*> SynthCategoryMenu::getOptions() {
-+	static std::array<char const*, synth_instruments::kMaxSynthCategories> options;
++	static std::array<char const*, synth_instruments::kMaxSynthCategories + 1> options;
 +	const auto categories = synth_instruments::categoriesFor(kSynthInstruments[type_]);
++	// INIT first: the type's init synth, as the type list has been playing it
++	options[kInitOption] = l10n::get(l10n::String::STRING_FOR_SYNTH_TYPE_INIT);
 +	for (size_t i = 0; i < categories.size(); i++) {
-+		options[i] = (categories[i].label != nullptr) ? categories[i].label : l10n::get(categories[i].name);
++		options[i + 1] = (categories[i].label != nullptr) ? categories[i].label : l10n::get(categories[i].name);
 +	}
-+	return {options.data(), categories.size()};
++	return {options.data(), categories.size() + 1};
 +}
 +
 +bool SynthCategoryMenu::setupFor(size_t type) {
@@ -33675,7 +33692,8 @@ index 000000000..af330779b
 +			current = static_cast<int32_t>(c);
 +		}
 +	}
-+	currentOption = current;
++	// Category c is option c + 1, after INIT
++	currentOption = current + 1;
 +	scrollPos = currentOption;
 +	return true;
 +}
@@ -33689,12 +33707,39 @@ index 000000000..af330779b
 +			}
 +			display->setNextTransitionDirection(-1);
 +			close();
++			// Off INIT on the track's own type: its own synth back, as the types play it
++			if (currentOption == kInitOption) {
++				showSynthType(type_);
++			}
 +			synthInstrumentMenu.setupFor(type_);
 +			openUI(&synthInstrumentMenu);
 +		}
 +		return ActionResult::DEALT_WITH;
 +	}
 +	return ContextMenu::buttonAction(b, on, inCardRoutine);
++}
++
++void SynthCategoryMenu::selectEncoderAction(int8_t offset) {
++	const int32_t before = currentOption;
++	ContextMenu::selectEncoderAction(offset);
++	if (currentOption == before || (before != kInitOption && currentOption != kInitOption)) {
++		return;
++	}
++	// Onto INIT: the type's init synth. Off it: what the categories play (the track's own synth on its own type, else
++	// the same init, left as it is)
++	if (currentOption == kInitOption) {
++		previewSynthInit(type_);
++	}
++	else {
++		showSynthType(type_);
++	}
++	// After the swap: a loading message mustn't leave the option covered
++	if (display->haveOLED()) {
++		renderUIsForOled();
++	}
++	else {
++		drawCurrentOption();
++	}
 +}
 +
 +ActionResult SynthCategoryMenu::padAction(int32_t x, int32_t y, int32_t velocity) {
@@ -33706,10 +33751,22 @@ index 000000000..af330779b
 +}
 +
 +bool SynthCategoryMenu::acceptCurrentOption() {
++	// INIT: keep the type's init synth (playing since it was highlighted), named after the type, as an empty folder
++	// keeps it
++	if (currentOption == kInitOption) {
++		display->setNextTransitionDirection(-1);
++		close();
++		previewSynthInit(type_);
++		char const* folder = kSynthInstruments[type_].folder;
++		char const* leaf = strrchr(folder, '/');
++		loadInstrumentPresetUI.pickerKeepInit(folder, (leaf != nullptr) ? leaf + 1 : folder);
++		return true;
++	}
++	const int32_t category = currentOption - 1;
 +	char folder[48];
-+	categoryFolder(type_, currentOption, folder, sizeof(folder));
++	categoryFolder(type_, category, folder, sizeof(folder));
 +	lastType_ = static_cast<int32_t>(type_);
-+	lastCategory_ = currentOption;
++	lastCategory_ = category;
 +	display->setNextTransitionDirection(1);
 +	close();
 +	if (!loadInstrumentPresetUI.pickerOpenFolder(folder, type_)) {
@@ -33721,10 +33778,10 @@ index 000000000..af330779b
 +} // namespace deluge::gui::context_menu
 diff --git a/src/deluge/gui/context_menu/synth_instrument.h b/src/deluge/gui/context_menu/synth_instrument.h
 new file mode 100644
-index 000000000..2ddbac357
+index 000000000..23a20b20d
 --- /dev/null
 +++ b/src/deluge/gui/context_menu/synth_instrument.h
-@@ -0,0 +1,96 @@
+@@ -0,0 +1,104 @@
 +/*
 + * Copyright © 2026 the Deluge community.
 + *
@@ -33778,10 +33835,12 @@ index 000000000..2ddbac357
 +};
 +
 +/// The categories inside a synth type's folder (BASS, LEAD, PAD, MISC; BROPHET's are Pro-53's files, BNK1 to BNK8),
-+/// each one offered only if it holds presets. The audition pads play the type's init synth. SELECT or SYNTH opens the
-+/// preset browser in that folder, still playing the init until another preset is highlighted (SELECT straight away
-+/// loads the one shown): turning SELECT previews the presets, SELECT keeps one, BACK there returns here playing the
-+/// init again. BACK here returns to the types.
++/// each one offered only if it holds presets, after INIT, the type's own init synth. The audition pads play the type's
++/// init synth (on the track's own type, its own synth until INIT is highlighted). SELECT or SYNTH on INIT keeps the
++/// init synth, named after the type (BRUNO106_1, BRUNO106_2...); on a category it opens the preset browser in that
++/// folder, still playing the init until another preset is highlighted (SELECT straight away loads the one shown):
++/// turning SELECT previews the presets, SELECT keeps one, BACK there returns here playing the init again. BACK here
++/// returns to the types.
 +class SynthCategoryMenu final : public ContextMenu {
 +public:
 +	SynthCategoryMenu() = default;
@@ -33792,10 +33851,13 @@ index 000000000..2ddbac357
 +	char const* getTitle() override;
 +	std::span<char const*> getOptions() override;
 +	bool isCurrentOptionAvailable() override {
-+		return currentOption < static_cast<int32_t>(hasPresets_.size()) && hasPresets_[currentOption];
++		return currentOption == kInitOption
++		       || (currentOption > kInitOption && currentOption <= static_cast<int32_t>(hasPresets_.size())
++		           && hasPresets_[currentOption - 1]);
 +	}
 +	bool canSeeViewUnderneath() override { return true; }
 +	bool acceptCurrentOption() override;
++	void selectEncoderAction(int8_t offset) override;
 +	ActionResult buttonAction(deluge::hid::Button b, bool on, bool inCardRoutine) override;
 +	ActionResult padAction(int32_t x, int32_t y, int32_t velocity) override;
 +	bool getGreyoutColsAndRows(uint32_t* cols, uint32_t* rows) override;
@@ -33804,6 +33866,9 @@ index 000000000..2ddbac357
 +	size_t type() const { return type_; }
 +
 +private:
++	/// The first option, before the categories: the type's init synth. Category c is option c + 1.
++	static constexpr int32_t kInitOption = 0;
++
 +	size_t type_ = 0;
 +	// The category last opened, to come back onto it
 +	int32_t lastType_ = -1;
@@ -42878,7 +42943,7 @@ index 3b9089ec8..0679f9646 100644
  					exitScaleMode();
  				}
 diff --git a/src/deluge/gui/ui/load/load_instrument_preset_ui.cpp b/src/deluge/gui/ui/load/load_instrument_preset_ui.cpp
-index a2997fff5..307aa2a16 100644
+index a2997fff5..6565cbd2d 100644
 --- a/src/deluge/gui/ui/load/load_instrument_preset_ui.cpp
 +++ b/src/deluge/gui/ui/load/load_instrument_preset_ui.cpp
 @@ -19,6 +19,8 @@
@@ -43062,7 +43127,7 @@ index a2997fff5..307aa2a16 100644
  		OutputType oldOutputType = outputTypeToLoad;
  		outputTypeToLoad = newOutputType;
  
-@@ -1153,10 +1202,296 @@ Error LoadInstrumentPresetUI::performLoadSynthToKit() {
+@@ -1153,10 +1202,292 @@ Error LoadInstrumentPresetUI::performLoadSynthToKit() {
  }
  // Previously called "exitAndResetInstrumentToInitial()". Does just that.
  void LoadInstrumentPresetUI::exitAction() {
@@ -43318,13 +43383,9 @@ index a2997fff5..307aa2a16 100644
 +	String newName;
 +	if (stem != nullptr && *stem != 0) {
 +		char name[32];
++		// Numbered from 1 (BRUNO106_1, BRUNO106_2...), the first number nothing on the card or in the song has
 +		for (int32_t n = 1; n < 1000; n++) {
-+			if (n == 1) {
-+				snprintf(name, sizeof(name), "%s", stem);
-+			}
-+			else {
-+				snprintf(name, sizeof(name), "%s %d", stem, (int)n);
-+			}
++			snprintf(name, sizeof(name), "%s_%d", stem, (int)n);
 +			if (synthNameFree(folder, name, synth)) {
 +				newName.set(name);
 +				break;
@@ -43359,7 +43420,7 @@ index a2997fff5..307aa2a16 100644
  ActionResult LoadInstrumentPresetUI::padAction(int32_t x, int32_t y, int32_t on) {
  
  	// Audition pad
-@@ -1237,6 +1572,15 @@ void LoadInstrumentPresetUI::instrumentEdited(Instrument* instrument) {
+@@ -1237,6 +1568,15 @@ void LoadInstrumentPresetUI::instrumentEdited(Instrument* instrument) {
  	}
  }
  
@@ -43375,7 +43436,7 @@ index a2997fff5..307aa2a16 100644
  // Caller must set currentDir before calling this.
  // Caller must call emptyFileItems() at some point after calling this function.
  // song may be supplied as NULL, in which case it won't be searched for Instruments; sometimes this will get called when
-@@ -1298,7 +1642,7 @@ startDoingFolders:
+@@ -1298,7 +1638,7 @@ startDoingFolders:
  		// Look through our list of FileItems, for a preset.
  		for (int32_t i = 0; i < fileItems.getNumElements(); i++) {
  			auto* fileItem = (FileItem*)fileItems.getElementAddress(i);
@@ -43384,7 +43445,7 @@ index a2997fff5..307aa2a16 100644
  				return fileItem; // We found a preset / file.
  			}
  		}
-@@ -1462,11 +1806,17 @@ needToGrabLeftmostButHaveToReadFirst:
+@@ -1462,11 +1802,17 @@ needToGrabLeftmostButHaveToReadFirst:
  /// Caller must call emptyFileItems() at some point after calling this function - unless an error is returned
  /// Caller must remove OLED working animation after calling this too.
  PresetNavigationResult LoadInstrumentPresetUI::doPresetNavigation(int32_t offset, Instrument* oldInstrument,
@@ -43404,7 +43465,7 @@ index a2997fff5..307aa2a16 100644
  	OutputType outputType = oldInstrument->type;
  
  	PresetNavigationResult toReturn;
-@@ -1474,10 +1824,13 @@ PresetNavigationResult LoadInstrumentPresetUI::doPresetNavigation(int32_t offset
+@@ -1474,10 +1820,13 @@ PresetNavigationResult LoadInstrumentPresetUI::doPresetNavigation(int32_t offset
  	String oldNameString; // We only might use this later for temporary storage
  	String newName;
  
@@ -43422,7 +43483,7 @@ index a2997fff5..307aa2a16 100644
  	}
  
  readAgain:
-@@ -1603,12 +1956,23 @@ doneMoving:
+@@ -1603,12 +1952,23 @@ doneMoving:
  	if (availabilityRequirement == Availability::INSTRUMENT_UNUSED && isAlreadyInSong && wrapped < 2) {
  		goto moveAgain;
  	}
@@ -43447,7 +43508,7 @@ index a2997fff5..307aa2a16 100644
  	}
  	else {
  		toReturn.error = toReturn.fileItem->getFilenameWithoutExtension(&newName);
-@@ -1621,7 +1985,7 @@ doneMoving:
+@@ -1621,7 +1981,7 @@ doneMoving:
  			emptyFileItems();
  			return toReturn;
  		}
@@ -43457,7 +43518,7 @@ index a2997fff5..307aa2a16 100644
  
  	if (display->haveOLED()) {
 diff --git a/src/deluge/gui/ui/load/load_instrument_preset_ui.h b/src/deluge/gui/ui/load/load_instrument_preset_ui.h
-index f4e341a9b..383284e56 100644
+index f4e341a9b..aee9c911d 100644
 --- a/src/deluge/gui/ui/load/load_instrument_preset_ui.h
 +++ b/src/deluge/gui/ui/load/load_instrument_preset_ui.h
 @@ -53,8 +53,10 @@ public:
@@ -43472,7 +43533,7 @@ index f4e341a9b..383284e56 100644
  	void setupLoadInstrument(OutputType newOutputType, Instrument* instrumentToReplace_,
  	                         InstrumentClip* instrumentClipToLoadFor_) {
  		Browser::outputTypeToLoad = newOutputType;
-@@ -65,6 +67,34 @@ public:
+@@ -65,6 +67,35 @@ public:
  		noteRowIndex = 255; // (not set value for note rows)
  		noteRow = nullptr;
  	}
@@ -43494,8 +43555,9 @@ index f4e341a9b..383284e56 100644
 +	/// Put the old instrument back on the clip and carry the session on (its own type in the picker). False if it
 +	/// couldn't be put back.
 +	bool pickerRestoreOriginal();
-+	/// Keep the init synth on the clip (INIT, or a type with no presets yet), saving into folder. With a stem it's
-+	/// named after its type ("303", then "303 2" and on if that's taken), else as a new synth (SYNT###).
++	/// Keep the init synth on the clip (INIT, a type's INIT entry, or a type with no presets yet), saving into folder.
++	/// With a stem it's named after its type ("BRUNO106_1", then "BRUNO106_2" and on if that's taken), else as a new
++	/// synth (SYNT###).
 +	void pickerKeepInit(char const* folder, char const* stem = nullptr);
 +	/// Open this browser on folder for type, the clip playing what it plays now until a preset is highlighted. BACK in
 +	/// that folder returns to type's categories (or the types, if it has none), playing its init.
@@ -43507,7 +43569,7 @@ index f4e341a9b..383284e56 100644
  	void setupLoadSynthToKit(Instrument* kit, InstrumentClip* clip, SoundDrum* drum, NoteRow* row, int32_t rowIndex) {
  		Browser::outputTypeToLoad = OutputType::SYNTH;
  		instrumentToReplace = kit;
-@@ -90,6 +120,7 @@ private:
+@@ -90,6 +121,7 @@ private:
  	void changeOutputType(OutputType newOutputType);
  	void revertToInitialPreset();
  	void exitAction() override;
@@ -43515,7 +43577,7 @@ index f4e341a9b..383284e56 100644
  	bool isInstrumentInList(Instrument* searchInstrument, Output* list);
  	bool findUnusedSlotVariation(String* oldName, String* newName);
  
-@@ -112,6 +143,23 @@ private:
+@@ -112,6 +144,23 @@ private:
  
  	String initialName;
  	String initialDirPath;
@@ -69534,7 +69596,7 @@ index 000000000..5bf05e4c2
 +}
 +} // namespace UsbRoute
 diff --git a/src/deluge/model/voice/voice.cpp b/src/deluge/model/voice/voice.cpp
-index a22b64aa9..05f220898 100644
+index a22b64aa9..a8ce814b6 100644
 --- a/src/deluge/model/voice/voice.cpp
 +++ b/src/deluge/model/voice/voice.cpp
 @@ -48,14 +48,21 @@
@@ -69866,7 +69928,7 @@ index a22b64aa9..05f220898 100644
  	}
  
  	uint32_t sourcesToRenderInStereo = 0;
-@@ -1342,6 +1561,51 @@ cantBeDoingOscSyncForFirstOsc:
+@@ -1342,6 +1561,50 @@ cantBeDoingOscSyncForFirstOsc:
  
  					OscType oscType = sound.sources[s].oscType;
  
@@ -69886,7 +69948,6 @@ index a22b64aa9..05f220898 100644
 +						    .width = 0, // Ring mod is mono
 +						    .subLevel = source.bsSub,
 +						    .subSquare = source.bsSubSquare,
-+						    .cheap = AudioEngine::cpuDireness >= 7,
 +						};
 +						bribersaw->render(spareRenderingBuffer[s + 2], nullptr, numSamples, settings, 0, 0, false);
 +						// Written at about 2^29 for a full saw: up to a stock saw's ring mod level
@@ -69918,7 +69979,7 @@ index a22b64aa9..05f220898 100644
  					// Non-wavetable sources have no audioFileHolder; renderOsc only reads the
  					// WaveTable for OscType::WAVETABLE, but the unconditional dereference here
  					// was a null-pointer read (benign on target where address 0 is mapped).
-@@ -1512,6 +1776,12 @@ carriersDone: {}
+@@ -1512,6 +1775,12 @@ carriersDone: {}
  skipUnisonPart: {}
  	}
  
@@ -69931,7 +69992,7 @@ index a22b64aa9..05f220898 100644
  	if (didStereoTempBuffer) {
  		int32_t* const oscBufferEnd = oscBuffer + (numSamples << 1);
  		// fold
-@@ -1519,10 +1789,11 @@ skipUnisonPart: {}
+@@ -1519,10 +1788,11 @@ skipUnisonPart: {}
  			dsp::foldBufferPolyApproximation(oscBuffer, oscBufferEnd, paramFinalValues[params::LOCAL_FOLD]);
  		}
  		// Filters
@@ -69945,7 +70006,7 @@ index a22b64aa9..05f220898 100644
  
  			int32_t const* __restrict__ oscBufferPos = oscBuffer; // For traversal
  			StereoSample* __restrict__ outputSample = (StereoSample*)soundBuffer;
-@@ -1550,7 +1821,38 @@ skipUnisonPart: {}
+@@ -1550,7 +1820,38 @@ skipUnisonPart: {}
  			} while (oscBufferPos != oscBufferEnd);
  		}
  
@@ -69985,7 +70046,7 @@ index a22b64aa9..05f220898 100644
  		else {
  
  			int32_t const* __restrict__ oscBufferPos = oscBuffer; // For traversal
-@@ -1603,10 +1905,11 @@ skipUnisonPart: {}
+@@ -1603,10 +1904,11 @@ skipUnisonPart: {}
  			dsp::foldBufferPolyApproximation(oscBuffer, oscBufferEnd, foldAmount);
  		}
  
@@ -69999,7 +70060,7 @@ index a22b64aa9..05f220898 100644
  			int32_t const* __restrict__ oscBufferPos = oscBuffer; // For traversal
  			int32_t* __restrict__ outputSample = soundBuffer;
  			int32_t overallOscAmplitudeNow = overallOscAmplitudeLastTime;
-@@ -1635,7 +1938,39 @@ skipUnisonPart: {}
+@@ -1635,7 +1937,39 @@ skipUnisonPart: {}
  			} while (++oscBufferPos != oscBufferEnd);
  		}
  
@@ -70040,7 +70101,7 @@ index a22b64aa9..05f220898 100644
  		else {
  			int32_t const* __restrict__ oscBufferPos = oscBuffer; // For traversal
  			int32_t* __restrict__ outputSample = soundBuffer;
-@@ -1956,6 +2291,42 @@ void Voice::renderFMWithFeedbackAdd(int32_t* bufferStart, int32_t numSamples, in
+@@ -1956,6 +2290,42 @@ void Voice::renderFMWithFeedbackAdd(int32_t* bufferStart, int32_t numSamples, in
  // require an additional copying(summing) step, 		and we might as well just apply amplitude while that's
  // happening, which is exactly how it is currently.
  
@@ -70083,7 +70144,7 @@ index a22b64aa9..05f220898 100644
  void Voice::renderBasicSource(Sound& sound, ParamManagerForTimeline* paramManager, int32_t s,
                                int32_t* __restrict__ oscBuffer, int32_t numSamples, bool stereoBuffer,
                                int32_t sourceAmplitude, bool* __restrict__ unisonPartBecameInactive,
-@@ -1966,6 +2337,112 @@ void Voice::renderBasicSource(Sound& sound, ParamManagerForTimeline* paramManage
+@@ -1966,6 +2336,112 @@ void Voice::renderBasicSource(Sound& sound, ParamManagerForTimeline* paramManage
  
  	GeneralMemoryAllocator::get().checkStack("Voice::renderBasicSource");
  
@@ -70196,7 +70257,7 @@ index a22b64aa9..05f220898 100644
  	// For each unison part
  	for (int32_t u = 0; u < sound.numUnison; u++) {
  
-@@ -2116,6 +2593,11 @@ pitchTooHigh:
+@@ -2116,6 +2592,11 @@ pitchTooHigh:
  
  			LoopType loopingType = guides[s].getLoopingType(sound.sources[s]);
  
@@ -70208,7 +70269,7 @@ index a22b64aa9..05f220898 100644
  			int32_t interpolationBufferSize;
  
  			// If pitch adjustment...
-@@ -2133,6 +2615,12 @@ pitchTooHigh:
+@@ -2133,6 +2614,12 @@ pitchTooHigh:
  				if (!voiceSample->doneFirstRenderYet && !tryToStartMidNote
  				    && portaEnvelopePos == 0xFFFFFFFF) { // No porta
  
@@ -70221,7 +70282,7 @@ index a22b64aa9..05f220898 100644
  					// If looping, make sure the loop isn't too short. If so, caching just wouldn't sound good /
  					// accurate
  					if (loopingType != LoopType::NONE) {
-@@ -2447,6 +2935,121 @@ dontUseCache: {}
+@@ -2447,6 +2934,120 @@ dontUseCache: {}
  					oscBuffer[i] += multiply_32x32_rshift32(uniBuf[i], sourceAmplitudeNow) << 6;
  				}
  			}
@@ -70281,7 +70342,6 @@ index a22b64aa9..05f220898 100644
 +			    .width = source.bsWidth,
 +			    .subLevel = source.bsSub,
 +			    .subSquare = source.bsSubSquare,
-+			    .cheap = AudioEngine::cpuDireness >= 7,
 +			};
 +
 +			if (!stereoBuffer) {
@@ -70343,7 +70403,7 @@ index a22b64aa9..05f220898 100644
  
  			// Or regular wave
  		}
-@@ -2562,6 +3165,32 @@ static_assert(kNumEnvelopeStages < 8, "Too many envelope stages");
+@@ -2562,6 +3163,32 @@ static_assert(kNumEnvelopeStages < 8, "Too many envelope stages");
  static_assert(kNumVoicePriorities < 4, "Too many priority options");
  
  // Higher numbers are lower priority. 1 is top priority. Will never return 0, because nextVoiceState starts at 1
@@ -70376,7 +70436,7 @@ index a22b64aa9..05f220898 100644
  uint32_t Voice::getPriorityRating() const {
  	return
  	    // Bits 30-31 - manual priority setting
-@@ -2574,7 +3203,7 @@ uint32_t Voice::getPriorityRating() const {
+@@ -2574,7 +3201,7 @@ uint32_t Voice::getPriorityRating() const {
  	    + ((uint32_t)std::min<size_t>(sound.numActiveVoices(), 7) << 27)
  
  	    // Bits 24-26 - envelope state
@@ -70729,7 +70789,7 @@ index 1640f0db3..25458b22b 100644
 +	uint8_t loopWrapPhase{0};                 // 0=normal, 1=loopStart->sampleEnd, 2=sampleStart->loopEnd
  };
 diff --git a/src/deluge/model/voice/voice_unison_part_source.cpp b/src/deluge/model/voice/voice_unison_part_source.cpp
-index bdee9c1f6..e5836caea 100644
+index bdee9c1f6..8055260b6 100644
 --- a/src/deluge/model/voice/voice_unison_part_source.cpp
 +++ b/src/deluge/model/voice/voice_unison_part_source.cpp
 @@ -18,6 +18,8 @@
@@ -70817,7 +70877,7 @@ index bdee9c1f6..e5836caea 100644
 +		} catch (deluge::exception e) {
 +			return nullptr;
 +		}
-+		bribersaw->start(0xFFFFFFFF);
++		bribersaw->start(0xFFFFFFFF, false);
 +		ownOsc = bribersaw;
 +		ownOscKind = kOwnOscBribersaw;
 +	}
@@ -70860,7 +70920,7 @@ index bdee9c1f6..e5836caea 100644
  	}
  
  	if (synthMode != SynthMode::FM
-@@ -84,6 +189,46 @@ bool VoiceUnisonPartSource::noteOn(Voice* voice, Source* source, VoiceSamplePlay
+@@ -84,6 +189,47 @@ bool VoiceUnisonPartSource::noteOn(Voice* voice, Source* source, VoiceSamplePlay
  
  		dxVoice->init(*patch, voice->noteCodeAfterArpeggiation, velocity);
  	}
@@ -70895,7 +70955,8 @@ index bdee9c1f6..e5836caea 100644
 +		if (bribersaw == nullptr) {
 +			return false;
 +		}
-+		bribersaw->start(oscRetriggerPhase);
++		// Thinner for its whole length if the CPU is dire now (never switched mid-note)
++		bribersaw->start(oscRetriggerPhase, AudioEngine::cpuDireness >= 7);
 +	}
 +	else if (synthMode != SynthMode::FM && source->oscType == OscType::CHIP) {
 +		deluge::dsp::Chip* chip = getChip();
@@ -70907,7 +70968,7 @@ index bdee9c1f6..e5836caea 100644
  	else {
  		if (oscRetriggerPhase != 0xFFFFFFFF) {
  			oscPos = getOscInitialPhaseForZero(source->oscType) + oscRetriggerPhase;
-@@ -110,6 +255,18 @@ void VoiceUnisonPartSource::unassign(bool deletingSong) {
+@@ -110,6 +256,18 @@ void VoiceUnisonPartSource::unassign(bool deletingSong) {
  		dxVoice = nullptr;
  	}
  
@@ -79250,10 +79311,10 @@ index 000000000..8a6c4c2a0
 +The drum synth code is licensed GPL-3.0-only, with the additional terms in the LXR firmware's NOTICE.md: it is marked as a modified version, and no rights to the Erica Synths or LXR trademarks are granted.
 diff --git a/website/src/content/docs/features/synth_instruments.mdx b/website/src/content/docs/features/synth_instruments.mdx
 new file mode 100644
-index 000000000..1738e6fbb
+index 000000000..85fa50da9
 --- /dev/null
 +++ b/website/src/content/docs/features/synth_instruments.mdx
-@@ -0,0 +1,25 @@
+@@ -0,0 +1,31 @@
 +---
 +title: Synth Instruments
 +---
@@ -79279,6 +79340,12 @@ index 000000000..1738e6fbb
 +## Default synth instrument
 +
 +From v1.19, **SETTINGS > DEFAULTS > UI > CLIP TYPE > SYNTH INSTRUMENT** (**SYNT**) picks the instrument every new synth track starts as: **OFF** (the default, stock), **Deluge**, **DLFM** or **DX7**. A new synth track (a new clip in song view, the **SYNTH** button on a clip that has never been a synth, a new arranger track, and the synth a new song starts with) then loads that instrument's first preset not on another track, or a blank synth of its kind if there's none. Turning **SELECT** steps through that folder's presets as usual. DX7 only applies with the DX7 engine on in Community Features. The kit equivalent, **KIT INSTRUMENT**, is in the [drum synth](../drum_synth/#kit-presets) page.
++
++## INIT: each type's own sound (v1.70)
++
++In the **SHIFT + SYNTH** picker, each type's category list (LEAD, BASS, PAD, MISC...) starts with **INIT**: the sound the audition pads play while that type is highlighted, the engine as it starts up. Highlight **INIT** to hear it (on the track's own type, the track's own synth plays until then), and press **SELECT** or **SYNTH** to keep it. It's named after the type, numbered from 1 (**BRUNO106_1**, then **BRUNO106_2** if that name is taken on the card or in the song), and saves into the type's folder. A `SYNTHS/INIT/<TYPE>.XML` on the card replaces the built-in one, highlighted and kept alike. The cursor opens on a category as before, so **SELECT, SELECT** still goes straight to the presets.
++
++BRIBERSAW's and CHIP's INIT get the gold knobs their presets have: SHAPE and portamento on the Custom 1 pair, SHIFT (SYNC on CHIP) and DETUNE (WAVE on CHIP) on Custom 2 / Custom 3.
 diff --git a/website/src/content/docs/features/usb_audio.mdx b/website/src/content/docs/features/usb_audio.mdx
 new file mode 100644
 index 000000000..8f66bfbfa
