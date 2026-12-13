@@ -1,6 +1,6 @@
 <a id="readme-top"></a>
 
-# BRIBELUGE: Deluge Bribes FW v1.73
+# BRIBELUGE: Deluge Bribes FW v1.74
 
 > **Contributing and beta testing:** anyone is welcome to contribute and beta test. Please send bug reports and feature requests through the [Issues](https://github.com/thisisbribery/deluge-bribes-v1/issues) tab, and code changes through [Pull requests](https://github.com/thisisbribery/deluge-bribes-v1/pulls). Fair warning: I'm not overly responsive, and this won't turn into a wild free-for-all feature set. It's designed to be a contained set of instruments. Open to input though! This repo is for Bribeluge only: to contribute to the Deluge firmware itself, go to the [community firmware](https://github.com/SynthstromAudible/DelugeFirmware) ([delugecommunity.com](https://delugecommunity.com/)).
 
@@ -10,7 +10,7 @@ I build Bribeluge for those who want more wonk, more destruction options, more s
 
 **Built on the community firmware:** Bribeluge is a set of additions. The firmware underneath is the work of Rohan Hill and Synthstrom Audible, who made the Deluge and open sourced its firmware, and of the volunteers who have built the [Deluge Community Firmware](https://delugecommunity.com/) since. Anything Bribeluge does that isn't in the numbered list below is theirs, not mine: see the community firmware's own [feature list](https://github.com/SynthstromAudible/DelugeFirmware/blob/v1.3.0/docs/community_features.md). More in [Design and credit](#design-and-credit).
 
-**Source code (GPL-3.0):** the complete source, with the community firmware's full history and contributors, is at [thisisbribery/DelugeFirmware](https://github.com/thisisbribery/DelugeFirmware), a fork of the community firmware. This release is tag [`bribes-v1.73`](https://github.com/thisisbribery/DelugeFirmware/tree/bribes-v1.73), the exact commit the bin was built from, and a full source download on the [v1.73 release](https://github.com/thisisbribery/deluge-bribes-v1/releases/tag/v1.73). See [Source code](#source-code).
+**Source code (GPL-3.0):** the complete source, with the community firmware's full history and contributors, is at [thisisbribery/DelugeFirmware](https://github.com/thisisbribery/DelugeFirmware), a fork of the community firmware. This release is tag [`bribes-v1.74`](https://github.com/thisisbribery/DelugeFirmware/tree/bribes-v1.74), the exact commit the bin was built from, and a full source download on the [v1.74 release](https://github.com/thisisbribery/deluge-bribes-v1/releases/tag/v1.74). See [Source code](#source-code).
 
 What Bribeluge adds:
 
@@ -58,6 +58,7 @@ What Bribeluge adds:
 42. **[Scenes](#42-scenes):** Eight scenes per song, after the Octatrack's. A scene locks whatever you change, on any track, and two scenes sit on a fader: slide it and every locked setting moves between them. AFFECT ENTIRE + SONG turns scene mode on. Hold AFFECT ENTIRE and whatever you change goes into the scene while the track stays as it was. Let go and you are playing the song as normal.
 43. **[CHIP](#43-chip):** A chiptune synth: one oscillator with five families of old sound chips (SID-style combined waves and ring mod, NES-style stepped triangle and noises, 4-bit wavetables, POKEY-style polynomial squares, AY-style buzz), tracker arps and drum macros at a frame rate you set, stepped volume, a CHIP filter mode after the SID's that sweeps low, band, high pass and notch, 32 presets and a Glass panel. Cheaper than a BRIBERSAW voice.
 44. **[BRASH101](#44-brash101):** A one oscillator monosynth after the SH-101: pulse, saw, a sub locked to it (one or two octaves down, or a thin pulse) and noise on a source mixer, into the SH-101's filter voicing, which sings over the note as the resonance comes up. Everything else is the Deluge's own LFO, envelopes and glide, and its Glass panel is laid out as the instrument, levers and all. About 4% of the CPU per track.
+45. **[CHOP](#45-chop):** An old-sampler time stretch for samples and audio clips: instead of hiding the stretch, it repeats or skips a fixed slice, so slowed loops chatter and sped-up ones stutter. A third PITCH/SPEED setting, with the slice length on the same pad.
 
 **On the web:** [feature overview](https://www.thisisbribery.com/bribeluge/) and this [manual](https://www.thisisbribery.com/bribeluge/manual/) at thisisbribery.com.
 
@@ -71,9 +72,9 @@ Names in **bold capitals** in brackets are what the 7-segment display shows.
 
 **Everything in one zip:** the firmware, every preset below and the steps for putting them on the SD card download together from [thisisbribery.com/bribeluge](https://www.thisisbribery.com/bribeluge/#download). The files here are the same ones, piece by piece.
 
-[`firmware/deluge-bribes-v1.73.bin`](firmware/deluge-bribes-v1.73.bin)
+[`firmware/deluge-bribes-v1.74.bin`](firmware/deluge-bribes-v1.74.bin)
 
-SHA-256: `3e369c5c6dea72ce3fabbf292cae5a45ba9815624ebaf65632c49bc299c81cd9`
+SHA-256: `03307a00b3f6d4748f1739485175eaf6ba74abd854835263eae2ca684084a76e`
 
 Presets (optional), copied to the same place on the SD card:
 
@@ -109,7 +110,7 @@ Presets (optional), copied to the same place on the SD card:
 
 ## Install
 
-1. Copy `deluge-bribes-v1.73.bin` to the top level of the Deluge's SD card. Remove any other `.bin` files from the top level.
+1. Copy `deluge-bribes-v1.74.bin` to the top level of the Deluge's SD card. Remove any other `.bin` files from the top level.
 2. Turn the Deluge off.
 3. Hold **SHIFT** and switch the Deluge on. Let go once it starts loading the new firmware.
 
@@ -2088,7 +2089,7 @@ An audio clip can record or play the computer's audio: **AUDIO SOURCE > USB INPU
 - Bribeluge keeps its USB AUDIO settings in a different place in the Deluge's memory from the community firmware's, so they don't carry over if you go back and forth.
 - Kits are routed as a whole, not row by row.
 - **Windows:** since v1.56 MULTITRACK describes its channels the way Windows 11's built-in driver expects (eight out as 7.1, four in as quad); before, it could fail to load the device in that mode. The Windows side hasn't been confirmed on a Windows machine yet: reports welcome in [Issues](https://github.com/thisisbribery/deluge-bribes-v1/issues).
-- The full details, including sending a track out through an effect on the computer and back, are on the [USB audio page](https://github.com/thisisbribery/DelugeFirmware/blob/bribes-v1.73/website/src/content/docs/features/usb_audio.mdx) in the source.
+- The full details, including sending a track out through an effect on the computer and back, are on the [USB audio page](https://github.com/thisisbribery/DelugeFirmware/blob/bribes-v1.74/website/src/content/docs/features/usb_audio.mdx) in the source.
 
 USB audio is the community firmware's, by m-m-adams, merged after v1.3.0 and in Bribeluge ahead of a community release. The multitrack mode is sticknobills' [USB Multitrack Audio 2.0](https://github.com/sticknobills/DelugeFirmware/releases/tag/USB-Multitrack-Audio). See [Design and credit](#design-and-credit).
 
@@ -2442,6 +2443,36 @@ Glass sets the cables and envelopes for you; on the Deluge they're the usual pat
 
 [Back to top](#readme-top)
 
+## 45. CHOP
+
+An old-sampler time stretch for samples and audio clips. The Deluge's own stretch hunts for the smoothest place to splice so you don't hear it. CHOP doesn't hide it: it plays a fixed slice of the sample, then jumps back a slice to slow down or skips one to speed up, the way late-80s rack samplers did. Slowed-down loops chatter, sped-up ones stutter, and vocals go grainy and rhythmic.
+
+**Jump to:** [Switching CHOP on](#switching-chop-on) · [Chop length](#chop-length) · [CHOP and the rest](#chop-and-the-rest)
+
+### Switching CHOP on
+
+- On any sample (a kit row or a synth with a sample oscillator), **SHIFT + the PITCH/SPEED pad** (OSC1 column, fourth row from the bottom; OSC2's column for the second sample) and turn: **LINKED**, **INDP**, **CHOP** (**CHOP**).
+- CHOP keeps pitch and speed apart, as INDP does. Change **TIME STRETCH** (speed) or transpose the sample and it chops.
+- Repeat mode **STRETCH** chops too. Leaving STRETCH turns CHOP off.
+- On an **audio clip**, the same pad and the same three settings. Change the tempo and it chops.
+- Switch between INDP and CHOP while it plays: the next slice follows, no restart.
+
+### Chop length
+
+- **Press the PITCH/SPEED pad a second time** on a CHOP sample or audio clip: **Chop length** (**CHOP**), 8 to 50 ms, 24 ms to start. The pad blinks yellow while it's open.
+- 8 ms chatters and buzzes, 50 ms smears and stutters in bigger pieces.
+- It's a parameter: it records as automation, and on synths and kit rows you can learn it to a gold knob. One chop length per sound, shared by both samples.
+- On LINKED or INDP the second press does nothing new. Bitcrush, decimation and the CRUSH knob are untouched.
+
+### CHOP and the rest
+
+- **CPU:** measured on the Deluge, the same as INDP stretch or a little less: 16 stretching kit rows read 68% on CHOP against 70.5% on the Deluge's own stretch. The 8 ms setting costs the most and is still under it.
+- Tempo-stretched audio clips that loop get a softer version of the chop than one-shot samples and kit rows.
+- Songs and presets save CHOP only when it's on and the chop length only when you've moved it, so older songs load and sound the same. Older firmware plays a CHOP sample as INDP.
+- After the time stretch in alphaminus's [DelugeFirmwareAkaiStyle](https://github.com/alphaminus/DelugeFirmwareAkaiStyle) fork. Not affiliated with or endorsed by Akai Professional.
+
+[Back to top](#readme-top)
+
 ## Quick reference
 
 | Control | What it does |
@@ -2544,6 +2575,8 @@ Glass sets the cables and envelopes for you; on the Deluge they're the usual pat
 | **LPF MODE > CHIP**, then MORPH | The CHIP filter: low, band, high pass and notch (CHIP) |
 | **SHIFT + SYNTH > BRASH101** | The BRASH101 monosynth and its presets (BRASH101) |
 | **SYNTH MODE > BRASH101** | Pulse, saw, sub and noise levels, PULSE WIDTH, SUB MODE and SLOP in the drum synth menu (BRASH101) |
+| **SHIFT + PITCH/SPEED pad, turn to CHOP** | Old-sampler stretch on a sample or audio clip (**CHOP**) (CHOP) |
+| **PITCH/SPEED pad pressed again, on CHOP** | Chop length, 8 to 50 ms (**CHOP**) (CHOP) |
 | **LPF MODE > BRASH101**, then MORPH | The SH-101's filter voicing, MORPH as drive (BRASH101) |
 | **Compressor > MODE** | **CLAS** the stock compressor, **BOTT** [BR-OTT](#40-br-ott): Threshold is the amount, Ratio the upward lift |
 | **REVERB > MODEL > VOID** | The huge delay-reverb. Its room size becomes its time (VOID reverb) |
@@ -2568,6 +2601,7 @@ My approach to Bribeluge isn't to stack features on top of the Deluge's existing
 
 Newest first: what changed in each release, why, and what it taught me.
 
+- **v1.74: CHOP.** A third PITCH/SPEED setting for samples and audio clips: [CHOP](#45-chop) stretches the way late-80s rack samplers did, repeating or skipping a fixed slice instead of hiding the splice, so slowed loops chatter and sped-up ones stutter. Press the PITCH/SPEED pad again for the slice length, 8 to 50 ms. It costs the same CPU as the Deluge's own stretch or a little less. This release also brings in two community firmware fixes to the time stretch by m-m-adams ([#5273](https://github.com/SynthstromAudible/DelugeFirmware/pull/5273), [#5292](https://github.com/SynthstromAudible/DelugeFirmware/pull/5292)), merged after v1.3.0, so a stretch that jumps back near the start of a sample no longer reads before it. Thanks to borututuforte on Reddit for the request, and to alphaminus, whose fork the stretch comes from. *Why:* the old samplers' stretch is a sound people chase, not a flaw, and the Deluge already had everything around it. *Learned:* the first test put the chop length on the CRUSH knob, which took bitcrush away on every CHOP sound; the setting belongs on the pad that turns CHOP on.
 - **v1.73: BRUNO106's HPF, tidied.** The first time a [BRUNO106](#26-bruno106) track's HPF slider left FLAT, the Deluge set up the filter's memory in the middle of making the sound, which can cost a busy song a buffer. It now sets it up straight after, so the first few milliseconds after switching the HPF on play flat. Every sound is the same as v1.72. *Why:* the last place the weekend sweep found where an engine asked for memory while the audio was being made. *Learned:* the HPF setting lives with the engine's own settings, which a dozen places can change (menus, Glass, presets, snapshots), so there's no single moment to set it up ahead of time; doing it right after the render covers every one of them.
 - **v1.72: Weekend sweep.** A review of everything that shipped from v1.63 to v1.71, and a fix for each thing it found. *Fixed:* in [scenes](#42-scenes), holding AFFECT ENTIRE in song view and letting go inside a clip flipped that clip's AFFECT ENTIRE and left song view's stuck on, and a scene edited while the card was busy could miss its undo step. On a song saved before the delay had its own feedback, SHIFT + the delay amount knob started the feedback from almost nothing; it now starts from the amount, as the menu does. Moving the delay amount in [Glass](#27-bribeluge-glass) on a sound with a cable or automation on it no longer freezes the feedback. The [CHIP](#43-chip) filter's morph knob is called morph, not LPF drive. Scrolling a parked [mono line](#swapping-synths) back onto a mono preset no longer re-guesses the song's scale. Glass reads an oscillator set to INPUT R or INPUT STEREO correctly. The 303 no longer asks for memory while it plays, and the DX7 core gives back 4 KB of on-chip memory it no longer used. *Why:* a dozen releases in a weekend, so it was time to stop and read them all again before adding more. *Learned:* most of what the review found sat where two features meet (scenes and views, the old delay and Glass, scale mode and the mono sequencer), not inside any one of them. Every sound is the same as v1.71.
 - **v1.71: Glass's OLED view keeps the 7SEG on.** Picking OLED in [Glass](#27-bribeluge-glass) used to swap the Deluge's own display type, so a 7SEG Deluge went dark until you switched back, and stayed dark if the tablet dropped off first. Now the 7SEG keeps running and the Deluge draws the OLED picture for Glass alone, popups and scrolling names included. Close Glass or pull the cable and the picture just stops: there's nothing to undo. On an OLED Deluge the OLED button is the plain mirror, as before, and the 7SEG button no longer blanks the OLED. *Why:* the Deluge's own display should never switch off. *Learned:* the Deluge draws its OLED screen fresh from the song every time, so a second, hidden OLED can draw it too, as long as it only takes over for the length of one frame and hands straight back. BENCH2 played the same with Glass's OLED view on or off (load within 0.2%).
@@ -2723,6 +2757,7 @@ The additions described here were designed by [thisisbribery](https://github.com
 - **Delay feedback and tone** are small changes to the Deluge's own delay: each echo is scaled twice, once for what you hear and once for what goes back into the delay, and passes through a one-pole DJ filter on its way out of the delay line.
 - **The Cycles presets** are my own Model:Cycles kits, made on my own machine and converted for the Cyc engines.
 - **The LXR presets** are sixteen kits by **Hrtl**, released free by Erica Synths for the LXR-02 ([Fresh kits and patterns for the LXR-02 from Hrtl!](https://www.ericasynths.lv/news/fresh-kits-and-patterns-lxr-02-hrtl/), [Hrtl on SoundCloud](https://soundcloud.com/hrtl)), ten kits by **EntropiaLabs** from [ELABS RLX](https://github.com/mcamaradev/ELABS-RLX-02-LXR02-CLONE-VST) (GPL-3.0), both converted for the drum synth, and sixteen kits made for this build. Credit for those sounds goes to Hrtl and EntropiaLabs.
+- **CHOP's** stretch is ported from [alphaminus](https://github.com/alphaminus)'s [DelugeFirmwareAkaiStyle](https://github.com/alphaminus/DelugeFirmwareAkaiStyle) fork of the community firmware (GPL-3.0), renamed, made per sample and switchable while playing, with its length as a parameter. It needs two community firmware time stretch fixes by [m-m-adams](https://github.com/m-m-adams), merged after v1.3.0 and ported here: [#5273](https://github.com/SynthstromAudible/DelugeFirmware/pull/5273) and [#5292](https://github.com/SynthstromAudible/DelugeFirmware/pull/5292).
 - **BRASH101** is original code for this build. Its oscillator and filter are built on BRUNO106's (from Karl LaRocca's [Ultramaster KR-106](https://github.com/kayrockscreenprinting/ultramaster_kr106), GPL-3.0), with the SH-101's resonance loop worked out from its service manual, and [bk40-home/sh101-vcf](https://github.com/bk40-home/sh101-vcf) read as a reference for it. The SH-101's sub modes and mixer come from its service manual; [joebritt/SH101_Disassembled](https://github.com/joebritt/SH101_Disassembled), [simozzer/Mz101](https://github.com/simozzer/Mz101) and [charCulbert/picoh-101](https://github.com/charCulbert/picoh-101) were read for facts only. No code from them is used.
 - **CHIP** is original code for this build, from the chips' published behaviour. COMBO's four combined waveforms are the 8580 tables that [reSID](https://github.com/libsidplayfp/resid) by Dag Lem sampled from a real chip (GPL-2.0-or-later), and the CHIP filter follows reSID's notes on the SID filter without taking its code. No chip ROM is used. The presets and Glass panel were made for this build.
 - **BRIBERSAW** is original code for this build: band limited saws (differentiated parabolic waves), after the supersaw of Roland's JP-8000, the Hypersaw of the Access Virus and the Ripsaw and Chainsaw of Acid Rain Technology. No code or data from any of them is used.
@@ -2737,7 +2772,7 @@ The additions described here were designed by [thisisbribery](https://github.com
 
 ## Not affiliated or endorsed
 
-This is an independent, unofficial project. It is not affiliated with, endorsed by or supported by **Making Sound Machines**, **Synthstrom Audible**, **Erica Synths**, **Hrtl**, **EntropiaLabs**, **Elektron**, **Roland**, **SquareWave Studio**, **Teenage Engineering**, **Sonic Charge**, **Mutable Instruments**, **Native Instruments**, **Noise Engineering**, **Cmajor Software**, **Sequential**, **Karl LaRocca (Ultramaster KR-106)**, **Idle Foundry**, **Moog Music**, **dsp.coffee**, **Michigan Synth Works**, **Hexinverter**, **BVKER**, the **reSID** authors or the makers of the SID, NES, POKEY or AY-3-8910 chips (MOS Technology, Commodore, Nintendo, Atari and General Instrument). Stolperbeats is a product of Making Sound Machines, the Deluge is a product of Synthstrom Audible, the LXR-02 is a product of Erica Synths, the Model:Cycles and Syntakt are products of Elektron, the TB-303, Juno-106, TR-808 and TR-909 are products of Roland, the Mutant drum modules are products of Hexinverter, the OP-1 and PO-32 are products of Teenage Engineering, Rings is a product of Mutable Instruments, Pro-53 is a product of Native Instruments, the Prophet-5 is a product of Sequential, the Minimoog is a product of Moog Music, the Kali is a product of dsp.coffee, and the Sealegs is a product of Michigan Synth Works. All trademarks belong to their owners. No rights to the Erica Synths, LXR or LXR-02 trademarks are granted.
+This is an independent, unofficial project. It is not affiliated with, endorsed by or supported by **Making Sound Machines**, **Synthstrom Audible**, **Erica Synths**, **Hrtl**, **EntropiaLabs**, **Elektron**, **Roland**, **SquareWave Studio**, **Teenage Engineering**, **Sonic Charge**, **Mutable Instruments**, **Native Instruments**, **Noise Engineering**, **Cmajor Software**, **Sequential**, **Karl LaRocca (Ultramaster KR-106)**, **Idle Foundry**, **Moog Music**, **dsp.coffee**, **Michigan Synth Works**, **Hexinverter**, **BVKER**, **Akai Professional**, the **reSID** authors or the makers of the SID, NES, POKEY or AY-3-8910 chips (MOS Technology, Commodore, Nintendo, Atari and General Instrument). Stolperbeats is a product of Making Sound Machines, the Deluge is a product of Synthstrom Audible, the LXR-02 is a product of Erica Synths, the Model:Cycles and Syntakt are products of Elektron, the TB-303, Juno-106, TR-808 and TR-909 are products of Roland, the Mutant drum modules are products of Hexinverter, the OP-1 and PO-32 are products of Teenage Engineering, Rings is a product of Mutable Instruments, Pro-53 is a product of Native Instruments, the Prophet-5 is a product of Sequential, the Minimoog is a product of Moog Music, the Kali is a product of dsp.coffee, and the Sealegs is a product of Michigan Synth Works. All trademarks belong to their owners. No rights to the Erica Synths, LXR or LXR-02 trademarks are granted.
 
 Use it at your own risk, and please don't contact Making Sound Machines, Synthstrom Audible, Erica Synths, Elektron, Roland, SquareWave Studio, Teenage Engineering, Mutable Instruments, Native Instruments, Noise Engineering, Cmajor Software, Sequential, Karl LaRocca, Idle Foundry, Moog Music or BVKER for help with this build.
 
