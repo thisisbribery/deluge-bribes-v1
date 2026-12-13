@@ -2161,10 +2161,10 @@ index 34a75435d..1c39edf1f 100644
 +#define USB_CFG_PMIDI_BULK_IN (USB_PIPE4)
  #define USB_CFG_PMIDI_BULK_OUT (USB_PIPE3)
 diff --git a/src/deluge/dsp/CMakeLists.txt b/src/deluge/dsp/CMakeLists.txt
-index 1cbefef8a..35687161d 100644
+index 1cbefef8a..5d70abffc 100644
 --- a/src/deluge/dsp/CMakeLists.txt
 +++ b/src/deluge/dsp/CMakeLists.txt
-@@ -8,6 +8,35 @@ file (GLOB_RECURSE deluge_dsp_SOURCES
+@@ -8,6 +8,36 @@ file (GLOB_RECURSE deluge_dsp_SOURCES
  
  add_library(deluge_dsp STATIC ${deluge_dsp_SOURCES})
  
@@ -2179,6 +2179,7 @@ index 1cbefef8a..35687161d 100644
 +  ${CMAKE_CURRENT_LIST_DIR}/drum_synth/rings.cpp
 +  ${CMAKE_CURRENT_LIST_DIR}/drum_synth/brophet.cpp
 +  ${CMAKE_CURRENT_LIST_DIR}/drum_synth/bruno106.cpp
++  ${CMAKE_CURRENT_LIST_DIR}/drum_synth/brash101.cpp
 +  ${CMAKE_CURRENT_LIST_DIR}/drum_synth/bruno106_hpf.cpp
 +  ${CMAKE_CURRENT_LIST_DIR}/drum_synth/bruno106_chorus.cpp
 +  ${CMAKE_CURRENT_LIST_DIR}/filter/bruno106.cpp
@@ -4014,6 +4015,272 @@ index 97fb5eeb2..540c8f691 100644
  	inline bool moveOn() {
  		++current_;
  		bool wrapped = (current_ == end_);
+diff --git a/src/deluge/dsp/drum_synth/brash101.cpp b/src/deluge/dsp/drum_synth/brash101.cpp
+new file mode 100644
+index 000000000..7e6f01d71
+--- /dev/null
++++ b/src/deluge/dsp/drum_synth/brash101.cpp
+@@ -0,0 +1,197 @@
++/*
++ * BRASH101: an SH-101 style oscillator section as a Deluge synth engine.
++ *
++ * Copyright © 2026 the Deluge community.
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ *
++ * The PolyBLEP is KR-106's (Ultramaster KR-106, Karl LaRocca, GPL-3.0), as BRUNO106 uses it. Not affiliated with or
++ * endorsed by Roland.
++ */
++
++#include "dsp/drum_synth/brash101.h"
++#include <algorithm>
++#include <bit>
++#include <cmath>
++
++namespace deluge::dsp::drum_synth::brash101 {
++
++namespace {
++
++// Mixer levels at the top of each slider, a full saw being 1. The sub sits a touch under the saw and the noise under
++// that, so all four up together lands about where BROOG's three oscillators do.
++constexpr float kSawAmp = 1.f;
++constexpr float kPulseAmp = 1.f;
++constexpr float kSubAmp = 0.85f;
++constexpr float kNoiseAmp = 0.7f;
++
++// The coupling cap into the filter (5 Hz at 44.1 kHz, a TPT one pole's 2g / (1 + g)): the 25% sub and a narrow pulse
++// carry DC
++constexpr float kDcG = 3.562e-4f / (1.f + 3.562e-4f);
++
++// The pulse's width: 50% at the knob's bottom, down to 4% high at its top
++constexpr float kPwSpan = 0.46f;
++
++/// The sub's value for each count of the VCO's cycles (2 bits): the 4013's outputs, the THIN mode their diode OR (low
++/// for one cycle in four)
++constexpr float kSub[3][4] = {
++    {1.f, -1.f, 1.f, -1.f}, // OCT1: flips every cycle
++    {1.f, 1.f, -1.f, -1.f}, // OCT2: every two
++    {-1.f, 1.f, 1.f, 1.f},  // THIN
++};
++
++/// KR-106's PolyBLEP: a 4th order correction over two samples each side of a step of -2 (a saw's reset). t is the
++/// phase, dt the step per sample, invDt its inverse.
++[[gnu::noinline]] float polyBlep(float t, float dt, float invDt) {
++	const float dt2 = dt + dt;
++	if (t < dt) {
++		const float x = t * invDt;
++		const float x2 = x * x;
++		return 0.25f * x2 * x2 - 0.66666667f * x2 * x + 1.33333333f * x - 1.f;
++	}
++	if (t < dt2) {
++		const float u = 1.f - (t - dt) * invDt;
++		const float u2 = u * u;
++		return -0.08333333f * u2 * u2;
++	}
++	if (t > 1.f - dt) {
++		const float x = (t - 1.f) * invDt;
++		const float x2 = x * x;
++		return -0.25f * x2 * x2 - 0.66666667f * x2 * x + 1.33333333f * x + 1.f;
++	}
++	if (t > 1.f - dt2) {
++		const float u = 1.f + (t - 1.f + dt) * invDt;
++		const float u2 = u * u;
++		return 0.08333333f * u2 * u2;
++	}
++	return 0.f;
++}
++
++/// -1 to 1 from the seed
++inline float uniform(uint32_t& seed) {
++	seed = seed * 196314165u + 907633515u;
++	return static_cast<float>(static_cast<int32_t>(seed)) * (1.f / 2147483648.f);
++}
++
++inline uint32_t bitsOf(float x) {
++	return std::bit_cast<uint32_t>(x);
++}
++
++/// std::clamp(x, lo, hi) for 0 <= lo < hi, compared as integers (no wait on the FPU's flags)
++inline float clampPos(float x, float lo, float hi) {
++	const int32_t xi = std::bit_cast<int32_t>(x);
++	return (xi < std::bit_cast<int32_t>(lo)) ? lo : (xi > std::bit_cast<int32_t>(hi)) ? hi : x;
++}
++
++} // namespace
++
++void trigger(Voice& v, float slop, uint32_t seed) {
++	auto rnd = [&]() { return uniform(seed); };
++	slop = std::clamp(slop, 0.f, 1.f);
++	// A real VCO's note to note spread at full slop: tuning sigma about 12 cents, level 2.4%
++	const float cents = (rnd() + rnd() + rnd()) * 12.f * slop;
++	v.pitchMul = exp2f(cents * (1.f / 1200.f));
++	v.level = 1.f + rnd() * 0.024f * slop;
++	if (!v.started) {
++		// A fresh voice: the VCO was running all along, somewhere in its cycle
++		v.phase = static_cast<uint32_t>((rnd() + 1.f) * 2147483647.f);
++		v.count = static_cast<uint32_t>(rnd() * 4.f) & 3u;
++		v.seed = seed | 1u;
++	}
++}
++
++void render(Voice& v, const Settings& s, uint32_t baseIncrement, float* out, int32_t n) {
++	if (n <= 0) {
++		return;
++	}
++	const float incF = clampPos(static_cast<float>(baseIncrement) * v.pitchMul, 4295.f, 0.45f * 4294967296.f);
++	const uint32_t inc = static_cast<uint32_t>(incF);
++	const uint32_t inc2 = inc + inc; // PolyBLEP corrects within two samples of a step...
++	const uint32_t nearTop = ~inc2;  // ...on either side
++	const float cps = static_cast<float>(inc) * (1.f / 4294967296.f);
++	const float invDt = 1.f / cps;
++
++	const float pwKnob = clampPos(s.pw, 0.f, 1.f);
++	const uint32_t pwTarget = static_cast<uint32_t>((0.5f - kPwSpan * pwKnob) * 4294967296.f);
++	const float lvl = v.level;
++	const float pulseT = s.pulse * kPulseAmp * lvl;
++	const float sawT = s.saw * kSawAmp * lvl;
++	const float subT = s.sub * kSubAmp * lvl;
++	const float noiseT = s.noise * kNoiseAmp * lvl;
++	if (!v.started) {
++		v.pwPhase = pwTarget;
++		v.pulse = pulseT;
++		v.saw = sawT;
++		v.sub = subT;
++		v.noise = noiseT;
++		v.started = true;
++	}
++	const float inv = 1.f / static_cast<float>(n);
++	const int32_t dPw = static_cast<int32_t>((static_cast<int64_t>(pwTarget) - v.pwPhase) / n);
++	const float dPulse = (pulseT - v.pulse) * inv;
++	const float dSaw = (sawT - v.saw) * inv;
++	const float dSub = (subT - v.sub) * inv;
++	const float dNoise = (noiseT - v.noise) * inv;
++	const float* sub = kSub[std::min<uint8_t>(static_cast<uint8_t>(s.subMode), 2)];
++	static constexpr float kSign[2] = {1.f, -1.f};
++
++	// Pass 1: the VCO. Every compare is an integer one. The saw resets, the pulse rises and the sub steps on the
++	// phase's wrap (one PolyBLEP serves all three, the sub's scaled by its own step); the pulse falls at pwPhase.
++	uint32_t phase = v.phase, count = v.count, pwPhase = v.pwPhase;
++	float aPulse = v.pulse, aSaw = v.saw, aSub = v.sub;
++	for (int32_t i = 0; i < n; i++) {
++		phase += inc;
++		count += static_cast<uint32_t>(phase < inc);
++		pwPhase += dPw;
++		aPulse += dPulse;
++		aSaw += dSaw;
++		aSub += dSub;
++		const float pos = static_cast<float>(phase) * (1.f / 4294967296.f);
++		float saw = 2.f * pos - 1.f;
++		float pulse = kSign[phase >= pwPhase]; // high for the first part of the cycle
++		float sb = sub[count & 3u];
++		if (phase < inc2 || phase > nearTop) [[unlikely]] {
++			const float b = polyBlep(pos, cps, invDt);
++			saw -= b;
++			pulse += b;
++			// The sub's step at this wrap: the one just taken, or the one coming
++			const float step = (phase < inc2) ? sb - sub[(count - 1u) & 3u] : sub[(count + 1u) & 3u] - sb;
++			sb += 0.5f * step * b;
++		}
++		const uint32_t sinceFall = phase - pwPhase;
++		if (sinceFall < inc2 || sinceFall > nearTop) [[unlikely]] {
++			pulse -= polyBlep(static_cast<float>(sinceFall) * (1.f / 4294967296.f), cps, invDt);
++		}
++		out[i] = saw * aSaw + pulse * aPulse + sb * aSub;
++	}
++
++	// Pass 2: the noise (white, as the SH-101's selected transistor)
++	uint32_t seed = v.seed;
++	float aNoise = v.noise;
++	if (bitsOf(noiseT) != 0u || bitsOf(aNoise) != 0u) {
++		for (int32_t i = 0; i < n; i++) {
++			aNoise += dNoise;
++			out[i] += uniform(seed) * aNoise;
++		}
++	}
++
++	// Pass 3: the coupling cap. TPT one pole high pass: out = (x - dc)(1 - g'), dc = dc(1 - 2g') + 2g' x.
++	constexpr float kDcKeep = 1.f - 2.f * kDcG, kDcIn = 2.f * kDcG, kDcOut = 1.f - kDcG;
++	float dc = v.dc;
++	for (int32_t i = 0; i < n; i++) {
++		const float x = out[i];
++		out[i] = (x - dc) * kDcOut;
++		dc = dc * kDcKeep + kDcIn * x;
++	}
++
++	v.phase = phase;
++	v.count = count & 3u;
++	v.pwPhase = pwTarget;
++	v.pulse = pulseT;
++	v.saw = sawT;
++	v.sub = subT;
++	v.noise = noiseT;
++	v.dc = dc;
++	v.seed = seed;
++}
++
++} // namespace deluge::dsp::drum_synth::brash101
+diff --git a/src/deluge/dsp/drum_synth/brash101.h b/src/deluge/dsp/drum_synth/brash101.h
+new file mode 100644
+index 000000000..028091fc0
+--- /dev/null
++++ b/src/deluge/dsp/drum_synth/brash101.h
+@@ -0,0 +1,57 @@
++/*
++ * BRASH101: an SH-101 style oscillator section as a Deluge synth engine.
++ *
++ * Copyright © 2026 the Deluge community.
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ *
++ * One VCO making a saw, a pulse and a sub (one or two octaves down, or two down as a 25% pulse) from the same phase,
++ * so the sub is locked to it as the SH-101's 4013 flip-flops are, plus white noise, on four mixer levels. Built on
++ * BRUNO106's PolyBLEP oscillator (after Ultramaster KR-106, Karl LaRocca, GPL-3.0). The SH-101's facts (sub modes,
++ * PWM, mixer) are from its service manual; joebritt/SH101_Disassembled, simozzer/Mz101 and charCulbert/picoh-101 were
++ * read as references. The filter is the IR3109 in dsp/filter/bruno106.h with the SH-101's resonance loop
++ * (FilterMode::BRASH101); envelopes, LFO, glide and the rest are the Deluge's own. Not affiliated with or endorsed by
++ * Roland.
++ */
++
++#pragma once
++
++#include <cstdint>
++
++namespace deluge::dsp::drum_synth::brash101 {
++
++/// The SUB OSC switch
++enum class SubMode : uint8_t {
++	OCT1, ///< One octave down, square
++	OCT2, ///< Two octaves down, square
++	THIN, ///< Two octaves down, a 25% pulse (low one cycle of the VCO's four)
++	NUM,
++};
++
++/// Everything a render needs, worked out from the patch and controls once per buffer
++struct Settings {
++	float pulse, saw, sub, noise; ///< The source mixer's levels
++	float pw;                     ///< Width knob (after any PWM cable), 0 = square, 1 = narrowest
++	SubMode subMode;
++};
++
++/// One voice's running state. All zeros, then trigger(), is a valid start.
++struct Voice {
++	uint32_t phase;               ///< A cycle is 2^32, as the Deluge's oscillators
++	uint32_t count;               ///< VCO cycles, the sub's flip-flops (2 bits used)
++	uint32_t pwPhase;             ///< Where the pulse falls, in phase; where the last buffer ended
++	float pitchMul;               ///< This note's tuning, from Slop
++	float level;                  ///< This note's level, from Slop
++	float pulse, saw, sub, noise; ///< Mixer levels where the last buffer ended, to ramp from
++	float dc;                     ///< The coupling cap into the filter
++	uint32_t seed;
++	bool started;
++};
++
++/// A new note. The VCO runs free, as the SH-101's: a voice carrying on keeps its phase; only a fresh one starts
++/// somewhere random. slop (0 to 1) spreads this note's tuning and level.
++void trigger(Voice& v, float slop, uint32_t seed);
++
++/// Render n samples into out (overwriting), a full saw being 1. baseIncrement is the Deluge's pitch.
++void render(Voice& v, const Settings& s, uint32_t baseIncrement, float* out, int32_t n);
++
++} // namespace deluge::dsp::drum_synth::brash101
 diff --git a/src/deluge/dsp/drum_synth/broog.cpp b/src/deluge/dsp/drum_synth/broog.cpp
 new file mode 100644
 index 000000000..d6e2de3c2
@@ -8411,10 +8678,10 @@ index 000000000..37fadbabc
 +} // namespace deluge::dsp::drum_synth::cyc
 diff --git a/src/deluge/dsp/drum_synth/drum_synth.cpp b/src/deluge/dsp/drum_synth/drum_synth.cpp
 new file mode 100644
-index 000000000..979058908
+index 000000000..e83de0b96
 --- /dev/null
 +++ b/src/deluge/dsp/drum_synth/drum_synth.cpp
-@@ -0,0 +1,2334 @@
+@@ -0,0 +1,2432 @@
 +/*
 + * Drum synth voices for the Deluge, ported from the drum, snare, cymbal and hi-hat voices of the LXR-02 firmware.
 + *
@@ -8738,6 +9005,11 @@ index 000000000..979058908
 +	params_[BROOG_MIX_OFF] = 0;
 +}
 +
++void Patch::setBrash101() {
++	params_[ENGINE] = static_cast<uint8_t>(Engine::BRASH101);
++	params_[BRASH_SUB_MODE] = static_cast<uint8_t>(brash101::SubMode::OCT1);
++}
++
 +void Patch::setTribe(const TribeRow& r) {
 +	params_[ENGINE] = static_cast<uint8_t>(r.engine);
 +	params_[TR_CRUSH] = r.crush;
@@ -8872,6 +9144,9 @@ index 000000000..979058908
 +	if (isBroog(engine)) {
 +		return broogControlsFor();
 +	}
++	if (isBrash101(engine)) {
++		return brash101ControlsFor();
++	}
 +	if (isTribe(engine)) {
 +		return tribeControlsFor(tribeRow(engine));
 +	}
@@ -8976,6 +9251,8 @@ index 000000000..979058908
 +		return 1;
 +	case BROOG_MIX_OFF:
 +		return 15;
++	case BRASH_SUB_MODE:
++		return static_cast<uint8_t>(brash101::SubMode::NUM) - 1;
 +	case XIA_PUNCH:
 +	case SNAPPY_DECAY:
 +	case CONTROLS_VERSION:
@@ -9069,6 +9346,8 @@ index 000000000..979058908
 +	case BROOG_DECAY_SW:
 +	case BROOG_MIX_OFF:
 +		return isBroog(engine);
++	case BRASH_SUB_MODE:
++		return isBrash101(engine);
 +	default:
 +		return isXia(engine);
 +	}
@@ -9186,6 +9465,13 @@ index 000000000..979058908
 +			return -1;
 +		}
 +		shared = {-1, -1, DrumControls::BROOG_OSC2_FREQ, DrumControls::BROOG_MOD_AMOUNT};
++		break;
++	case Engine::BRASH101:
++		// As BRUNO106: vibrato on mod rate / depth, sub and pulse width as the characters. No drive or decay.
++		if (slot == StandardSlot::DECAY || slot == StandardSlot::DRIVE) {
++			return -1;
++		}
++		shared = {-1, -1, DrumControls::BRASH_SUB, DrumControls::BRASH_PW};
 +		break;
 +	case Engine::TR_KICK:
 +	case Engine::TR_SNARE:
@@ -9416,6 +9702,9 @@ index 000000000..979058908
 +	}
 +	if (isBroog(engine)) {
 +		return broogControlsFor();
++	}
++	if (isBrash101(engine)) {
++		return brash101ControlsFor();
 +	}
 +	if (!isLxr(engine)) {
 +		return DrumControls::defaultsFor(engine);
@@ -9763,8 +10052,13 @@ index 000000000..979058908
 +		renderBroog(settingsFrom_, controls, buffer, numSamples, basePhaseIncrement, amplitude, amplitudeIncrement);
 +		return;
 +	}
++	if (isBrash101(settings_.engine)) {
++		renderBrash101(settingsFrom_, controls, buffer, numSamples, basePhaseIncrement, amplitude, amplitudeIncrement);
++		return;
++	}
 +	if (isRings(settings_.engine)) {
-+		tribeReady_ = ultrakikReady_ = ginReady_ = cycReady_ = brophetReady_ = bruno106Ready_ = broogReady_ = false;
++		tribeReady_ = ultrakikReady_ = ginReady_ = cycReady_ = brophetReady_ = bruno106Ready_ = broogReady_ =
++		    brash101Ready_ = false;
 +		xiaEngine_ = Engine::DRUM;
 +		renderRings(settingsFrom_, controls, buffer, numSamples, basePhaseIncrement, amplitude, amplitudeIncrement);
 +		return;
@@ -9779,7 +10073,8 @@ index 000000000..979058908
 +		if (!tribeReady_) {
 +			xia_.tribe.reset();
 +			tribeReady_ = true;
-+			ultrakikReady_ = ginReady_ = cycReady_ = brophetReady_ = bruno106Ready_ = broogReady_ = false;
++			ultrakikReady_ = ginReady_ = cycReady_ = brophetReady_ = bruno106Ready_ = broogReady_ = brash101Ready_ =
++			    false;
 +			xiaEngine_ = Engine::DRUM;
 +		}
 +		if (pendingTrigger_) {
@@ -9797,7 +10092,7 @@ index 000000000..979058908
 +			ginReady_ = false;
 +			cycReady_ = false;
 +			brophetReady_ = false;
-+			bruno106Ready_ = broogReady_ = false;
++			bruno106Ready_ = broogReady_ = brash101Ready_ = false;
 +			xiaEngine_ = Engine::DRUM;
 +		}
 +		if (pendingTrigger_) {
@@ -9815,7 +10110,7 @@ index 000000000..979058908
 +			ultrakikReady_ = false;
 +			cycReady_ = false;
 +			brophetReady_ = false;
-+			bruno106Ready_ = broogReady_ = false;
++			bruno106Ready_ = broogReady_ = brash101Ready_ = false;
 +			xiaEngine_ = Engine::DRUM;
 +		}
 +		if (pendingTrigger_) {
@@ -9833,7 +10128,7 @@ index 000000000..979058908
 +			ginReady_ = false;
 +			ultrakikReady_ = false;
 +			brophetReady_ = false;
-+			bruno106Ready_ = broogReady_ = false;
++			bruno106Ready_ = broogReady_ = brash101Ready_ = false;
 +			xiaEngine_ = Engine::DRUM;
 +		}
 +		if (pendingTrigger_) {
@@ -10026,7 +10321,7 @@ index 000000000..979058908
 +	ginReady_ = false;
 +	ultrakikReady_ = false;
 +	brophetReady_ = false;
-+	bruno106Ready_ = broogReady_ = false;
++	bruno106Ready_ = broogReady_ = brash101Ready_ = false;
 +	tribeReady_ = false;
 +	if (engine == Engine::TIA) {
 +		xia::reset(xia_.tia);
@@ -10457,7 +10752,7 @@ index 000000000..979058908
 +                          int32_t* buffer, int32_t numSamples, uint32_t basePhaseIncrement, int32_t amplitude,
 +                          int32_t amplitudeIncrement) {
 +	if (!brophetReady_) {
-+		tribeReady_ = ultrakikReady_ = ginReady_ = cycReady_ = bruno106Ready_ = broogReady_ = false;
++		tribeReady_ = ultrakikReady_ = ginReady_ = cycReady_ = bruno106Ready_ = broogReady_ = brash101Ready_ = false;
 +		xiaEngine_ = Engine::DRUM;
 +		xia_.brophet = brophet::Voice{};
 +		brophetReady_ = true;
@@ -10524,7 +10819,7 @@ index 000000000..979058908
 +                           int32_t* buffer, int32_t numSamples, uint32_t basePhaseIncrement, int32_t amplitude,
 +                           int32_t amplitudeIncrement) {
 +	if (!bruno106Ready_) {
-+		tribeReady_ = ultrakikReady_ = ginReady_ = cycReady_ = brophetReady_ = broogReady_ = false;
++		tribeReady_ = ultrakikReady_ = ginReady_ = cycReady_ = brophetReady_ = broogReady_ = brash101Ready_ = false;
 +		xiaEngine_ = Engine::DRUM;
 +		xia_.bruno106 = bruno106::Voice{};
 +		bruno106Ready_ = true;
@@ -10708,7 +11003,7 @@ index 000000000..979058908
 +                        int32_t numSamples, uint32_t basePhaseIncrement, int32_t amplitude,
 +                        int32_t amplitudeIncrement) {
 +	if (!broogReady_) {
-+		tribeReady_ = ultrakikReady_ = ginReady_ = cycReady_ = brophetReady_ = bruno106Ready_ = false;
++		tribeReady_ = ultrakikReady_ = ginReady_ = cycReady_ = brophetReady_ = bruno106Ready_ = brash101Ready_ = false;
 +		xiaEngine_ = Engine::DRUM;
 +		xia_.broog = broog::Voice{};
 +		broogReady_ = true;
@@ -10749,12 +11044,82 @@ index 000000000..979058908
 +}
 +
 +} // namespace deluge::dsp::drum_synth
++
++// BRASH101 ------------------------------------------------------------------------------------------------------------
++
++namespace deluge::dsp::drum_synth {
++
++brash101::Settings brash101Settings(const std::array<uint8_t, Patch::NUM_PARAMS>& p, const DrumControls& controls) {
++	using S = DrumControls;
++	brash101::Settings s{};
++	// The SH-101's mixer pots are linear (100k B)
++	s.pulse = ringsKnob(controls, S::BRASH_PULSE);
++	s.saw = ringsKnob(controls, S::BRASH_SAW);
++	s.sub = ringsKnob(controls, S::BRASH_SUB);
++	s.noise = ringsKnob(controls, S::BRASH_NOISE);
++	s.pw = ringsKnob(controls, S::BRASH_PW);
++	s.subMode = static_cast<brash101::SubMode>(
++	    std::min<uint8_t>(p[Patch::BRASH_SUB_MODE], static_cast<uint8_t>(brash101::SubMode::NUM) - 1));
++	return s;
++}
++
++DrumControls brash101ControlsFor() {
++	using S = DrumControls;
++	DrumControls c;
++	for (int32_t i = 0; i < S::NUM_SLOTS; i++) {
++		c.values[i] = S::fromValue(64);
++	}
++	c.values[S::BRASH_PW] = S::fromValue(0);
++	c.values[S::BRASH_SUB] = S::fromValue(0);
++	c.values[S::BRASH_NOISE] = S::fromValue(0);
++	c.values[S::BRASH_SLOP] = S::fromValue(30);
++	c.values[S::BRASH_PULSE] = S::fromValue(0);
++	c.values[S::BRASH_SAW] = S::fromValue(127);
++	c.values[S::CYC_DRIVE] = S::fromValue(0);
++	c.values[S::LXR_DRIVE] = S::fromValue(0);
++	return c;
++}
++
++void Voice::renderBrash101(const std::array<uint8_t, Patch::NUM_PARAMS>& p, const DrumControls& controls,
++                           int32_t* buffer, int32_t numSamples, uint32_t basePhaseIncrement, int32_t amplitude,
++                           int32_t amplitudeIncrement) {
++	if (!brash101Ready_) {
++		tribeReady_ = ultrakikReady_ = ginReady_ = cycReady_ = brophetReady_ = bruno106Ready_ = broogReady_ = false;
++		xiaEngine_ = Engine::DRUM;
++		xia_.brash101 = brash101::Voice{};
++		brash101Ready_ = true;
++		pendingTrigger_ = true;
++	}
++	if (pendingTrigger_) {
++		pendingTrigger_ = false;
++		// Each note its own slop; the VCO keeps running through a mono voice's notes
++		static uint32_t seed = 0xA54FF53A;
++		seed += 0x9E3779B9;
++		brash101::trigger(xia_.brash101, ringsKnob(controls, DrumControls::BRASH_SLOP), seed);
++	}
++	const brash101::Settings s = brash101Settings(p, controls);
++
++	constexpr int32_t kChunk = 64;
++	std::array<float, kChunk> chunk;
++	int32_t* out = buffer;
++	int32_t remaining = numSamples;
++	while (remaining > 0) {
++		const int32_t n = std::min(remaining, kChunk);
++		brash101::render(xia_.brash101, s, basePhaseIncrement, chunk.data(), n);
++		// A full sawtooth lands as BRUNO106's does.
++		addFloatChunk(out, chunk.data(), n, amplitude, amplitudeIncrement);
++		out += n;
++		remaining -= n;
++	}
++}
++
++} // namespace deluge::dsp::drum_synth
 diff --git a/src/deluge/dsp/drum_synth/drum_synth.h b/src/deluge/dsp/drum_synth/drum_synth.h
 new file mode 100644
-index 000000000..8d57a9790
+index 000000000..f40d7f8db
 --- /dev/null
 +++ b/src/deluge/dsp/drum_synth/drum_synth.h
-@@ -0,0 +1,781 @@
+@@ -0,0 +1,814 @@
 +/*
 + * Drum synth voices for the Deluge, ported from the drum, snare, cymbal and hi-hat voices of the LXR-02 firmware.
 + *
@@ -10769,6 +11134,7 @@ index 000000000..8d57a9790
 +
 +#pragma once
 +
++#include "dsp/drum_synth/brash101.h"
 +#include "dsp/drum_synth/broog.h"
 +#include "dsp/drum_synth/brophet.h"
 +#include "dsp/drum_synth/bruno106.h"
@@ -10823,6 +11189,9 @@ index 000000000..8d57a9790
 +	TR_COWBELL,
 +	BROOG, ///< CA-72's light voice (after the Model D): three oscillators, noise, oscillator 3 as a modulator. A synth,
 +	       ///< through the Deluge's filters (the BROOG one being CA-72's ladder) and envelopes.
++	BRASH101, ///< After the SH-101: one VCO's saw, pulse and locked sub, plus noise, on a source mixer. A mono synth,
++	          ///< through the Deluge's filters (the BRASH101 one being the IR3109 with the SH-101's resonance loop),
++	          ///< envelopes and LFO.
 +	NUM_ENGINES,
 +};
 +
@@ -10866,9 +11235,15 @@ index 000000000..8d57a9790
 +	return engine == Engine::BROOG;
 +}
 +
++/// Whether an engine is BRASH101
++constexpr bool isBrash101(Engine engine) {
++	return engine == Engine::BRASH101;
++}
++
 +/// Whether an engine is a synth (not a drum): its oscillators run while the Deluge's envelope holds the note
 +constexpr bool isSynthEngine(Engine engine) {
-+	return engine == Engine::BROPHET || engine == Engine::BRUNO106 || engine == Engine::BROOG;
++	return engine == Engine::BROPHET || engine == Engine::BRUNO106 || engine == Engine::BROOG
++	       || engine == Engine::BRASH101;
 +}
 +
 +/// Whether an engine is one of TRIBE's voices
@@ -10981,6 +11356,14 @@ index 000000000..8d57a9790
 +		BROOG_MOD_AMOUNT = 7, ///< The MODULATION wheel: the Deluge's Y (mod wheel) is cabled to it. Custom 3
 +		BROOG_SLOP = 8,       ///< Each oscillator a little off and wandering, as real ones are
 +		BROOG_FM = 9,         ///< Bribe mod: oscillator 3 frequency modulating oscillator 1, linearly
++		// BRASH101: the source mixer, the pulse width and Slop. No drive or decay: the Deluge's filter and envelopes
++		// do those. PWM from the LFO or the envelope is a patch cable to BRASH_PW, as any modulation.
++		BRASH_PW = 0,    ///< Pulse width, 0 = square, 127 = narrowest: Custom 3
++		BRASH_SUB = 1,   ///< Sub level: Custom 2
++		BRASH_NOISE = 2, ///< Noise level
++		BRASH_SLOP = 3,  ///< Per note spread of tuning and level, as a real VCO's
++		BRASH_PULSE = 4, ///< Pulse level
++		BRASH_SAW = 5,   ///< Saw level
 +		// TRIBE: its twelve knobs, in tribe::Knob order, drive and decay on the shared slots
 +		TR_MORPH = 0,      ///< 808 to 909: Custom 2
 +		TR_TONE = 1,       ///< Custom 3
@@ -11125,11 +11508,11 @@ index 000000000..8d57a9790
 +/// rows, DXIA and DIIA as their presets. The Cyc engines play at the note, as the Cycles does at its default tune.
 +RowSetup rowSetupForEngine(Engine engine, uint8_t variant = 0);
 +
-+/// Whether a row on this engine starts with Snappy decay on. None do: each engine's own decay shapes the hit, and the
-+/// Deluge envelope only has to stay out of its way.
++/// Whether a row on this engine starts with Snappy decay on. Only BRASH101: its envelope is a synth's, and the steeper
++/// decay is nearer the SH-101's. On the drums each engine's own decay shapes the hit, and the Deluge envelope only has
++/// to stay out of its way.
 +constexpr bool snappyByDefault(Engine engine) {
-+	(void)engine;
-+	return false;
++	return engine == Engine::BRASH101;
 +}
 +
 +/// Transient modes. Values from kTransientSampleFirst up pick one of the LXR transient samples.
@@ -11222,6 +11605,8 @@ index 000000000..8d57a9790
 +		BROOG_SYNC,       ///< Bribe mod: 1 = oscillator 2 synced to oscillator 1
 +		BROOG_DECAY_SW,   ///< The DECAY switch as the Companion panel last set it: 1 = releases follow the decays
 +		BROOG_MIX_OFF,    ///< The mixer's on / off rockers, a bit each set for off: 1 osc 1, 2 osc 2, 4 osc 3, 8 noise
++		// BRASH101's switch. Its continuous settings are on Deluge params: see DrumControls.
++		BRASH_SUB_MODE, ///< brash101::SubMode: one octave down, two, or two as a 25% pulse
 +		NUM_PARAMS,
 +	};
 +
@@ -11253,6 +11638,9 @@ index 000000000..8d57a9790
 +	/// Switch to BROOG with its switches at their defaults: three sawtooths, 8', 8' and 16', oscillator 3 on the keys,
 +	/// no modulation switched in, white noise. Its continuous settings are on Deluge params: see broogControlsFor().
 +	void setBroog();
++	/// Switch to BRASH101 with its switch at its default: the sub one octave down. Its continuous settings are on
++	/// Deluge params: see brash101ControlsFor().
++	void setBrash101();
 +	/// Switch to a TRIBE voice, as one of TRIBE's kit rows has it (see tribeRow()). Its knobs are on Deluge params: see
 +	/// tribeControlsFor().
 +	void setTribe(const TribeRow& row);
@@ -11334,6 +11722,12 @@ index 000000000..8d57a9790
 +
 +/// BRUNO106's starting knobs: square width, no sub or noise, a little slop
 +DrumControls bruno106ControlsFor();
++
++/// BRASH101's settings from its controls and patch
++brash101::Settings brash101Settings(const std::array<uint8_t, Patch::NUM_PARAMS>& p, const DrumControls& controls);
++
++/// BRASH101's starting knobs: the saw up, square width, the rest down, a little slop
++DrumControls brash101ControlsFor();
 +
 +/// BROOG's settings from its controls and patch
 +broog::Settings broogSettings(const std::array<uint8_t, Patch::NUM_PARAMS>& p, const DrumControls& controls);
@@ -11464,6 +11858,8 @@ index 000000000..8d57a9790
 +	                 int32_t numSamples, uint32_t basePhaseIncrement, int32_t amplitude, int32_t amplitudeIncrement);
 +	void renderBroog(const std::array<uint8_t, Patch::NUM_PARAMS>& p, const DrumControls& controls, int32_t* buffer,
 +	                 int32_t numSamples, uint32_t basePhaseIncrement, int32_t amplitude, int32_t amplitudeIncrement);
++	void renderBrash101(const std::array<uint8_t, Patch::NUM_PARAMS>& p, const DrumControls& controls, int32_t* buffer,
++	                    int32_t numSamples, uint32_t basePhaseIncrement, int32_t amplitude, int32_t amplitudeIncrement);
 +
 +	void updateSettings(const Patch& patch, const DrumControls& controls);
 +	void startLxr();
@@ -11509,6 +11905,7 @@ index 000000000..8d57a9790
 +		brophet::Voice brophet;
 +		bruno106::Voice bruno106;
 +		broog::Voice broog;
++		brash101::Voice brash101;
 +		tribe::Voice tribe;
 +	} xia_{};
 +	std::array<int32_t, xia::kBlockSize> xiaBlock_{};
@@ -11520,6 +11917,7 @@ index 000000000..8d57a9790
 +	bool brophetReady_ = false;           ///< xia_ holds BROPHET's state
 +	bool bruno106Ready_ = false;          ///< xia_ holds BRUNO106's state
 +	bool broogReady_ = false;             ///< xia_ holds BROOG's state
++	bool brash101Ready_ = false;          ///< xia_ holds BRASH101's state
 +	bool tribeReady_ = false;             ///< xia_ holds TRIBE's state
 +	int32_t polyModEnvelope_ = INT32_MIN; ///< BROPHET's poly mod envelope, as the Deluge gives it
 +	rings::Voice* rings_ = nullptr;       ///< RINGS' state, given by the Deluge voice
@@ -22446,10 +22844,10 @@ index 000000000..da62643e7
 +} // namespace deluge::dsp::filter
 diff --git a/src/deluge/dsp/filter/bruno106.cpp b/src/deluge/dsp/filter/bruno106.cpp
 new file mode 100644
-index 000000000..7b6c714f7
+index 000000000..6840d450f
 --- /dev/null
 +++ b/src/deluge/dsp/filter/bruno106.cpp
-@@ -0,0 +1,213 @@
+@@ -0,0 +1,219 @@
 +/*
 + * BRUNO106 filter: the IR3109 four pole OTA filter of Ultramaster KR-106, in the Deluge's LPF list.
 + *
@@ -22485,7 +22883,11 @@ index 000000000..7b6c714f7
 +} // namespace
 +
 +q31_t Bruno106Filter::setConfig(q31_t frequency, q31_t resonance, FilterMode mode, q31_t morph, q31_t filterGain) {
-+	(void)mode;
++	const bool sh101 = mode == FilterMode::BRASH101;
++	if (sh101 != sh101_) {
++		sh101_ = sh101;
++		cached_ = false;
++	}
 +	// The thermal noise follows the state every buffer. The rest is worked out only for what moved: an envelope
 +	// sweeping the cutoff skips the resonance and drive maths, and a held note skips it all.
 +	fixed_.noise = bruno106::noiseFor(l); // the left channel stands for both
@@ -22503,15 +22905,17 @@ index 000000000..7b6c714f7
 +
 +	if (resMoved) {
 +		// The resonance knob, 0 to 1 (the ladders' 0 to 2^29), as KR-106's slider
-+		res_ = bruno106::resCache(std::clamp(static_cast<float>(resonance) * (1.f / 536870912.f), 0.f, 1.f));
++		const float r = std::clamp(static_cast<float>(resonance) * (1.f / 536870912.f), 0.f, 1.f);
++		res_ = sh101_ ? bruno106::resCache101(r) : bruno106::resCache(r);
 +	}
 +	// The Deluge's cutoff as tan(pi fc / fs), 1 = 2^28, as its ladders take it: KR-106's g. Its frq is fc over Nyquist.
 +	const float g =
 +	    std::max(static_cast<float>(instantTan(lshiftAndSaturate<5>(frequency))) * (1.f / 268435456.f), 0.f);
 +	const float frq = brunoAtan(g) * (2.f / 3.14159265f);
 +	const float noise = fixed_.noise;
-+	g1Target_ = bruno106::freqCoefs(frq, g, res_, fixed_, invDenTarget_);
++	g1Target_ = bruno106::freqCoefs(frq, g, res_, fixed_, invDenTarget_, sh101_);
 +	fixed_.noise = noise;
++	makeup_ = sh101_ ? bruno106::makeup101(fixed_.k) : 1.f;
 +	if (!primed_) {
 +		g1_ = g1Target_;
 +		invDen_ = invDenTarget_;
@@ -22554,7 +22958,7 @@ index 000000000..7b6c714f7
 +	const int32_t n = static_cast<int32_t>((endSample - startSample + sampleIncrement - 1) / sampleIncrement);
 +	const Ramp rp = rampFor(n);
 +	const bruno106::Fixed f = fixed_;
-+	const float inGain = inGain_, outGain = outGain_ * bruno106::kOutGain;
++	const float inGain = inGain_, outGain = outGain_ * bruno106::kOutGain * makeup_;
 +	const int32_t run = runLength(rp, n);
 +	bruno106::State st = l;
 +	st.s0 += 1e-20f;
@@ -22576,7 +22980,7 @@ index 000000000..7b6c714f7
 +	const int32_t n = static_cast<int32_t>((endSample - startSample) >> 1);
 +	const Ramp rp = rampFor(n);
 +	const bruno106::Fixed f = fixed_;
-+	const float inGain = inGain_, outGain = outGain_ * bruno106::kOutGain;
++	const float inGain = inGain_, outGain = outGain_ * bruno106::kOutGain * makeup_;
 +	const int32_t run = runLength(rp, n);
 +	bruno106::State sl = l;
 +	bruno106::State sr = r;
@@ -22604,7 +23008,7 @@ index 000000000..7b6c714f7
 +	const int32_t n = static_cast<int32_t>((endSample - startSample + sampleIncrement - 1) / sampleIncrement);
 +	const Ramp rp = rampFor(n);
 +	const bruno106::Fixed f = fixed_;
-+	const float inGain = inGain_, outGain = outGain_ * bruno106::kOutGain;
++	const float inGain = inGain_, outGain = outGain_ * bruno106::kOutGain * makeup_;
 +	const int32_t run = runLength(rp, n);
 +	bruno106::State st = l;
 +	st.s0 += 1e-20f;
@@ -22631,7 +23035,7 @@ index 000000000..7b6c714f7
 +	const int32_t n = static_cast<int32_t>((endSample - startSample) >> 1);
 +	const Ramp rp = rampFor(n);
 +	const bruno106::Fixed f = fixed_;
-+	const float inGain = inGain_, outGain = outGain_ * bruno106::kOutGain;
++	const float inGain = inGain_, outGain = outGain_ * bruno106::kOutGain * makeup_;
 +	const int32_t run = runLength(rp, n);
 +	bruno106::State sl = l;
 +	bruno106::State sr = r;
@@ -22665,10 +23069,10 @@ index 000000000..7b6c714f7
 +} // namespace deluge::dsp::filter
 diff --git a/src/deluge/dsp/filter/bruno106.h b/src/deluge/dsp/filter/bruno106.h
 new file mode 100644
-index 000000000..7ce56f1c4
+index 000000000..5649ff3c6
 --- /dev/null
 +++ b/src/deluge/dsp/filter/bruno106.h
-@@ -0,0 +1,65 @@
+@@ -0,0 +1,68 @@
 +/*
 + * BRUNO106 filter: the IR3109 four pole OTA filter of Ultramaster KR-106, in the Deluge's LPF list.
 + *
@@ -22677,7 +23081,8 @@ index 000000000..7ce56f1c4
 + * SPDX-License-Identifier: GPL-3.0-or-later
 + *
 + * This is a modified version: lowpass only, at 1x, with the Deluge's cutoff, resonance and drive (see
-+ * bruno106_core.h for the filter itself). Not affiliated with or endorsed by Roland.
++ * bruno106_core.h for the filter itself). FilterMode::BRASH101 runs the same IR3109 stages with the SH-101's
++ * resonance loop instead (diode clipped feedback, output compensation). Not affiliated with or endorsed by Roland.
 + */
 +
 +#pragma once
@@ -22731,15 +23136,17 @@ index 000000000..7ce56f1c4
 +	bool cached_;                   ///< The coefficients below are for lastFrequency_, lastResonance_ and lastMorph_
 +	q31_t lastFrequency_, lastResonance_, lastMorph_;
 +	bruno106::ResCache res_; ///< For lastResonance_
++	float makeup_ = 1.f;     ///< BRASH101: the output side of its resonance splitter (1 on BRUNO106)
++	bool sh101_ = false;     ///< Running as BRASH101 (FilterMode::BRASH101): the SH-101's resonance loop
 +};
 +
 +} // namespace deluge::dsp::filter
 diff --git a/src/deluge/dsp/filter/bruno106_core.h b/src/deluge/dsp/filter/bruno106_core.h
 new file mode 100644
-index 000000000..fe33d1edc
+index 000000000..a09d6e613
 --- /dev/null
 +++ b/src/deluge/dsp/filter/bruno106_core.h
-@@ -0,0 +1,284 @@
+@@ -0,0 +1,317 @@
 +/*
 + * BRUNO106 filter core: the IR3109 four pole OTA filter of Ultramaster KR-106.
 + *
@@ -22786,6 +23193,9 @@ index 000000000..fe33d1edc
 +	float k;           ///< Resonance feedback
 +	float kFb, invKFb; ///< The feedback OTA's drive and its inverse
 +	float noise;       ///< Thermal noise level
++	/// The input's share into the feedback OTA: kInputRatio as the Juno-106's BA662 takes it, 0 for BRASH101 (the
++	/// SH-101's diodes see only the fed back output)
++	float inRatio = kInputRatio;
 +};
 +
 +/// KR-106's resonance slider (0 to 1) to feedback, Juno-106 curve: k reaches 4 just past 0.9 to self oscillate
@@ -22819,6 +23229,30 @@ index 000000000..fe33d1edc
 +	return expf(logM);
 +}
 +
++/// BRASH101 (the SH-101's loop): its resonance pot to feedback. Self oscillation starts near 8 / 10, as worked out
++/// from the service manual's loop (bk40-home/sh101-vcf's derivation, read as a reference)
++inline float resK101(float r) {
++	return r * (4.2f + 1.f * r);
++}
++
++/// The SH-101's back-to-back diodes clip the fed back signal harder than the BA662 does: a fixed drive
++constexpr float kDiodeDrive101 = 16.f;
++
++/// The SH-101 adds the resonance splitter's other side to the output (R130 / R132 into its VCA), which brings back
++/// much of the passband the feedback takes away: about -9.5 dB at full resonance where a plain four pole loses 15.5
++inline float makeup101(float k) {
++	return 1.f + 0.24f * k;
++}
++
++inline ResCache resCache101(float res) {
++	ResCache c;
++	c.k0 = resK101(res);
++	c.expM = peakPull(c.k0);
++	c.kFb = kDiodeDrive101;
++	c.invKFb = 1.f / c.kFb;
++	return c;
++}
++
 +inline ResCache resCache(float res) {
 +	ResCache c;
 +	c.k0 = resKJ106(res);
@@ -22830,14 +23264,16 @@ index 000000000..fe33d1edc
 +
 +/// The coefficients for a cutoff, given the resonance's. frq is the cutoff over Nyquist (0 to 1), g its
 +/// tan(frq pi / 2). Writes the fixed ones, returns g1 = g / (1 + g) after the peak pull correction; invDen from that.
-+inline float freqCoefs(float frq, float g, const ResCache& rc, Fixed& f, float& invDen) {
++inline float freqCoefs(float frq, float g, const ResCache& rc, Fixed& f, float& invDen, bool sh101 = false) {
 +	float k = rc.k0, expM = rc.expM, kFb = rc.kFb, invKFb = rc.invKFb;
 +	// At 1x a resonant peak near Nyquist folds: fade the resonance out from 0.7 to 0.9 of Nyquist
 +	if (frq > 0.7f) {
 +		k *= std::max(1.f - (frq - 0.7f) * 5.f, 0.f);
 +		expM = peakPull(k);
-+		kFb = 4.2f * std::clamp(k - 2.5f, 0.3f, 1.f);
-+		invKFb = 1.f / kFb;
++		if (!sh101) {
++			kFb = 4.2f * std::clamp(k - 2.5f, 0.3f, 1.f);
++			invKFb = 1.f / kFb;
++		}
 +	}
 +	g = std::min(std::min(g, 4.1652998f) * expM, 10.f); // tan(0.85 pi / 2): where the integrators stay well behaved
 +	const float g1 = g / (1.f + g);
@@ -22846,6 +23282,7 @@ index 000000000..fe33d1edc
 +	f.k = k;
 +	f.kFb = kFb;
 +	f.invKFb = invKFb;
++	f.inRatio = sh101 ? 0.f : kInputRatio;
 +	return g1;
 +}
 +
@@ -22960,6 +23397,9 @@ index 000000000..fe33d1edc
 +
 +/// One sample of the parallel form: as tick(), S being the fed back sum for this sample (from feedSum(), or the last
 +/// sample's return through S). Returns y4 (kOutGain not applied).
++///
++/// BRASH101 (f.inRatio 0): the input goes straight into the first stage and only the fed back output passes the clipper
++/// (the SH-101's diodes), so its bass isn't squeezed with the feedback as through the Juno-106's BA662. Same chain.
 +[[gnu::always_inline]] inline float tickPar(float in, State& st, float& S, const Par& p, const Fixed& f) {
 +	st.seed = st.seed * 196314165u + 907633515u;
 +	union {
@@ -22974,8 +23414,8 @@ index 000000000..fe33d1edc
 +	const float pre = (p.p0 * s0 + p.p1 * s1) + (p.p2 * s2 + p.p3 * s3);
 +	const float uIn = in * p.inD;
 +
-+	// The chain: the BA662, its divide, then u
-+	const float dd = clampF((in * kInputRatio - S) * f.kFb, -3.f, 3.f);
++	// The chain: the BA662 (or the SH-101's diodes), its divide, then u
++	const float dd = clampF((in * f.inRatio - S) * f.kFb, -3.f, 3.f);
 +	const float dd2 = dd * dd;
 +	const float otaOut = dd * (27.f + dd2) / (27.f + 9.f * dd2);
 +	const float u = uIn + p.otaD * otaOut;
@@ -23325,7 +23765,7 @@ index 1011b6bed..9115eee05 100644
  	 * reset the internal filter state to avoid clicks and pops
  	 * All zeroes must be a valid reset state as the filter data will be zeroed by the filterset
 diff --git a/src/deluge/dsp/filter/filter_set.cpp b/src/deluge/dsp/filter/filter_set.cpp
-index 5c972a78c..806c39493 100644
+index 5c972a78c..0239eefa7 100644
 --- a/src/deluge/dsp/filter/filter_set.cpp
 +++ b/src/deluge/dsp/filter/filter_set.cpp
 @@ -23,63 +23,185 @@ namespace deluge::dsp::filter {
@@ -23394,7 +23834,7 @@ index 5c972a78c..806c39493 100644
 +				lpfilter.brophet.filterMono(startSample, endSample, sampleIncrement);
 +			}
 +		}
-+		else if (lpfMode_ == FilterMode::BRUNO106) {
++		else if (lpfMode_ == FilterMode::BRUNO106 || lpfMode_ == FilterMode::BRASH101) {
 +			if (feedback) {
 +				lpfilter.bruno106.filterMonoFeedback(startSample, endSample, sampleIncrement, feedbackL_, feedback);
 +			}
@@ -23452,7 +23892,7 @@ index 5c972a78c..806c39493 100644
 +				lpfilter.brophet.filterStereo(startSample, endSample);
 +			}
 +		}
-+		else if (lpfMode_ == FilterMode::BRUNO106) {
++		else if (lpfMode_ == FilterMode::BRUNO106 || lpfMode_ == FilterMode::BRASH101) {
 +			if (feedback) {
 +				lpfilter.bruno106.filterStereoFeedback(startSample, endSample, feedbackL_, feedbackR_, feedback);
 +			}
@@ -23606,7 +24046,7 @@ index 5c972a78c..806c39493 100644
  
  		for (int i = 0; i < length; i++) {
  			startSample[i] += tempRenderBuffer[i];
-@@ -145,14 +287,41 @@ int32_t FilterSet::setConfig(q31_t lpfFrequency, q31_t lpfResonance, FilterMode
+@@ -145,14 +287,42 @@ int32_t FilterSet::setConfig(q31_t lpfFrequency, q31_t lpfResonance, FilterMode
  	hpfResonance = (hpfResonance >> 21) << 21;
  
  	if (LPFOn) {
@@ -23618,8 +24058,8 @@ index 5c972a78c..806c39493 100644
 +			}
 +			filterGain = lpfilter.brophet.configure(lpfFrequency, lpfResonance, lpfMode_, lpfMorph, filterGain);
 +		}
-+		else if (lpfMode_ == FilterMode::BRUNO106) {
-+			if (lastLPFMode_ != FilterMode::BRUNO106) {
++		else if (lpfMode_ == FilterMode::BRUNO106 || lpfMode_ == FilterMode::BRASH101) {
++			if (lastLPFMode_ != lpfMode_) { // from another filter, or between BRUNO106 and BRASH101
 +				lpfilter.bruno106.reset(lastLPFMode_ == FilterMode::OFF);
 +			}
 +			filterGain = lpfilter.bruno106.configure(lpfFrequency, lpfResonance, lpfMode_, lpfMorph, filterGain);
@@ -23646,7 +24086,8 @@ index 5c972a78c..806c39493 100644
 -			if (SpecificFilter(lastLPFMode_).getFamily() != FilterFamily::LP_LADDER) {
 +			if (SpecificFilter(lastLPFMode_).getFamily() != FilterFamily::LP_LADDER
 +			    || lastLPFMode_ == FilterMode::BROPHET || lastLPFMode_ == FilterMode::BRUNO106
-+			    || lastLPFMode_ == FilterMode::BROOG || lastLPFMode_ == FilterMode::CHIP) {
++			    || lastLPFMode_ == FilterMode::BROOG || lastLPFMode_ == FilterMode::CHIP
++			    || lastLPFMode_ == FilterMode::BRASH101) {
  				lpfilter.ladder.reset(lastLPFMode_ == FilterMode::OFF);
  			}
  			filterGain = lpfilter.ladder.configure(lpfFrequency, lpfResonance, lpfMode_, lpfMorph, filterGain);
@@ -32726,10 +33167,10 @@ index 000000000..9872e7267
 +} // namespace deluge::gui::context_menu
 diff --git a/src/deluge/gui/context_menu/synth_instrument.cpp b/src/deluge/gui/context_menu/synth_instrument.cpp
 new file mode 100644
-index 000000000..6c8ba4e41
+index 000000000..af330779b
 --- /dev/null
 +++ b/src/deluge/gui/context_menu/synth_instrument.cpp
-@@ -0,0 +1,543 @@
+@@ -0,0 +1,548 @@
 +/*
 + * Copyright © 2026 the Deluge community.
 + *
@@ -32838,6 +33279,8 @@ index 000000000..6c8ba4e41
 +	                      && dsp::drum_synth::isBruno106(synth->sources[0].drumPatch().engine());
 +	const bool broog = synth->sources[0].oscType == OscType::DRUM_SYNTH
 +	                   && dsp::drum_synth::isBroog(synth->sources[0].drumPatch().engine());
++	const bool brash101 = synth->sources[0].oscType == OscType::DRUM_SYNTH
++	                      && dsp::drum_synth::isBrash101(synth->sources[0].drumPatch().engine());
 +	const bool bribersaw =
 +	    synth->getSynthMode() == SynthMode::SUBTRACTIVE
 +	    && (synth->sources[0].oscType == OscType::BRIBERSAW || synth->sources[1].oscType == OscType::BRIBERSAW);
@@ -32855,11 +33298,13 @@ index 000000000..6c8ba4e41
 +		    : brophet   ? type.brophet
 +		    : bruno106  ? type.bruno106
 +		    : broog     ? type.broog
++		    : brash101  ? type.brash101
 +		    : bribersaw ? type.bribersaw
 +		    : chip      ? type.chip
 +		    : dx        ? type.dx
 +		                : (!type.dx && !type.rings && !type.brophet && !type.bruno106 && !type.broog && !type.bribersaw
-+                    && !type.chip && type.mode == synth->getSynthMode() && type.wavetable == wavetable)) {
++                    && !type.chip && !type.brash101 && type.mode == synth->getSynthMode()
++                    && type.wavetable == wavetable)) {
 +			return i;
 +		}
 +	}
@@ -32956,12 +33401,13 @@ index 000000000..6c8ba4e41
 +	else if (synthType.mode != synth->getSynthMode()) {
 +		synth->setSynthMode(synthType.mode, currentSong);
 +	}
-+	if (synthType.rings || synthType.brophet || synthType.bruno106 || synthType.broog) {
++	if (synthType.rings || synthType.brophet || synthType.bruno106 || synthType.broog || synthType.brash101) {
 +		using dsp::drum_synth::Engine;
-+		const Engine engine = synthType.rings     ? Engine::RINGS
-+		                      : synthType.brophet ? Engine::BROPHET
-+		                      : synthType.broog   ? Engine::BROOG
-+		                                          : Engine::BRUNO106;
++		const Engine engine = synthType.rings      ? Engine::RINGS
++		                      : synthType.brophet  ? Engine::BROPHET
++		                      : synthType.broog    ? Engine::BROOG
++		                      : synthType.brash101 ? Engine::BRASH101
++		                                           : Engine::BRUNO106;
 +		// The engine is set up as SYNTH MODE sets it, which goes through the sound editor's sound
 +		if (soundEditor.setup(clip, &synthModeMenu, 0)) {
 +			gui::menu_item::drum_synth::setDrumEngine(engine, 0, true);
@@ -33376,7 +33822,7 @@ index 000000000..2ddbac357
 +extern SynthCategoryMenu synthCategoryMenu;
 +} // namespace deluge::gui::context_menu
 diff --git a/src/deluge/gui/l10n/english.json b/src/deluge/gui/l10n/english.json
-index 683a26648..72a1965e0 100644
+index 683a26648..a50dbd061 100644
 --- a/src/deluge/gui/l10n/english.json
 +++ b/src/deluge/gui/l10n/english.json
 @@ -47,6 +47,8 @@
@@ -33761,7 +34207,7 @@ index 683a26648..72a1965e0 100644
      "STRING_FOR_MOD_MATRIX": "Mod matrix",
      "STRING_FOR_CHECKSUM_FAIL": "Checksum fail",
      "STRING_FOR_WRONG_SIZE": "Wrong size?",
-@@ -997,9 +1302,218 @@
+@@ -997,9 +1302,231 @@
      "STRING_FOR_DEFAULT_CLIP_TYPE": "Clip Type",
      "STRING_FOR_DEFAULT_NEW_CLIP_TYPE": "New Clip Type",
      "STRING_FOR_DEFAULT_USE_LAST_CLIP_TYPE": "Use Last Clip Type",
@@ -33882,6 +34328,19 @@ index 683a26648..72a1965e0 100644
 +    "STRING_FOR_BROOG_SLOP": "Slop",
 +    "STRING_FOR_BROOG_FM": "FM 3>1",
 +    "STRING_FOR_BROOG_SYNC": "Sync 2>1",
++    "STRING_FOR_BRASH101": "BRASH101",
++    "STRING_FOR_SYNTH_TYPE_BRASH101": "Brash101",
++    "STRING_FOR_BRASH101_FILTER": "Brash101",
++    "STRING_FOR_BRASH_PULSE": "Pulse level",
++    "STRING_FOR_BRASH_SAW": "Saw level",
++    "STRING_FOR_BRASH_SUB": "Sub level",
++    "STRING_FOR_BRASH_NOISE": "Noise level",
++    "STRING_FOR_BRASH_PW": "Pulse width",
++    "STRING_FOR_BRASH_SLOP": "Slop",
++    "STRING_FOR_BRASH_SUB_MODE": "Sub osc",
++    "STRING_FOR_BRASH_SUB_1OCT": "1 oct down",
++    "STRING_FOR_BRASH_SUB_2OCT": "2 oct down",
++    "STRING_FOR_BRASH_SUB_THIN": "2 oct thin",
 +    "STRING_FOR_BROOG_TRI_SHORT": "Tri",
 +    "STRING_FOR_BROOG_SHARK": "Shark tooth",
 +    "STRING_FOR_BROOG_SHARK_SHORT": "Shark",
@@ -34045,7 +34504,7 @@ index 000000000..87187d520
 +
 +} // namespace deluge::l10n
 diff --git a/src/deluge/gui/l10n/g_english.cpp b/src/deluge/gui/l10n/g_english.cpp
-index 0032e81ac..c5b1845ba 100644
+index 0032e81ac..cb7b3134d 100644
 --- a/src/deluge/gui/l10n/g_english.cpp
 +++ b/src/deluge/gui/l10n/g_english.cpp
 @@ -60,6 +60,8 @@ PLACE_SDRAM_DATA Language english{
@@ -34430,7 +34889,7 @@ index 0032e81ac..c5b1845ba 100644
          {STRING_FOR_MOD_MATRIX, "Mod matrix"},
          {STRING_FOR_CHECKSUM_FAIL, "Checksum fail"},
          {STRING_FOR_WRONG_SIZE, "Wrong size?"},
-@@ -1010,10 +1315,219 @@ PLACE_SDRAM_DATA Language english{
+@@ -1010,10 +1315,232 @@ PLACE_SDRAM_DATA Language english{
          {STRING_FOR_DEFAULT_CLIP_TYPE, "Clip Type"},
          {STRING_FOR_DEFAULT_NEW_CLIP_TYPE, "New Clip Type"},
          {STRING_FOR_DEFAULT_USE_LAST_CLIP_TYPE, "Use Last Clip Type"},
@@ -34550,6 +35009,19 @@ index 0032e81ac..c5b1845ba 100644
 +        {STRING_FOR_BROOG_SLOP, "Slop"},
 +        {STRING_FOR_BROOG_FM, "FM 3>1"},
 +        {STRING_FOR_BROOG_SYNC, "Sync 2>1"},
++        {STRING_FOR_BRASH101, "BRASH101"},
++        {STRING_FOR_SYNTH_TYPE_BRASH101, "Brash101"},
++        {STRING_FOR_BRASH101_FILTER, "Brash101"},
++        {STRING_FOR_BRASH_PULSE, "Pulse level"},
++        {STRING_FOR_BRASH_SAW, "Saw level"},
++        {STRING_FOR_BRASH_SUB, "Sub level"},
++        {STRING_FOR_BRASH_NOISE, "Noise level"},
++        {STRING_FOR_BRASH_PW, "Pulse width"},
++        {STRING_FOR_BRASH_SLOP, "Slop"},
++        {STRING_FOR_BRASH_SUB_MODE, "Sub osc"},
++        {STRING_FOR_BRASH_SUB_1OCT, "1 oct down"},
++        {STRING_FOR_BRASH_SUB_2OCT, "2 oct down"},
++        {STRING_FOR_BRASH_SUB_THIN, "2 oct thin"},
 +        {STRING_FOR_BROOG_TRI_SHORT, "Tri"},
 +        {STRING_FOR_BROOG_SHARK, "Shark tooth"},
 +        {STRING_FOR_BROOG_SHARK_SHORT, "Shark"},
@@ -34651,7 +35123,7 @@ index 0032e81ac..c5b1845ba 100644
  };
  } // namespace deluge::l10n::built_in
 diff --git a/src/deluge/gui/l10n/g_seven_segment.cpp b/src/deluge/gui/l10n/g_seven_segment.cpp
-index 2024bd2f7..e70c3dee5 100644
+index 2024bd2f7..b13a805a4 100644
 --- a/src/deluge/gui/l10n/g_seven_segment.cpp
 +++ b/src/deluge/gui/l10n/g_seven_segment.cpp
 @@ -67,6 +67,30 @@ PLACE_SDRAM_DATA Language seven_segment{
@@ -35005,7 +35477,7 @@ index 2024bd2f7..e70c3dee5 100644
          {STRING_FOR_LOOP_TOO_SHORT, "CANT"},
          {STRING_FOR_LOOP_HALVED, "HALF"},
          {STRING_FOR_LOOP_TOO_LONG, "CANT"},
-@@ -563,8 +865,220 @@ PLACE_SDRAM_DATA Language seven_segment{
+@@ -563,8 +865,233 @@ PLACE_SDRAM_DATA Language seven_segment{
          {STRING_FOR_NOTE_ROW_EDITOR_FILL, "FILL"},
          {STRING_FOR_DEFAULT_NEW_CLIP_TYPE, "TYPE"},
          {STRING_FOR_DEFAULT_USE_LAST_CLIP_TYPE, "LAST"},
@@ -35126,6 +35598,19 @@ index 2024bd2f7..e70c3dee5 100644
 +        {STRING_FOR_BROOG_SLOP, "SLOP"},
 +        {STRING_FOR_BROOG_FM, "FM31"},
 +        {STRING_FOR_BROOG_SYNC, "SYNC"},
++        {STRING_FOR_BRASH101, "BRASH101"},
++        {STRING_FOR_SYNTH_TYPE_BRASH101, "BRASH101"},
++        {STRING_FOR_BRASH101_FILTER, "BRASH101"},
++        {STRING_FOR_BRASH_PULSE, "PULS"},
++        {STRING_FOR_BRASH_SAW, "SAW"},
++        {STRING_FOR_BRASH_SUB, "SUB"},
++        {STRING_FOR_BRASH_NOISE, "NOIS"},
++        {STRING_FOR_BRASH_PW, "PW"},
++        {STRING_FOR_BRASH_SLOP, "SLOP"},
++        {STRING_FOR_BRASH_SUB_MODE, "SUBM"},
++        {STRING_FOR_BRASH_SUB_1OCT, "-1OC"},
++        {STRING_FOR_BRASH_SUB_2OCT, "-2OC"},
++        {STRING_FOR_BRASH_SUB_THIN, "THIN"},
 +        {STRING_FOR_BROOG_TRI_SHORT, "TRI"},
 +        {STRING_FOR_BROOG_SHARK, "SHRK"},
 +        {STRING_FOR_BROOG_SHARK_SHORT, "SHRK"},
@@ -35322,7 +35807,7 @@ index 63586cdc2..9963afd88 100644
 +int32_t recentLookupByContent(std::string_view text, size_t depth = 16);
  } // namespace deluge::l10n
 diff --git a/src/deluge/gui/l10n/seven_segment.json b/src/deluge/gui/l10n/seven_segment.json
-index bc5dd6c8c..8edb7b760 100644
+index bc5dd6c8c..43e3adad3 100644
 --- a/src/deluge/gui/l10n/seven_segment.json
 +++ b/src/deluge/gui/l10n/seven_segment.json
 @@ -59,6 +59,30 @@
@@ -35689,7 +36174,7 @@ index bc5dd6c8c..8edb7b760 100644
  
          "STRING_FOR_LOOP_TOO_SHORT": "CANT",
          "STRING_FOR_LOOP_HALVED": "HALF",
-@@ -605,9 +920,221 @@
+@@ -605,9 +920,234 @@
  
          "STRING_FOR_DEFAULT_NEW_CLIP_TYPE": "TYPE",
          "STRING_FOR_DEFAULT_USE_LAST_CLIP_TYPE": "LAST",
@@ -35813,6 +36298,19 @@ index bc5dd6c8c..8edb7b760 100644
 +        "STRING_FOR_BROOG_SLOP": "SLOP",
 +        "STRING_FOR_BROOG_FM": "FM31",
 +        "STRING_FOR_BROOG_SYNC": "SYNC",
++        "STRING_FOR_BRASH101": "BRASH101",
++        "STRING_FOR_SYNTH_TYPE_BRASH101": "BRASH101",
++        "STRING_FOR_BRASH101_FILTER": "BRASH101",
++        "STRING_FOR_BRASH_PULSE": "PULS",
++        "STRING_FOR_BRASH_SAW": "SAW",
++        "STRING_FOR_BRASH_SUB": "SUB",
++        "STRING_FOR_BRASH_NOISE": "NOIS",
++        "STRING_FOR_BRASH_PW": "PW",
++        "STRING_FOR_BRASH_SLOP": "SLOP",
++        "STRING_FOR_BRASH_SUB_MODE": "SUBM",
++        "STRING_FOR_BRASH_SUB_1OCT": "-1OC",
++        "STRING_FOR_BRASH_SUB_2OCT": "-2OC",
++        "STRING_FOR_BRASH_SUB_THIN": "THIN",
 +        "STRING_FOR_BROOG_TRI_SHORT": "TRI",
 +        "STRING_FOR_BROOG_SHARK": "SHRK",
 +        "STRING_FOR_BROOG_SHARK_SHORT": "SHRK",
@@ -35913,7 +36411,7 @@ index bc5dd6c8c..8edb7b760 100644
      }
  }
 diff --git a/src/deluge/gui/l10n/strings.h b/src/deluge/gui/l10n/strings.h
-index 2039f041f..c78bcbb2f 100644
+index 2039f041f..ebaa7b386 100644
 --- a/src/deluge/gui/l10n/strings.h
 +++ b/src/deluge/gui/l10n/strings.h
 @@ -64,6 +64,8 @@ enum class String : size_t {
@@ -36307,7 +36805,7 @@ index 2039f041f..c78bcbb2f 100644
  
  	// string for favourites feature
  	STRING_FOR_FAVOURITES_EMPTY,
-@@ -1145,6 +1452,216 @@ enum class String : size_t {
+@@ -1145,6 +1452,229 @@ enum class String : size_t {
  
  	STRING_FOR_CHORD_KEYBOARD_MODE_ROW,
  	STRING_FOR_CHORD_KEYBOARD_MODE_COLUMN,
@@ -36418,6 +36916,19 @@ index 2039f041f..c78bcbb2f 100644
 +	STRING_FOR_BROOG_SLOP,
 +	STRING_FOR_BROOG_FM,
 +	STRING_FOR_BROOG_SYNC,
++	STRING_FOR_BRASH101,
++	STRING_FOR_SYNTH_TYPE_BRASH101,
++	STRING_FOR_BRASH101_FILTER,
++	STRING_FOR_BRASH_PULSE,
++	STRING_FOR_BRASH_SAW,
++	STRING_FOR_BRASH_SUB,
++	STRING_FOR_BRASH_NOISE,
++	STRING_FOR_BRASH_PW,
++	STRING_FOR_BRASH_SLOP,
++	STRING_FOR_BRASH_SUB_MODE,
++	STRING_FOR_BRASH_SUB_1OCT,
++	STRING_FOR_BRASH_SUB_2OCT,
++	STRING_FOR_BRASH_SUB_THIN,
 +	STRING_FOR_BROOG_TRI_SHORT,
 +	STRING_FOR_BROOG_SHARK,
 +	STRING_FOR_BROOG_SHARK_SHORT,
@@ -37159,10 +37670,10 @@ index 000000000..466e7dab2
 +} // namespace deluge::gui::menu_item::delay
 diff --git a/src/deluge/gui/menu_item/drum_synth/editor.cpp b/src/deluge/gui/menu_item/drum_synth/editor.cpp
 new file mode 100644
-index 000000000..1ae9a903a
+index 000000000..f84706b09
 --- /dev/null
 +++ b/src/deluge/gui/menu_item/drum_synth/editor.cpp
-@@ -0,0 +1,431 @@
+@@ -0,0 +1,436 @@
 +/*
 + * Copyright © 2026 the Deluge community.
 + *
@@ -37290,6 +37801,9 @@ index 000000000..1ae9a903a
 +	if (deluge::dsp::drum_synth::isBroog(engine)) {
 +		return layouts_[12];
 +	}
++	if (deluge::dsp::drum_synth::isBrash101(engine)) {
++		return layouts_[13];
++	}
 +	if (deluge::dsp::drum_synth::isBruno106(engine)) {
 +		return layouts_[10];
 +	}
@@ -37344,6 +37858,8 @@ index 000000000..1ae9a903a
 +		return l10n::getView(STRING_FOR_BRUNO106);
 +	case Engine::BROOG:
 +		return l10n::getView(STRING_FOR_BROOG);
++	case Engine::BRASH101:
++		return l10n::getView(STRING_FOR_BRASH101);
 +	case Engine::ULTRAKIK:
 +		return l10n::getView(STRING_FOR_DRUM_ENGINE_ULTRAKIK);
 +	case Engine::GIN:
@@ -37596,10 +38112,10 @@ index 000000000..1ae9a903a
 +} // namespace deluge::gui::menu_item::drum_synth
 diff --git a/src/deluge/gui/menu_item/drum_synth/editor.h b/src/deluge/gui/menu_item/drum_synth/editor.h
 new file mode 100644
-index 000000000..b969312f2
+index 000000000..ecc145b77
 --- /dev/null
 +++ b/src/deluge/gui/menu_item/drum_synth/editor.h
-@@ -0,0 +1,105 @@
+@@ -0,0 +1,106 @@
 +/*
 + * Copyright © 2026 the Deluge community.
 + *
@@ -37657,10 +38173,11 @@ index 000000000..b969312f2
 +
 +	Editor(l10n::String name, Layout drumLayout, Layout snareLayout, Layout metalLayout, Layout tiaLayout,
 +	       Layout iiaLayout, Layout cycLayout, Layout ginLayout, Layout ultrakikLayout, Layout ringsLayout,
-+	       Layout brophetLayout, Layout bruno106Layout, Layout tribeLayout, Layout broogLayout, MenuItem* fullMenu)
-+	    : MenuItem(name),
-+	      layouts_{drumLayout,     snareLayout, metalLayout,   tiaLayout,      iiaLayout,   cycLayout,  ginLayout,
-+	               ultrakikLayout, ringsLayout, brophetLayout, bruno106Layout, tribeLayout, broogLayout},
++	       Layout brophetLayout, Layout bruno106Layout, Layout tribeLayout, Layout broogLayout, Layout brash101Layout,
++	       MenuItem* fullMenu)
++	    : MenuItem(name), layouts_{drumLayout,     snareLayout, metalLayout,    tiaLayout,     iiaLayout,
++	                               cycLayout,      ginLayout,   ultrakikLayout, ringsLayout,   brophetLayout,
++	                               bruno106Layout, tribeLayout, broogLayout,    brash101Layout},
 +	      fullMenu_(fullMenu) {}
 +
 +	void beginSession(MenuItem* navigatedBackwardFrom) override;
@@ -37696,8 +38213,8 @@ index 000000000..b969312f2
 +	void changed();
 +
 +	/// LXR drum, snare and metal, TIA, IIA, one shared by all the Cyc engines, then GIN, ULTRAKIK, RINGS, BROPHET,
-+	/// BRUNO106, one shared by TRIBE's voices, then BROOG
-+	std::array<Layout, 13> layouts_;
++	/// BRUNO106, one shared by TRIBE's voices, then BROOG and BRASH101
++	std::array<Layout, 14> layouts_;
 +	MenuItem* fullMenu_;
 +	int32_t selectedColumn_ = 0;
 +};
@@ -37707,10 +38224,10 @@ index 000000000..b969312f2
 +} // namespace deluge::gui::menu_item::drum_synth
 diff --git a/src/deluge/gui/menu_item/drum_synth/param.h b/src/deluge/gui/menu_item/drum_synth/param.h
 new file mode 100644
-index 000000000..db5ca7253
+index 000000000..89e02ca50
 --- /dev/null
 +++ b/src/deluge/gui/menu_item/drum_synth/param.h
-@@ -0,0 +1,1027 @@
+@@ -0,0 +1,1082 @@
 +/*
 + * Copyright © 2026 the Deluge community.
 + *
@@ -37870,6 +38387,30 @@ index 000000000..db5ca7253
 +	setCable(deluge::dsp::drum_synth::kDrumControlParams[DrumControls::BROOG_MOD_AMOUNT], PatchSource::Y, 50);
 +}
 +
++/// BRASH101 is a monosynth after the SH-101: the BRASH101 filter (the IR3109 with the 101's resonance loop) half
++/// closed, envelope 2 opening it (VCF ENV), envelope 1 the same shape as the 101's one ENV running the VCA, mono, no
++/// glide. The LFO is LFO 1, its VCO MOD the mod depth knob (LFO 1 to pitch), as on any synth.
++inline void setupBrash101Sound() {
++	namespace params = deluge::modulation::params;
++	Sound& sound = *soundEditor.currentSound;
++	auto user = [](int32_t p, int32_t value) { setSoundParam(p, getParamFromUserValue(p, value)); };
++	sound.lpfMode = FilterMode::BRASH101;
++	if (!soundEditor.editingKitRow()) {
++		sound.polyphonic = PolyphonyMode::MONO;
++	}
++	user(params::LOCAL_LPF_FREQ, 22);
++	user(params::LOCAL_LPF_RESONANCE, 14);
++	user(params::LOCAL_ENV_0_ATTACK, 0);
++	user(params::LOCAL_ENV_0_DECAY, 20);
++	user(params::LOCAL_ENV_0_SUSTAIN, 30);
++	user(params::LOCAL_ENV_0_RELEASE, 8);
++	user(params::LOCAL_ENV_1_ATTACK, 0);
++	user(params::LOCAL_ENV_1_DECAY, 20);
++	user(params::LOCAL_ENV_1_SUSTAIN, 30);
++	user(params::LOCAL_ENV_1_RELEASE, 8);
++	setCable(params::LOCAL_LPF_FREQ, PatchSource::ENVELOPE_1, 22);
++}
++
 +/// Set the sound being edited up as a drum synth row sits in its kit: transpose, both envelopes as percussive
 +/// one-shots, envelope 2 on pitch where the engine wants a drop, polyphony, filters open (the high pass on for hats and
 +/// cymbals), osc 2 and noise off, tune centred. Whatever the row was before (a sample, an LXR kick tuned down 29
@@ -38018,6 +38559,9 @@ index 000000000..db5ca7253
 +	else if (deluge::dsp::drum_synth::isBroog(engine)) {
 +		patch.setBroog();
 +	}
++	else if (deluge::dsp::drum_synth::isBrash101(engine)) {
++		patch.setBrash101();
++	}
 +	else {
 +		patch.setPreset(deluge::dsp::drum_synth::presetForLxrEngine(engine));
 +	}
@@ -38032,6 +38576,9 @@ index 000000000..db5ca7253
 +	}
 +	if (deluge::dsp::drum_synth::isBroog(engine)) {
 +		setupBroogSound();
++	}
++	if (deluge::dsp::drum_synth::isBrash101(engine)) {
++		setupBrash101Sound();
 +	}
 +	// TRIBE's accent: velocity strikes harder
 +	if (deluge::dsp::drum_synth::isTribe(engine)) {
@@ -38206,6 +38753,18 @@ index 000000000..db5ca7253
 +		const auto* sound = static_cast<Sound*>(modControllable);
 +		return sound->sources[0].oscType == OscType::DRUM_SYNTH
 +		       && deluge::dsp::drum_synth::isBroog(sound->sources[0].drumPatch().engine());
++	}
++};
++
++/// A continuous setting of BRASH101
++class Brash101Control final : public Control {
++public:
++	using Control::Control;
++
++	bool isRelevant(ModControllableAudio* modControllable, int32_t whichThing) const override {
++		const auto* sound = static_cast<Sound*>(modControllable);
++		return sound->sources[0].oscType == OscType::DRUM_SYNTH
++		       && deluge::dsp::drum_synth::isBrash101(sound->sources[0].drumPatch().engine());
 +	}
 +};
 +
@@ -38465,6 +39024,19 @@ index 000000000..db5ca7253
 +		return {l10n::getView(STRING_FOR_BROOG_LO), l10n::getView(STRING_FOR_BROOG_32),
 +		        l10n::getView(STRING_FOR_BROOG_16), l10n::getView(STRING_FOR_BROOG_8),
 +		        l10n::getView(STRING_FOR_BROOG_4),  l10n::getView(STRING_FOR_BROOG_2)};
++	}
++};
++
++/// BRASH101's SUB OSC switch: one octave down, two octaves down, two octaves down as a 25% pulse
++class Brash101SubMode final : public Choice {
++public:
++	explicit Brash101SubMode(l10n::String name) : Choice(name, Patch::BRASH_SUB_MODE) {}
++
++	deluge::vector<std::string_view> getOptions(OptType optType) override {
++		(void)optType;
++		using enum l10n::String;
++		return {l10n::getView(STRING_FOR_BRASH_SUB_1OCT), l10n::getView(STRING_FOR_BRASH_SUB_2OCT),
++		        l10n::getView(STRING_FOR_BRASH_SUB_THIN)};
 +	}
 +};
 +
@@ -38778,7 +39350,7 @@ index cf6866ce8..5953b3122 100644
  	}
  }
 diff --git a/src/deluge/gui/menu_item/filter/mode.h b/src/deluge/gui/menu_item/filter/mode.h
-index 51b360b01..1863e36ef 100644
+index 51b360b01..e980f20f0 100644
 --- a/src/deluge/gui/menu_item/filter/mode.h
 +++ b/src/deluge/gui/menu_item/filter/mode.h
 @@ -20,6 +20,7 @@
@@ -38823,7 +39395,7 @@ index 51b360b01..1863e36ef 100644
  		if (info.getSlot() == FilterSlot::HPF) {
  			return {
  			    l10n::getView(shortOpt ? STRING_FOR_SVF_BAND_SHORT : STRING_FOR_SVF_BAND),
-@@ -74,6 +89,10 @@ public:
+@@ -74,6 +89,11 @@ public:
  		    l10n::getView(shortOpt ? STRING_FOR_12DB_LADDER_SHORT : STRING_FOR_12DB_LADDER),
  		    l10n::getView(shortOpt ? STRING_FOR_24DB_LADDER_SHORT : STRING_FOR_24DB_LADDER),
  		    l10n::getView(STRING_FOR_DRIVE),
@@ -38831,10 +39403,11 @@ index 51b360b01..1863e36ef 100644
 +		    l10n::getView(STRING_FOR_BRUNO106_FILTER),
 +		    l10n::getView(STRING_FOR_BROOG_FILTER),
 +		    l10n::getView(STRING_FOR_CHIP_FILTER),
++		    l10n::getView(STRING_FOR_BRASH101_FILTER),
  		    l10n::getView(shortOpt ? STRING_FOR_SVF_BAND_SHORT : STRING_FOR_SVF_BAND),
  		    l10n::getView(shortOpt ? STRING_FOR_SVF_NOTCH_SHORT : STRING_FOR_SVF_NOTCH),
  		    l10n::getView(STRING_FOR_OFF),
-@@ -81,6 +100,12 @@ public:
+@@ -81,6 +101,12 @@ public:
  	}
  
  private:
@@ -41289,10 +41862,10 @@ index 000000000..bb20e6814
 +
 +} // namespace deluge::gui::menu_item::swing
 diff --git a/src/deluge/gui/menu_item/synth_mode.h b/src/deluge/gui/menu_item/synth_mode.h
-index 02acbd45b..e9daf8538 100644
+index 02acbd45b..f55b8da31 100644
 --- a/src/deluge/gui/menu_item/synth_mode.h
 +++ b/src/deluge/gui/menu_item/synth_mode.h
-@@ -16,33 +16,186 @@
+@@ -16,33 +16,188 @@
   */
  #pragma once
  #include "definitions_cxx.hpp"
@@ -41426,6 +41999,8 @@ index 02acbd45b..e9daf8538 100644
 +		list.push_back({K::DRUM, ::SynthMode::SUBTRACTIVE, Engine::BRUNO106, 0, STRING_FOR_BRUNO106});
 +		// BROOG, after CA-72
 +		list.push_back({K::DRUM, ::SynthMode::SUBTRACTIVE, Engine::BROOG, 0, STRING_FOR_BROOG});
++		// BRASH101, after the SH-101
++		list.push_back({K::DRUM, ::SynthMode::SUBTRACTIVE, Engine::BRASH101, 0, STRING_FOR_BRASH101});
 +		static constexpr std::array<Entry, 19> kDrumEngines{{
 +		    {K::DRUM, ::SynthMode::SUBTRACTIVE, Engine::DRUM, 0, STRING_FOR_DRUM_ENGINE_DRUM},
 +		    {K::DRUM, ::SynthMode::SUBTRACTIVE, Engine::SNARE, 0, STRING_FOR_DRUM_ENGINE_SNARE},
@@ -41483,7 +42058,7 @@ index 02acbd45b..e9daf8538 100644
  					if (soundDrum->sources[0].oscType <= kLastRingmoddableOscType
  					    && soundDrum->sources[1].oscType <= kLastRingmoddableOscType) {
  						soundDrum->setSynthMode(current_value, currentSong);
-@@ -51,25 +204,26 @@ public:
+@@ -51,25 +206,26 @@ public:
  			}
  		}
  		// Or, the normal case of just one sound
@@ -42954,7 +43529,7 @@ index f4e341a9b..383284e56 100644
  
  extern LoadInstrumentPresetUI loadInstrumentPresetUI;
 diff --git a/src/deluge/gui/ui/menus.cpp b/src/deluge/gui/ui/menus.cpp
-index 7bbd559f6..3eb935858 100644
+index 7bbd559f6..2c6c58582 100644
 --- a/src/deluge/gui/ui/menus.cpp
 +++ b/src/deluge/gui/ui/menus.cpp
 @@ -26,6 +26,7 @@
@@ -43410,7 +43985,7 @@ index 7bbd559f6..3eb935858 100644
                                              }};
  
  PLACE_SDRAM_BSS ToggleBool defaultUseSharps{STRING_FOR_DEFAULT_UI_SHARPS, STRING_FOR_DEFAULT_UI_SHARPS,
-@@ -1469,14 +1604,1100 @@ PLACE_SDRAM_DATA std::array<MenuItem*, 3> dxMenuItems = {
+@@ -1469,14 +1604,1142 @@ PLACE_SDRAM_DATA std::array<MenuItem*, 3> dxMenuItems = {
  };
  PLACE_SDRAM_BSS menu_item::Submenu dxMenu{STRING_FOR_DX_1, dxMenuItems};
  
@@ -43567,6 +44142,13 @@ index 7bbd559f6..3eb935858 100644
 +PLACE_SDRAM_BSS drum_synth::BroogControl broogSlopMenu{STRING_FOR_BROOG_SLOP, XiaSlot::BROOG_SLOP};
 +PLACE_SDRAM_BSS drum_synth::BroogControl broogFmMenu{STRING_FOR_BROOG_FM, XiaSlot::BROOG_FM};
 +PLACE_SDRAM_BSS drum_synth::OffOn broogSyncMenu{STRING_FOR_BROOG_SYNC, DrumParam::BROOG_SYNC};
++PLACE_SDRAM_BSS drum_synth::Brash101Control brash101PulseMenu{STRING_FOR_BRASH_PULSE, XiaSlot::BRASH_PULSE};
++PLACE_SDRAM_BSS drum_synth::Brash101Control brash101SawMenu{STRING_FOR_BRASH_SAW, XiaSlot::BRASH_SAW};
++PLACE_SDRAM_BSS drum_synth::Brash101Control brash101SubMenu{STRING_FOR_BRASH_SUB, XiaSlot::BRASH_SUB};
++PLACE_SDRAM_BSS drum_synth::Brash101Control brash101NoiseMenu{STRING_FOR_BRASH_NOISE, XiaSlot::BRASH_NOISE};
++PLACE_SDRAM_BSS drum_synth::Brash101Control brash101PwMenu{STRING_FOR_BRASH_PW, XiaSlot::BRASH_PW};
++PLACE_SDRAM_BSS drum_synth::Brash101Control brash101SlopMenu{STRING_FOR_BRASH_SLOP, XiaSlot::BRASH_SLOP};
++PLACE_SDRAM_BSS drum_synth::Brash101SubMode brash101SubModeMenu{STRING_FOR_BRASH_SUB_MODE};
 +PLACE_SDRAM_BSS KitGateOut kitGateOutMenu{STRING_FOR_KIT_GATE_OUT};
 +PLACE_SDRAM_BSS LinkClips linkClipsMenu{STRING_FOR_LINK_CLIPS};
 +PLACE_SDRAM_BSS LinkClipsRow linkClipsRowMenu{STRING_FOR_LINK_CLIPS};
@@ -43718,6 +44300,13 @@ index 7bbd559f6..3eb935858 100644
 +        &broogOscModMenu,
 +        &broogFilterModMenu,
 +        &broogSyncMenu,
++        &brash101PulseMenu,
++        &brash101SawMenu,
++        &brash101SubMenu,
++        &brash101SubModeMenu,
++        &brash101NoiseMenu,
++        &brash101PwMenu,
++        &brash101SlopMenu,
 +        &broogFmMenu,
 +        &broogSlopMenu,
 +        &drumSnappyDecayMenu,
@@ -43950,6 +44539,19 @@ index 7bbd559f6..3eb935858 100644
 +    {&lpfFreqMenu, DrumKind::NUMBER, DrumGroup::SOUND},
 +    {&lpfResMenu, DrumKind::NUMBER, DrumGroup::SOUND},
 +}};
++// BRASH101: the SOURCE MIXER left to right (pulse, saw, sub, noise), the sub's switch, the pulse width, slop, then the
++// Deluge's filter (the BRASH101 one when picked)
++PLACE_SDRAM_DATA std::array<DrumColumn, 9> drumEditorBrash101Layout{{
++    {&brash101PulseMenu, DrumKind::NUMBER, DrumGroup::OSC},
++    {&brash101SawMenu, DrumKind::NUMBER, DrumGroup::OSC},
++    {&brash101SubMenu, DrumKind::NUMBER, DrumGroup::PITCH},
++    {&brash101SubModeMenu, DrumKind::CHOICE, DrumGroup::PITCH},
++    {&brash101NoiseMenu, DrumKind::NUMBER, DrumGroup::NOISE},
++    {&brash101PwMenu, DrumKind::NUMBER, DrumGroup::OSC},
++    {&brash101SlopMenu, DrumKind::NUMBER, DrumGroup::MOD2},
++    {&lpfFreqMenu, DrumKind::NUMBER, DrumGroup::SOUND},
++    {&lpfResMenu, DrumKind::NUMBER, DrumGroup::SOUND},
++}};
 +
 +// Drum synth shortcut pads. On a drum synth sound, the MOD1 and MOD2 columns hold the standard layout, the same on
 +// every engine: from the bottom of MOD1 up, decay, drive, pitch, pitch envelope amount and speed, character A and B and
@@ -44123,6 +44725,21 @@ index 7bbd559f6..3eb935858 100644
 +         {&broogModAmountMenu, &broogSlopMenu, &broogModMixMenu, &broogPinkMenu, nullptr, &broogFilterModMenu,
 +          &broogOscModMenu, nullptr},
 +     }}},
++    // BRASH101: one VCO and its source mixer. OSC1 is the pulse: its level, the Deluge's tuning (RANGE), its width,
++    // the noise on the noise pad. OSC2 is the saw. FM MOD 1 is the sub: its level and its switch on type. FM MOD 2:
++    // slop on its transpose, as BRUNO106. Porta, polyphony (TRIG) and the LFO are the Deluge's own pads.
++    {DrumEngine::BRASH101,
++     {{
++         // OSC1: level, transpose, -, pulse width, -, -, -, noise
++         {&brash101PulseMenu, &source0TransposeMenu, nullptr, &brash101PwMenu, nullptr, nullptr, nullptr,
++          &brash101NoiseMenu},
++         // OSC2: level
++         {&brash101SawMenu, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr},
++         // FM MOD 1: level, -, type
++         {&brash101SubMenu, nullptr, &brash101SubModeMenu, nullptr, nullptr, nullptr, nullptr, nullptr},
++         // FM MOD 2: -, transpose
++         {nullptr, &brash101SlopMenu, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr},
++     }}},
 +};
 +
 +const SynthLayout* synthLayoutFor(DrumEngine engine) {
@@ -44278,11 +44895,11 @@ index 7bbd559f6..3eb935858 100644
 +#undef DRUM_PITCH_COLUMNS
 +
 +namespace deluge::gui::menu_item::drum_synth {
-+PLACE_SDRAM_BSS Editor drumSynthEditor{STRING_FOR_DRUM_SYNTH, drumEditorDrumLayout,    drumEditorSnareLayout,
-+                                       drumEditorMetalLayout, drumEditorTiaLayout,     drumEditorIiaLayout,
-+                                       drumEditorCycLayout,   drumEditorGinLayout,     drumEditorUltrakikLayout,
-+                                       drumEditorRingsLayout, drumEditorBrophetLayout, drumEditorBruno106Layout,
-+                                       drumEditorTribeLayout, drumEditorBroogLayout,   &drumSynthMenu};
++PLACE_SDRAM_BSS Editor drumSynthEditor{
++    STRING_FOR_DRUM_SYNTH,    drumEditorDrumLayout,  drumEditorSnareLayout,    drumEditorMetalLayout,
++    drumEditorTiaLayout,      drumEditorIiaLayout,   drumEditorCycLayout,      drumEditorGinLayout,
++    drumEditorUltrakikLayout, drumEditorRingsLayout, drumEditorBrophetLayout,  drumEditorBruno106Layout,
++    drumEditorTribeLayout,    drumEditorBroogLayout, drumEditorBrash101Layout, &drumSynthMenu};
 +} // namespace deluge::gui::menu_item::drum_synth
 +
  // Not FM
@@ -44511,7 +45128,7 @@ index 7bbd559f6..3eb935858 100644
  PLACE_SDRAM_BSS bend_range::PerFinger drumBendRangeMenu{STRING_FOR_BEND_RANGE}; // The single option available for Drums
  PLACE_SDRAM_BSS patched_param::Integer volumeMenu{STRING_FOR_VOLUME_LEVEL, STRING_FOR_MASTER_LEVEL,
                                                    params::GLOBAL_VOLUME_POST_FX, BAR};
-@@ -1510,6 +2731,18 @@ PLACE_SDRAM_BSS Submenu soundEditorRootActionsMenu{
+@@ -1510,6 +2773,18 @@ PLACE_SDRAM_BSS Submenu soundEditorRootActionsMenu{
      {&editNameMenu, &sample0RecorderMenu, &sample1RecorderMenu},
  };
  
@@ -44530,7 +45147,7 @@ index 7bbd559f6..3eb935858 100644
  PLACE_SDRAM_BSS Submenu soundEditorRootDrumActionsMenu{
      STRING_FOR_ACTIONS,
      {&drumNameEditMenu, &sample0RecorderMenu, &sample1RecorderMenu},
-@@ -1518,8 +2751,11 @@ PLACE_SDRAM_BSS Submenu soundEditorRootDrumActionsMenu{
+@@ -1518,8 +2793,11 @@ PLACE_SDRAM_BSS Submenu soundEditorRootDrumActionsMenu{
  PLACE_SDRAM_BSS Submenu soundEditorRootMenu{
      STRING_FOR_SOUND,
      {
@@ -44542,7 +45159,7 @@ index 7bbd559f6..3eb935858 100644
          &arpMenu,
          &randomizerMenu,
          &audioCompMenu,
-@@ -1544,13 +2780,21 @@ PLACE_SDRAM_BSS Submenu soundEditorRootMenu{
+@@ -1544,13 +2822,21 @@ PLACE_SDRAM_BSS Submenu soundEditorRootMenu{
          &drumBendRangeMenu,
          &patchCablesMenu,
          &sequenceDirectionMenu,
@@ -44564,7 +45181,7 @@ index 7bbd559f6..3eb935858 100644
          &soundEditorRootDrumActionsMenu,
          &soundMasterMenu,
          &arpMenu,
-@@ -1577,7 +2821,7 @@ PLACE_SDRAM_BSS Submenu soundEditorRootMenuDrum{
+@@ -1577,7 +2863,7 @@ PLACE_SDRAM_BSS Submenu soundEditorRootMenuDrum{
          &drumBendRangeMenu,
          &patchCablesMenu,
          &sequenceDirectionMenu,
@@ -44573,7 +45190,7 @@ index 7bbd559f6..3eb935858 100644
      },
  };
  
-@@ -1668,8 +2912,13 @@ PLACE_SDRAM_BSS note_row::IterancePreset noteRowIteranceMenu{STRING_FOR_NOTE_ROW
+@@ -1668,8 +2954,13 @@ PLACE_SDRAM_BSS note_row::IterancePreset noteRowIteranceMenu{STRING_FOR_NOTE_ROW
  PLACE_SDRAM_BSS note_row::Fill noteRowFillMenu{STRING_FOR_NOTE_ROW_EDITOR_FILL};
  
  // Root menu for Note Row Editor
@@ -44587,7 +45204,7 @@ index 7bbd559f6..3eb935858 100644
                                                           &sequenceDirectionMenu,
                                                           &noteRowProbabilityMenu,
                                                           &noteRowIteranceMenu,
-@@ -1697,15 +2946,20 @@ PLACE_SDRAM_BSS menu_item::Submenu soundEditorRootMenuMIDIOrCV{
+@@ -1697,15 +2988,20 @@ PLACE_SDRAM_BSS menu_item::Submenu soundEditorRootMenuMIDIOrCV{
      STRING_FOR_MIDI_INST_MENU_TITLE,
      {
          &soundEditorRootActionsMenuMIDIOrCV,
@@ -44608,7 +45225,7 @@ index 7bbd559f6..3eb935858 100644
      },
  };
  
-@@ -1713,6 +2967,8 @@ PLACE_SDRAM_BSS menu_item::Submenu soundEditorRootMenuMIDIOrCV{
+@@ -1713,6 +3009,8 @@ PLACE_SDRAM_BSS menu_item::Submenu soundEditorRootMenuMIDIOrCV{
  PLACE_SDRAM_BSS menu_item::Submenu soundEditorRootMenuMidiDrum{
      STRING_FOR_MIDI,
      {
@@ -44617,7 +45234,7 @@ index 7bbd559f6..3eb935858 100644
          &soundEditorRootDrumActionsMenu,
          &arpMenuMIDIOrCV,
          &randomizerMenu,
-@@ -1742,6 +2998,8 @@ PLACE_SDRAM_BSS menu_item::Submenu soundEditorRootMenuAudioClip{
+@@ -1742,6 +3040,8 @@ PLACE_SDRAM_BSS menu_item::Submenu soundEditorRootMenuAudioClip{
          &audioClipSampleMenu,
          &audioClipAttackMenu,
          &priorityMenu,
@@ -44626,7 +45243,7 @@ index 7bbd559f6..3eb935858 100644
      },
  };
  
-@@ -1833,6 +3091,8 @@ PLACE_SDRAM_BSS menu_item::Submenu soundEditorRootMenuSongView{
+@@ -1833,6 +3133,8 @@ PLACE_SDRAM_BSS menu_item::Submenu soundEditorRootMenuSongView{
          &globalFiltersMenu,
          &globalFXMenu,
          &swingIntervalMenu,
@@ -44635,7 +45252,7 @@ index 7bbd559f6..3eb935858 100644
          &activeScaleMenu,
          &songThresholdRecordingSubmenu,
          &configureSongMacrosMenu,
-@@ -1882,13 +3142,16 @@ PLACE_SDRAM_BSS Submenu settingsActionsSubmenu{
+@@ -1882,13 +3184,16 @@ PLACE_SDRAM_BSS Submenu settingsActionsSubmenu{
  PLACE_SDRAM_BSS menu_item::Submenu soundEditorRootMenuKitGlobalFX{
      STRING_FOR_KIT_GLOBAL_FX,
      {
@@ -44653,7 +45270,7 @@ index 7bbd559f6..3eb935858 100644
      },
  };
  
-@@ -1901,6 +3164,7 @@ PLACE_SDRAM_BSS Submenu settingsRootMenu{
+@@ -1901,6 +3206,7 @@ PLACE_SDRAM_BSS Submenu settingsRootMenu{
          &gateSelectionMenu,
          &triggerClockMenu,
          &midiMenu,
@@ -44661,7 +45278,7 @@ index 7bbd559f6..3eb935858 100644
          &defaultsSubmenu,
          &padsSubmenu,
          &sampleBrowserPreviewModeMenu,
-@@ -1909,6 +3173,7 @@ PLACE_SDRAM_BSS Submenu settingsRootMenu{
+@@ -1909,6 +3215,7 @@ PLACE_SDRAM_BSS Submenu settingsRootMenu{
          &runtimeFeatureSettingsMenu,
          &batteryLevelMenu,
          &voiceUsageMenu,
@@ -44669,7 +45286,7 @@ index 7bbd559f6..3eb935858 100644
          &firmwareVersionMenu,
      },
  };
-@@ -1925,7 +3190,7 @@ PLACE_SDRAM_DATA MenuItem* paramShortcutsForSounds[][kDisplayHeight] = {
+@@ -1925,7 +3232,7 @@ PLACE_SDRAM_DATA MenuItem* paramShortcutsForSounds[][kDisplayHeight] = {
      {&modulator0Volume,		&modulator0TransposeMenu,	comingSoonMenu,                 comingSoonMenu,                 &modulator0PhaseMenu,	&modulator0FeedbackMenu,	comingSoonMenu,					&sequenceDirectionMenu             },
      {&modulator1Volume,		&modulator1TransposeMenu,	comingSoonMenu,                 comingSoonMenu,                 &modulator1PhaseMenu,	&modulator1FeedbackMenu,	&modulatorDestMenu,				&stutterRateMenu                   },
      {&volumeMenu,			&masterTransposeMenu,		&vibratoMenu,                   &panMenu,                       &synthModeMenu,			&srrMenu,					&bitcrushMenu,					&clippingMenu                      },
@@ -44678,7 +45295,7 @@ index 7bbd559f6..3eb935858 100644
      {&env1ReleaseMenu,		&env1SustainMenu,			&env1DecayMenu,                 &env1AttackMenu,                &lpfMorphMenu,			&lpfModeMenu,				&lpfResMenu,					&lpfFreqMenu                       },
      {&env2ReleaseMenu,		&env2SustainMenu,			&env2DecayMenu,                 &env2AttackMenu,                &hpfMorphMenu,			&hpfModeMenu,				&hpfResMenu,					&hpfFreqMenu                       },
      {&sidechainReleaseMenu,	&sidechainSyncMenu,			&sidechainVolumeShortcutMenu,   &sidechainAttackMenu,           &sidechainShapeMenu,	&sidechainSendMenu,			&bassMenu,						&bassFreqMenu                      },
-@@ -1943,7 +3208,7 @@ PLACE_SDRAM_DATA MenuItem* paramShortcutsForSoundsSecondLayer[][kDisplayHeight]
+@@ -1943,7 +3250,7 @@ PLACE_SDRAM_DATA MenuItem* paramShortcutsForSoundsSecondLayer[][kDisplayHeight]
      {nullptr,	        nullptr,	            nullptr,	        nullptr,	        nullptr,	                nullptr,	nullptr,	nullptr              },
      {nullptr,	        nullptr,	            nullptr,	        nullptr,	        nullptr,	                nullptr,	nullptr,	nullptr              },
      {nullptr,	        nullptr,	            nullptr,	        nullptr,	        nullptr,	                nullptr,	nullptr,	&stutterDirectionMenu},
@@ -44687,7 +45304,7 @@ index 7bbd559f6..3eb935858 100644
      {nullptr,	        &voice::polyphonicVoiceCountMenu, nullptr,  nullptr,	        &unison::stereoSpreadMenu,  &compRatio,	nullptr,	nullptr              },
      {&env3ReleaseMenu,	&env3SustainMenu,	    &env3DecayMenu,	    &env3AttackMenu,	nullptr,	                nullptr,	nullptr,	nullptr              },
      {&env4ReleaseMenu,	&env4SustainMenu,	    &env4DecayMenu,	    &env4AttackMenu,	nullptr,	                nullptr,	nullptr,	nullptr              },
-@@ -1951,10 +3216,32 @@ PLACE_SDRAM_DATA MenuItem* paramShortcutsForSoundsSecondLayer[][kDisplayHeight]
+@@ -1951,10 +3258,32 @@ PLACE_SDRAM_DATA MenuItem* paramShortcutsForSoundsSecondLayer[][kDisplayHeight]
      {nullptr,	        nullptr,	            nullptr,	        nullptr,	        nullptr,					nullptr,	nullptr,	nullptr              },
      {&lfo3RateMenu,	    &lfo3SyncMenu,	        &lfo3TypeMenu,	    nullptr,	        nullptr,	                nullptr,	nullptr,	nullptr              },
      {&lfo4RateMenu,	    &lfo4SyncMenu,	        &lfo4TypeMenu,	    nullptr,	        nullptr,	                nullptr,	nullptr,	nullptr              },
@@ -44721,7 +45338,7 @@ index 7bbd559f6..3eb935858 100644
  PLACE_SDRAM_DATA MenuItem* paramShortcutsForAudioClips[kDisplayWidth][kDisplayHeight] = {
      {nullptr,                 &audioClipReverseMenu,   nullptr,                    &sample0PitchSpeedMenu,       nullptr,             &file0SelectorMenu,  &audioClipInterpolationMenu,&audioClipSampleMarkerEditorMenuEnd},
      {nullptr,                 &audioClipReverseMenu,   nullptr,                    &sample0PitchSpeedMenu,       nullptr,             &file0SelectorMenu,  &audioClipInterpolationMenu,&audioClipSampleMarkerEditorMenuEnd},
-@@ -2000,7 +3287,7 @@ PLACE_SDRAM_DATA MenuItem* paramShortcutsForKitGlobalFX[][kDisplayHeight] = {
+@@ -2000,7 +3329,7 @@ PLACE_SDRAM_DATA MenuItem* paramShortcutsForKitGlobalFX[][kDisplayHeight] = {
      {nullptr,                 nullptr,                 nullptr,                        nullptr,                        nullptr,                     nullptr,                nullptr,                  nullptr                            },
      {nullptr,                 nullptr,                 nullptr,                        nullptr,                        nullptr,                     nullptr,                nullptr,                  nullptr                            },
      {nullptr,                 nullptr,                 nullptr,                        nullptr,                        nullptr,                     nullptr,                nullptr,                  nullptr             				 },
@@ -44730,7 +45347,7 @@ index 7bbd559f6..3eb935858 100644
      {nullptr,              	 nullptr,                 nullptr,                        nullptr,                        nullptr,                     &threshold,             nullptr,                  nullptr                            },
      {nullptr,                 nullptr,                 nullptr,                        nullptr,                        &globalLPFMorphMenu,         &lpfModeMenu,           &globalLPFResMenu,        &globalLPFFreqMenu                 },
      {nullptr,                 nullptr,                 nullptr,                        nullptr,                        &globalHPFMorphMenu,         &hpfModeMenu,           &globalHPFResMenu,        &globalHPFFreqMenu                 },
-@@ -2024,7 +3311,7 @@ PLACE_SDRAM_BSS deluge::vector<HorizontalMenu*> horizontalMenusChainForSound = {
+@@ -2024,7 +3353,7 @@ PLACE_SDRAM_BSS deluge::vector<HorizontalMenu*> horizontalMenusChainForSound = {
  PLACE_SDRAM_BSS deluge::vector<HorizontalMenu*> horizontalMenusChainForKit = {
  	&kitClipMasterMenu,
  	&globalFiltersMenuGroup, &globalEQMenu, &globalModFXMenu,
@@ -54226,7 +54843,7 @@ index 8ba4446a9..b40f41e82 100644
  	NumericLayer* topLayer = nullptr;
  	int8_t nextTransitionDirection = 0;
 diff --git a/src/deluge/hid/hid_sysex.cpp b/src/deluge/hid/hid_sysex.cpp
-index 51a40bfd2..3b90642dd 100644
+index 51a40bfd2..6532e76a7 100644
 --- a/src/deluge/hid/hid_sysex.cpp
 +++ b/src/deluge/hid/hid_sysex.cpp
 @@ -1,15 +1,83 @@
@@ -54313,7 +54930,7 @@ index 51a40bfd2..3b90642dd 100644
  #include <cstring>
  
  MIDICable* midiDisplayCable = nullptr;
-@@ -17,6 +85,6353 @@ int32_t midiDisplayUntil = 0;
+@@ -17,6 +85,6407 @@ int32_t midiDisplayUntil = 0;
  uint8_t* oledDeltaImage = nullptr;
  bool oledDeltaForce = true;
  
@@ -56048,7 +56665,7 @@ index 51a40bfd2..3b90642dd 100644
 +}
 +constexpr int32_t kNumBrophetPanel = 43;
 +
-+/// PANEL body: version, which panel (0 none, 1 BRUNO106, 2 BROPHET, 3 WAVE, 4 to 18 the table built ones), count, then
++/// PANEL body: version, which panel (0 none, 1 BRUNO106, 2 BROPHET, 3 WAVE, 4 to 19 the table built ones), count, then
 +/// each control's position (2 bytes). The drum panels then add the voice (see putDrumPanelExtras) and the kit's rows of
 +/// that engine family.
 +int32_t buildPanel(uint8_t* out) {
@@ -56608,7 +57225,8 @@ index 51a40bfd2..3b90642dd 100644
 +	MOD_TRANSPOSE, ///< An FM modulator's transpose (param: which), -48 to +48
 +	OSC_TYPE,      ///< An oscillator's type (param: which): sine to analog saw can be picked; wavetable, sample shown
 +	SYNC,          ///< Oscillator sync, 0 / 1
-+	LPF_MODE,   ///< As the LPF mode menu: 12 dB, 24 dB, drive, BROPHET, BRUNO106, BROOG, CHIP, SVF band, SVF notch, off
++	LPF_MODE,   ///< As the LPF mode menu: 12 dB, 24 dB, drive, BROPHET, BRUNO106, BROOG, CHIP, BRASH101, SVF band, SVF
++	            ///< notch, off
 +	HPF_MODE,   ///< As the HPF mode menu: SVF band, SVF notch, ladder, off
 +	LFO_TYPE,   ///< An LFO's wave (param: LFO1_ID or LFO2_ID)
 +	MODFX_TYPE, ///< ModFXType
@@ -56665,6 +57283,8 @@ index 51a40bfd2..3b90642dd 100644
 +	// CHIP
 +	CHIP_SETTING, ///< A CHIP osc's own setting (param: osc * 4 + 0 MODEL, 1 MACRO, 2 SPEED, 3 VOL STEPS), as its option
 +	CHIP_OSC2,    ///< Osc 2 a CHIP (1) or a plain square (0)
++	// BRASH101
++	DELAY_TIME, ///< The delay's rate (GLOBAL_DELAY_RATE) turned over: up is a longer time, 0 to 50
 +};
 +struct DrumPanelControl {
 +	DKind kind;
@@ -56688,10 +57308,11 @@ index 51a40bfd2..3b90642dd 100644
 +constexpr int32_t kNumBroogPanel = 40;
 +constexpr int32_t kNumBribersawPanel = 39;
 +constexpr int32_t kNumChipPanel = 39;
++constexpr int32_t kNumBrash101Panel = 37;
 +constexpr int32_t kMaxDrumPanel = 40;
-+/// The last table built panel kind (CHIP). Glass moves and touches for kinds past it are dropped: raise it with
++/// The last table built panel kind (BRASH101). Glass moves and touches for kinds past it are dropped: raise it with
 +/// every new panel kind
-+constexpr uint8_t kLastTablePanel = 18;
++constexpr uint8_t kLastTablePanel = 19;
 +constexpr int32_t kDrumTranspose = 48;
 +using PC = DrumPanelControl;
 +// The row's own settings, at the end of most drum panels
@@ -56935,7 +57556,7 @@ index 51a40bfd2..3b90642dd 100644
 +    {DKind::STANDARD, P::LOCAL_LPF_FREQ},
 +    {DKind::STANDARD, P::LOCAL_LPF_RESONANCE},
 +    {DKind::STANDARD, P::LOCAL_LPF_MORPH},
-+    {DKind::LPF_MODE, 0, 9},
++    {DKind::LPF_MODE, 0, kNumLPFModes},
 +    {DKind::STANDARD, P::LOCAL_HPF_FREQ},
 +    {DKind::STANDARD, P::LOCAL_HPF_RESONANCE},
 +    {DKind::HPF_MODE, 0, 3},
@@ -56997,7 +57618,7 @@ index 51a40bfd2..3b90642dd 100644
 +    {DKind::STANDARD, P::LOCAL_LPF_FREQ},
 +    {DKind::STANDARD, P::LOCAL_LPF_RESONANCE},
 +    {DKind::STANDARD, P::LOCAL_LPF_MORPH},
-+    {DKind::LPF_MODE, 0, 9},
++    {DKind::LPF_MODE, 0, kNumLPFModes},
 +    {DKind::STANDARD, P::LOCAL_HPF_FREQ},
 +    {DKind::STANDARD, P::LOCAL_HPF_RESONANCE},
 +    DELUGE_ENVELOPES(0),
@@ -57132,6 +57753,45 @@ index 51a40bfd2..3b90642dd 100644
 +    {DKind::POLY, 0, 3},                                                              // 37 voice
 +    {DKind::STANDARD, P::LOCAL_LPF_MORPH},                                            // 38 filter mode (CHIP filter)
 +};
++// BRASH101, the SH-101's panel left to right: CONTROLLER, MODULATOR, VCO, SOURCE MIXER, VCF, the two envelopes (the
++// page writes both as the 101's one ENV, or the amp one as GATE), the voice (TRIG), the bender, the Bribe mods and the
++// output. The PWM lever is the page's: it moves the PULSE WIDTH slider between the width (MAN) and the cables from LFO
++// 1 or envelope 2.
++constexpr DrumPanelControl kBrash101Panel[kNumBrash101Panel] = {
++    {DKind::STANDARD, P::GLOBAL_VOLUME_POST_FX},                                  // 0 volume
++    {DKind::UNPATCHED, P::UNPATCHED_PORTAMENTO},                                  // 1 portamento
++    {DKind::MASTER_TRANSPOSE},                                                    // 2 transpose
++    {DKind::STANDARD, P::GLOBAL_LFO_FREQ_1},                                      // 3 LFO rate
++    {DKind::LFO_TYPE, LFO1_ID, 6},                                                // 4 LFO wave
++    {DKind::CABLE, P::LOCAL_PITCH_ADJUST, 0, PatchSource::LFO_GLOBAL_1, 1 << 30}, // 5 VCO mod
++    {DKind::TRANSPOSE, 0},                                                        // 6 range
++    {DKind::SLOT, DC::BRASH_PW},                                                  // 7 pulse width (MAN)
++    {DKind::CABLE, deluge::dsp::drum_synth::kDrumControlParams[DC::BRASH_PW], 0, PatchSource::LFO_GLOBAL_1,
++     1 << 30}, // 8 PWM from LFO
++    {DKind::CABLE, deluge::dsp::drum_synth::kDrumControlParams[DC::BRASH_PW], 0, PatchSource::ENVELOPE_1,
++     1 << 30},                                                                         // 9 PWM from ENV
++    {DKind::SLOT, DC::BRASH_PULSE},                                                    // 10 mixer pulse
++    {DKind::SLOT, DC::BRASH_SAW},                                                      // 11 saw
++    {DKind::SLOT, DC::BRASH_SUB},                                                      // 12 sub
++    {DKind::SLOT, DC::BRASH_NOISE},                                                    // 13 noise
++    {DKind::CHOICE, DP::BRASH_SUB_MODE, 2},                                            // 14 sub osc switch
++    {DKind::STANDARD, P::LOCAL_LPF_FREQ},                                              // 15 VCF freq
++    {DKind::STANDARD, P::LOCAL_LPF_RESONANCE},                                         // 16 res
++    {DKind::CABLE, P::LOCAL_LPF_FREQ, 0, PatchSource::ENVELOPE_1, kBroogEnvMax},       // 17 env
++    {DKind::CABLE, P::LOCAL_LPF_FREQ, 0, PatchSource::LFO_GLOBAL_1, kBroogEnvMax / 2}, // 18 mod
++    {DKind::CABLE, P::LOCAL_LPF_FREQ, 0, PatchSource::NOTE, kBroogKybd},               // 19 kybd
++    DELUGE_ENVELOPES(0),                                                               // 20 to 23 VCA (amp)
++    DELUGE_ENVELOPES(1),                                                               // 24 to 27 ENV
++    {DKind::POLY, 0, 3},                                                               // 28 TRIG: mono / legato
++    {DKind::CABLE, P::LOCAL_LPF_FREQ, 0, PatchSource::X, kBroogEnvMax / 2},            // 29 bender VCF
++    {DKind::SLOT, DC::BRASH_SLOP},                                                     // 30 Bribe mods: slop
++    {DKind::STANDARD, P::LOCAL_LPF_MORPH},                                             // 31 drive
++    {DKind::LPF_MODE, 0, kNumLPFModes},                                                // 32 filter (101 / 106)
++    {DKind::STANDARD, P::GLOBAL_DELAY_FEEDBACK},                                       // 33 delay
++    {DKind::STANDARD, P::GLOBAL_REVERB_AMOUNT},                                        // 34 reverb
++    {DKind::UNPATCHED, P::UNPATCHED_DELAY_FEEDBACK},                                   // 35 delay feedback
++    {DKind::DELAY_TIME},                                                               // 36 delay time
++};
 +/// KEYBOARD CONTROL's switches as tracking (CA-72's KEYBOARD_CONTROL: 1, 2, both), and back
 +constexpr float kBroogKbdShares[4] = {0.f, 0.3276f, 0.6486f, 0.9555f};
 +#undef DELUGE_ENVELOPES
@@ -57178,6 +57838,7 @@ index 51a40bfd2..3b90642dd 100644
 +		       : ds::isXia(engine)      ? 9
 +		       : ds::isRings(engine)    ? 10
 +		       : ds::isBroog(engine)    ? 16
++		       : ds::isBrash101(engine) ? 19
 +		                                : 0;
 +	}
 +	const SynthMode mode = sound->getSynthMode();
@@ -57239,6 +57900,8 @@ index 51a40bfd2..3b90642dd 100644
 +		return kNumBribersawPanel;
 +	case 18:
 +		return kNumChipPanel;
++	case 19:
++		return kNumBrash101Panel;
 +	default:
 +		return 0;
 +	}
@@ -57309,6 +57972,8 @@ index 51a40bfd2..3b90642dd 100644
 +		return kBribersawPanel[id];
 +	case 18:
 +		return kChipPanel[id];
++	case 19:
++		return kBrash101Panel[id];
 +	default:
 +		return kRingmodPanel[id];
 +	}
@@ -57389,6 +58054,9 @@ index 51a40bfd2..3b90642dd 100644
 +			break;
 +		case DKind::STANDARD:
 +			pos = panelFromStandard(patched->getValue(c.param));
++			break;
++		case DKind::DELAY_TIME:
++			pos = kPanelMax - panelFromStandard(patched->getValue(P::GLOBAL_DELAY_RATE));
 +			break;
 +		case DKind::UNPATCHED:
 +			if (c.param == P::UNPATCHED_COMPRESSOR_THRESHOLD) {
@@ -57781,6 +58449,9 @@ index 51a40bfd2..3b90642dd 100644
 +	}
 +	case DKind::STANDARD:
 +		setPatched(modelStack, c.param, standardFromPanel(pos));
++		break;
++	case DKind::DELAY_TIME:
++		setPatched(modelStack, P::GLOBAL_DELAY_RATE, standardFromPanel(kPanelMax - pos));
 +		break;
 +	case DKind::UNPATCHED:
 +		setUnpatched(modelStack, c.param,
@@ -58650,7 +59321,7 @@ index 51a40bfd2..3b90642dd 100644
 +    {{DKind::STANDARD, P::LOCAL_MODULATOR_1_FEEDBACK}, S_FMMOD},
 +    {{DKind::MOD2_DEST, 0, 1}, S_FMMOD},
 +    // 21 LPF, 25 HPF, 29 route
-+    {{DKind::LPF_MODE, 0, 9}, S_LPF},
++    {{DKind::LPF_MODE, 0, kNumLPFModes}, S_LPF},
 +    {{DKind::STANDARD, P::LOCAL_LPF_FREQ}, S_LPF},
 +    {{DKind::STANDARD, P::LOCAL_LPF_RESONANCE}, S_LPF},
 +    {{DKind::STANDARD, P::LOCAL_LPF_MORPH}, S_LPF},
@@ -60667,7 +61338,7 @@ index 51a40bfd2..3b90642dd 100644
  void HIDSysex::sysexReceived(MIDICable& cable, uint8_t* data, int32_t len) {
  	if (len < 3) {
  		return;
-@@ -35,6 +6450,10 @@ void HIDSysex::sysexReceived(MIDICable& cable, uint8_t* data, int32_t len) {
+@@ -35,6 +6504,10 @@ void HIDSysex::sysexReceived(MIDICable& cable, uint8_t* data, int32_t len) {
  		readBlock(cable);
  		break;
  
@@ -60678,7 +61349,7 @@ index 51a40bfd2..3b90642dd 100644
  	default:
  		break;
  	}
-@@ -79,6 +6498,8 @@ void HIDSysex::sendDisplayIfChanged() {
+@@ -79,6 +6552,8 @@ void HIDSysex::sendDisplayIfChanged() {
  	// NB: timer is only used for throttling, under good conditions sending
  	// is driven by the display subsystem only
  	uiTimerManager.unsetTimer(TimerName::SYSEX_DISPLAY);
@@ -60687,7 +61358,7 @@ index 51a40bfd2..3b90642dd 100644
  	if (midiDisplayCable == nullptr || AudioEngine::audioSampleTimer > midiDisplayUntil) {
  		return;
  	}
-@@ -236,3 +6657,512 @@ void HIDSysex::readBlock(MIDICable& cable) {
+@@ -236,3 +6711,514 @@ void HIDSysex::readBlock(MIDICable& cable) {
  	                                     // 		device->sendSysex(reply, packed + 7); //
  	cable.sendSysex(reply, packed + 10); //
  }
@@ -60859,6 +61530,8 @@ index 51a40bfd2..3b90642dd 100644
 +	case DKind::BS_HALF:
 +	case DKind::STANDARD:
 +		return c.param;
++	case DKind::DELAY_TIME:
++		return P::GLOBAL_DELAY_RATE;
 +	case DKind::UNPATCHED:
 +		return P::UNPATCHED_START + c.param;
 +	case DKind::TRANSPOSE:
@@ -66044,10 +66717,10 @@ index 000000000..196facd70
 +} // namespace deluge::preset_kit
 diff --git a/src/deluge/model/instrument/synth_instruments.h b/src/deluge/model/instrument/synth_instruments.h
 new file mode 100644
-index 000000000..9dfac0e34
+index 000000000..074dee860
 --- /dev/null
 +++ b/src/deluge/model/instrument/synth_instruments.h
-@@ -0,0 +1,171 @@
+@@ -0,0 +1,176 @@
 +/*
 + * Copyright © 2026 the Deluge community.
 + *
@@ -66102,12 +66775,14 @@ index 000000000..9dfac0e34
 +	/// CHIP: a subtractive synth on the CHIP osc (the old sound chips). An empty folder gives a blank synth with osc 1
 +	/// a CHIP.
 +	bool chip = false;
++	/// BRASH101 (the SH-101 style voice in SYNTH MODE). As BROPHET: its presets are the way in.
++	bool brash101 = false;
 +};
 +
 +// BROPHET goes after DX7, and BRUNO106 after BROPHET, so the types saved before them (Defaults > Synth instrument) keep
 +// their numbers. DX7 only shows
 +// with its setting on, so it usually comes straight after BRINGS.
-+inline constexpr std::array<SynthInstrument, 13> kSynthInstruments{{
++inline constexpr std::array<SynthInstrument, 14> kSynthInstruments{{
 +    {l10n::String::STRING_FOR_SYNTH_TYPE_SUBT, "SYNTHS/SUBT", SynthMode::SUBTRACTIVE, false, false, false, false,
 +     false},
 +    {l10n::String::STRING_FOR_SYNTH_TYPE_FM, "SYNTHS/FM", SynthMode::FM, false, false, false, false, false},
@@ -66132,6 +66807,9 @@ index 000000000..9dfac0e34
 +    // CHIP: after BRIBERSAW, so the types saved before it keep their numbers
 +    {l10n::String::STRING_FOR_SYNTH_TYPE_CHIP, "SYNTHS/CHIP", SynthMode::SUBTRACTIVE, false, false, false, false, false,
 +     false, false, false, true},
++    // BRASH101: after CHIP, so the types saved before it keep their numbers
++    {l10n::String::STRING_FOR_SYNTH_TYPE_BRASH101, "SYNTHS/BRASH101", SynthMode::SUBTRACTIVE, false, false, false,
++     false, false, false, false, false, false, true},
 +    {l10n::String::STRING_FOR_SYNTH_TYPE_INIT, "SYNTHS", SynthMode::SUBTRACTIVE, false, false, false, false, true},
 +}};
 +
@@ -66372,10 +67050,10 @@ index 47d9c940c..5567acebd 100644
  		// Do Mod FX
  		modFXLFO.tick(numSamples, phaseIncrement);
 diff --git a/src/deluge/model/mod_controllable/filters/filter_config.cpp b/src/deluge/model/mod_controllable/filters/filter_config.cpp
-index 486170691..824efa1d3 100644
+index 486170691..b9aeada06 100644
 --- a/src/deluge/model/mod_controllable/filters/filter_config.cpp
 +++ b/src/deluge/model/mod_controllable/filters/filter_config.cpp
-@@ -8,6 +8,10 @@ namespace deluge::dsp::filter {
+@@ -8,6 +8,11 @@ namespace deluge::dsp::filter {
  EnumStringMap<FilterMode, kNumFilterModes> filterMap({{{FilterMode::TRANSISTOR_12DB, "12dB"},
                                                         {FilterMode::TRANSISTOR_24DB, "24dB"},
                                                         {FilterMode::TRANSISTOR_24DB_DRIVE, "24dBDrive"},
@@ -66383,14 +67061,15 @@ index 486170691..824efa1d3 100644
 +                                                       {FilterMode::BRUNO106, "Bruno106"},
 +                                                       {FilterMode::BROOG, "Broog"},
 +                                                       {FilterMode::CHIP, "Chip"},
++                                                       {FilterMode::BRASH101, "Brash101"},
                                                         {FilterMode::SVF_BAND, "SVF_Band"},
                                                         {FilterMode::SVF_NOTCH, "SVF_Notch"},
                                                         {FilterMode::HPLADDER, "HPLadder"},
 diff --git a/src/deluge/model/mod_controllable/filters/filter_config.h b/src/deluge/model/mod_controllable/filters/filter_config.h
-index 701919156..67a9f6665 100644
+index 701919156..49de0a923 100644
 --- a/src/deluge/model/mod_controllable/filters/filter_config.h
 +++ b/src/deluge/model/mod_controllable/filters/filter_config.h
-@@ -26,13 +26,17 @@ enum class FilterMode {
+@@ -26,13 +26,19 @@ enum class FilterMode {
  	TRANSISTOR_12DB,
  	TRANSISTOR_24DB,
  	TRANSISTOR_24DB_DRIVE, // filter logic relies on ladders being first and contiguous
@@ -66400,6 +67079,8 @@ index 701919156..67a9f6665 100644
 +	BRUNO106, // KR-106's IR3109 filter (see dsp/filter/bruno106.h). Counted with the ladders: its morph is drive
 +	BROOG,    // CA-72's transistor ladder (see dsp/filter/broog.h). Counted with the ladders: its morph is drive
 +	CHIP,     // An old sound chip's multimode filter (see dsp/filter/chip_filter.h). With the ladders; morph = its mode
++	BRASH101, // The IR3109 with the SH-101's resonance loop (BRUNO106's filter, see dsp/filter/bruno106.h). Morph =
++	          // drive
 +	SVF_BAND, // first HPF mode
 +	SVF_NOTCH, // last LPF mode
  	HPLADDER,
@@ -66407,22 +67088,22 @@ index 701919156..67a9f6665 100644
  };
  constexpr int32_t kNumFilterModes = util::to_underlying(FilterMode::OFF) + 1;
 -constexpr FilterMode kLastLadder = FilterMode::TRANSISTOR_24DB_DRIVE;
-+constexpr FilterMode kLastLadder = FilterMode::CHIP;
++constexpr FilterMode kLastLadder = FilterMode::BRASH101;
  constexpr int32_t kNumLPFModes = util::to_underlying(FilterMode::SVF_NOTCH) + 1;
  constexpr FilterMode lastLpfMode = FilterMode::SVF_NOTCH;
  constexpr FilterMode firstHPFMode = FilterMode::SVF_BAND;
-@@ -56,8 +60,8 @@ namespace deluge::dsp::filter {
+@@ -56,8 +62,8 @@ namespace deluge::dsp::filter {
  
  enum class FilterFamily { LP_LADDER, SVF, HP_LADDER, NONE };
  constexpr uint8_t kNumFamilies = 3;
 -enum LpLadderType { LP12, LP24, DRIVE };
 -constexpr uint8_t kNumLadders = 3;
-+enum LpLadderType { LP12, LP24, DRIVE, BROPHET, BRUNO106, BROOG, CHIP };
-+constexpr uint8_t kNumLadders = 7;
++enum LpLadderType { LP12, LP24, DRIVE, BROPHET, BRUNO106, BROOG, CHIP, BRASH101 };
++constexpr uint8_t kNumLadders = 8;
  enum SVFType { BAND, NOTCH };
  constexpr uint8_t kNumSVF = 2;
  enum HPFType { HP12 };
-@@ -102,6 +106,22 @@ public:
+@@ -102,6 +108,26 @@ public:
  			family = FilterFamily::LP_LADDER;
  			type = LpLadderType::DRIVE;
  			break;
@@ -66442,10 +67123,14 @@ index 701919156..67a9f6665 100644
 +			family = FilterFamily::LP_LADDER;
 +			type = LpLadderType::CHIP;
 +			break;
++		case FilterMode::BRASH101:
++			family = FilterFamily::LP_LADDER;
++			type = LpLadderType::BRASH101;
++			break;
  		}
  	}
  
-@@ -113,6 +133,10 @@ public:
+@@ -113,6 +139,10 @@ public:
  
  		switch (family) {
  		case FilterFamily::LP_LADDER:
@@ -66457,7 +67142,7 @@ index 701919156..67a9f6665 100644
  		case FilterFamily::HP_LADDER:
  			return l10n::String::STRING_FOR_FM;
 diff --git a/src/deluge/model/mod_controllable/mod_controllable_audio.cpp b/src/deluge/model/mod_controllable/mod_controllable_audio.cpp
-index fd80ba04f..a4bb689ce 100644
+index fd80ba04f..67ea99bdd 100644
 --- a/src/deluge/model/mod_controllable/mod_controllable_audio.cpp
 +++ b/src/deluge/model/mod_controllable/mod_controllable_audio.cpp
 @@ -65,9 +65,6 @@ ModControllableAudio::ModControllableAudio() {
@@ -66848,7 +67533,7 @@ index fd80ba04f..a4bb689ce 100644
  	}
  }
  
-@@ -1439,6 +1615,14 @@ char const* ModControllableAudio::getLPFModeDisplayName() {
+@@ -1439,6 +1615,16 @@ char const* ModControllableAudio::getLPFModeDisplayName() {
  		return l10n::get(STRING_FOR_24DB_LADDER);
  	case FilterMode::TRANSISTOR_24DB_DRIVE:
  		return l10n::get(STRING_FOR_DRIVE);
@@ -66860,6 +67545,8 @@ index fd80ba04f..a4bb689ce 100644
 +		return l10n::get(STRING_FOR_BROOG_FILTER);
 +	case FilterMode::CHIP:
 +		return l10n::get(STRING_FOR_CHIP_FILTER);
++	case FilterMode::BRASH101:
++		return l10n::get(STRING_FOR_BRASH101_FILTER);
  	case FilterMode::SVF_BAND:
  		return l10n::get(STRING_FOR_SVF_BAND);
  	case FilterMode::SVF_NOTCH:
@@ -73134,10 +73821,10 @@ index 9eca346b7..31f46a097 100644
  	void switchGateOn(int32_t channel, int32_t doInstantlyIfPossible = false);
 diff --git a/src/deluge/processing/sound/drum_synth_params.h b/src/deluge/processing/sound/drum_synth_params.h
 new file mode 100644
-index 000000000..830e7bb92
+index 000000000..5f60c27db
 --- /dev/null
 +++ b/src/deluge/processing/sound/drum_synth_params.h
-@@ -0,0 +1,345 @@
+@@ -0,0 +1,366 @@
 +/*
 + * Copyright © 2026 the Deluge community.
 + *
@@ -73451,6 +74138,27 @@ index 000000000..830e7bb92
 +	}
 +}
 +
++/// What BRASH101 calls the setting on a control slot, or EMPTY_STRING for a slot it doesn't use
++inline deluge::l10n::String brash101KnobName(int32_t slot) {
++	using enum deluge::l10n::String;
++	switch (slot) {
++	case DrumControls::BRASH_PW:
++		return STRING_FOR_BRASH_PW;
++	case DrumControls::BRASH_SUB:
++		return STRING_FOR_BRASH_SUB;
++	case DrumControls::BRASH_NOISE:
++		return STRING_FOR_BRASH_NOISE;
++	case DrumControls::BRASH_SLOP:
++		return STRING_FOR_BRASH_SLOP;
++	case DrumControls::BRASH_PULSE:
++		return STRING_FOR_BRASH_PULSE;
++	case DrumControls::BRASH_SAW:
++		return STRING_FOR_BRASH_SAW;
++	default:
++		return EMPTY_STRING;
++	}
++}
++
 +/// What GIN calls the setting on a control slot
 +inline deluge::l10n::String ginKnobName(int32_t slot) {
 +	using enum deluge::l10n::String;
@@ -73484,7 +74192,7 @@ index 000000000..830e7bb92
 +
 +} // namespace deluge::dsp::drum_synth
 diff --git a/src/deluge/processing/sound/sound.cpp b/src/deluge/processing/sound/sound.cpp
-index 5f4a82450..5c4d550fd 100644
+index 5f4a82450..df21b0bd6 100644
 --- a/src/deluge/processing/sound/sound.cpp
 +++ b/src/deluge/processing/sound/sound.cpp
 @@ -18,9 +18,11 @@
@@ -73689,7 +74397,7 @@ index 5f4a82450..5c4d550fd 100644
  
  	if (song_firmware_version < FirmwareVersion::official({4, 0, 0, "beta"})) {
  
-@@ -325,6 +470,320 @@ void Sound::setupAsBlankSynth(ParamManager* paramManager, bool is_dx) {
+@@ -325,6 +470,328 @@ void Sound::setupAsBlankSynth(ParamManager* paramManager, bool is_dx) {
  	doneReadingFromFile();
  }
  
@@ -73793,6 +74501,10 @@ index 5f4a82450..5c4d550fd 100644
 +		// A synth: vibrato on mod rate / depth, as BROPHET. Oscillator 2's FREQUENCY and the MODULATION wheel on
 +		// Custom 2 / 3.
 +		layout = {-1, -1, DrumControls::BROOG_OSC2_FREQ, DrumControls::BROOG_MOD_AMOUNT};
++		break;
++	case Engine::BRASH101:
++		// A synth: vibrato on mod rate / depth, as BROPHET. Sub and pulse width on Custom 2 / 3, as BRUNO106.
++		layout = {-1, -1, DrumControls::BRASH_SUB, DrumControls::BRASH_PW};
 +		break;
 +	default:
 +		// The Cyc engines: Sweep / Contour, Color / Shape
@@ -73913,6 +74625,10 @@ index 5f4a82450..5c4d550fd 100644
 +		const auto name = deluge::dsp::drum_synth::broogKnobName(slot);
 +		return (name == EMPTY_STRING) ? nullptr : deluge::l10n::get(name);
 +	}
++	if (deluge::dsp::drum_synth::isBrash101(engine)) {
++		const auto name = deluge::dsp::drum_synth::brash101KnobName(slot);
++		return (name == EMPTY_STRING) ? nullptr : deluge::l10n::get(name);
++	}
 +	if (deluge::dsp::drum_synth::isRings(engine)) {
 +		const auto name = deluge::dsp::drum_synth::ringsKnobName(slot);
 +		return (name == EMPTY_STRING) ? nullptr : deluge::l10n::get(name);
@@ -74010,7 +74726,7 @@ index 5f4a82450..5c4d550fd 100644
  ModFXType Sound::getModFXType() {
  	return modFXType_;
  }
-@@ -332,8 +791,18 @@ ModFXType Sound::getModFXType() {
+@@ -332,8 +799,18 @@ ModFXType Sound::getModFXType() {
  // Returns false if not enough ram
  bool Sound::setModFXType(ModFXType newType) {
  
@@ -74030,7 +74746,7 @@ index 5f4a82450..5c4d550fd 100644
  		modfx.setupBuffer();
  		disableGrain();
  	}
-@@ -435,6 +904,9 @@ Error Sound::readTagFromFileOrError(Deserializer& reader, char const* tagName, P
+@@ -435,6 +912,9 @@ Error Sound::readTagFromFileOrError(Deserializer& reader, char const* tagName, P
  		if (synthMode != SynthMode::RINGMOD) { // Compatibility with old XML files
  			synthMode = stringToSynthMode(contents);
  		}
@@ -74040,7 +74756,7 @@ index 5f4a82450..5c4d550fd 100644
  		// Uart::print("synth mode set to: ");
  		// Uart::println(synthMode);
  		reader.exitTag("mode");
-@@ -638,6 +1110,27 @@ Error Sound::readTagFromFileOrError(Deserializer& reader, char const* tagName, P
+@@ -638,6 +1118,27 @@ Error Sound::readTagFromFileOrError(Deserializer& reader, char const* tagName, P
  		reader.exitTag("unison", true);
  	}
  
@@ -74068,7 +74784,7 @@ index 5f4a82450..5c4d550fd 100644
  	else if (!strcmp(tagName, "oscAPitchAdjust")) {
  		ENSURE_PARAM_MANAGER_EXISTS
  		patchedParams->readParam(reader, patchedParamsSummary, params::LOCAL_OSC_A_PITCH_ADJUST, readAutomationUpToPos);
-@@ -1249,6 +1742,39 @@ Error Sound::readTagFromFileOrError(Deserializer& reader, char const* tagName, P
+@@ -1249,6 +1750,39 @@ Error Sound::readTagFromFileOrError(Deserializer& reader, char const* tagName, P
  		reader.exitTag("envelope3", true);
  	}
  
@@ -74108,7 +74824,7 @@ index 5f4a82450..5c4d550fd 100644
  	else if (!strcmp(tagName, "polyphonic")) {
  		polyphonic = stringToPolyphonyMode(reader.readTagOrAttributeValue());
  		reader.exitTag("polyphonic");
-@@ -1280,6 +1806,11 @@ Error Sound::readTagFromFileOrError(Deserializer& reader, char const* tagName, P
+@@ -1280,6 +1814,11 @@ Error Sound::readTagFromFileOrError(Deserializer& reader, char const* tagName, P
  		patchedParams->readParam(reader, patchedParamsSummary, params::LOCAL_FOLD, readAutomationUpToPos);
  		reader.exitTag("waveFold");
  	}
@@ -74120,7 +74836,7 @@ index 5f4a82450..5c4d550fd 100644
  	else if (!strcmp(tagName, "midiOutput")) {
  		reader.match('{');
  		while (*(tagName = reader.readNextTagOrAttributeName())) {
-@@ -1347,6 +1878,13 @@ PatchCableAcceptance Sound::maySourcePatchToParam(PatchSource s, uint8_t p, Para
+@@ -1347,6 +1886,13 @@ PatchCableAcceptance Sound::maySourcePatchToParam(PatchSource s, uint8_t p, Para
  		return PatchCableAcceptance::DISALLOWED; // Can't patch local source to global param
  	}
  
@@ -74134,7 +74850,7 @@ index 5f4a82450..5c4d550fd 100644
  	PatchedParamSet* patchedParams = paramManager->getPatchedParamSet();
  
  	switch (p) {
-@@ -1378,7 +1916,9 @@ PatchCableAcceptance Sound::maySourcePatchToParam(PatchSource s, uint8_t p, Para
+@@ -1378,7 +1924,9 @@ PatchCableAcceptance Sound::maySourcePatchToParam(PatchSource s, uint8_t p, Para
  		                                                                      : PatchCableAcceptance::EDITABLE;
  
  	case params::LOCAL_CARRIER_0_FEEDBACK:
@@ -74145,7 +74861,7 @@ index 5f4a82450..5c4d550fd 100644
  			return PatchCableAcceptance::DISALLOWED;
  		}
  		return (isSourceActiveEver(0, paramManager)
-@@ -1402,7 +1942,9 @@ PatchCableAcceptance Sound::maySourcePatchToParam(PatchSource s, uint8_t p, Para
+@@ -1402,7 +1950,9 @@ PatchCableAcceptance Sound::maySourcePatchToParam(PatchSource s, uint8_t p, Para
  		                                                                      : PatchCableAcceptance::EDITABLE;
  
  	case params::LOCAL_CARRIER_1_FEEDBACK:
@@ -74156,7 +74872,7 @@ index 5f4a82450..5c4d550fd 100644
  			return PatchCableAcceptance::DISALLOWED;
  		}
  		return (isSourceActiveEver(1, paramManager)
-@@ -1514,7 +2056,8 @@ void Sound::noteOn(ModelStackWithThreeMainThings* modelStack, ArpeggiatorBase* a
+@@ -1514,7 +2064,8 @@ void Sound::noteOn(ModelStackWithThreeMainThings* modelStack, ArpeggiatorBase* a
  
  	ModelStackWithSoundFlags* modelStackWithSoundFlags = modelStack->addSoundFlags();
  
@@ -74166,7 +74882,7 @@ index 5f4a82450..5c4d550fd 100644
  	      || (modelStackWithSoundFlags->checkSourceEverActive(1))
  	      || (paramManager->getPatchedParamSet()->params[params::LOCAL_NOISE_VOLUME].containsSomething(-2147483648))))
  	    [[unlikely]] {
-@@ -1609,21 +2152,25 @@ void Sound::noteOnPostArpeggiator(ModelStackWithSoundFlags* modelStack, int32_t
+@@ -1609,21 +2160,25 @@ void Sound::noteOnPostArpeggiator(ModelStackWithSoundFlags* modelStack, int32_t
  
  	auto* paramManager = static_cast<ParamManagerForTimeline*>(modelStack->paramManager);
  
@@ -74196,7 +74912,7 @@ index 5f4a82450..5c4d550fd 100644
  			    || std::ranges::any_of(std::views::iota(0, kNumSources),
  			                           [&](int32_t s) {
  				                           return isSourceActiveCurrently(s, paramManager)
-@@ -1646,7 +2193,17 @@ void Sound::noteOnPostArpeggiator(ModelStackWithSoundFlags* modelStack, int32_t
+@@ -1646,7 +2201,17 @@ void Sound::noteOnPostArpeggiator(ModelStackWithSoundFlags* modelStack, int32_t
  		}
  	}
  
@@ -74215,7 +74931,7 @@ index 5f4a82450..5c4d550fd 100644
  		(*voiceForLegato)->changeNoteCode(modelStack, noteCodePreArp, noteCodePostArp, fromMIDIChannel, mpeValues);
  	}
  	else {
-@@ -1654,6 +2211,11 @@ void Sound::noteOnPostArpeggiator(ModelStackWithSoundFlags* modelStack, int32_t
+@@ -1654,6 +2219,11 @@ void Sound::noteOnPostArpeggiator(ModelStackWithSoundFlags* modelStack, int32_t
  			const ActiveVoice& voice = voiceToReuse != nullptr ? *voiceToReuse : this->acquireVoice();
  			int32_t envelopePositions[kNumEnvelopes];
  
@@ -74227,7 +74943,7 @@ index 5f4a82450..5c4d550fd 100644
  			if (voiceToReuse != nullptr) [[unlikely]] {
  				// The osc phases and stuff will remain
  				for (int32_t e = 0; e < kNumEnvelopes; e++) {
-@@ -1692,6 +2254,8 @@ void Sound::noteOnPostArpeggiator(ModelStackWithSoundFlags* modelStack, int32_t
+@@ -1692,6 +2262,8 @@ void Sound::noteOnPostArpeggiator(ModelStackWithSoundFlags* modelStack, int32_t
  
  	lastNoteCode = noteCodePostArp; // Store for porta. We store that at both note-on and note-off.
  
@@ -74236,7 +74952,7 @@ index 5f4a82450..5c4d550fd 100644
  	// Send midi out for sound drums
  	if (outputMidiChannel != MIDI_CHANNEL_NONE) {
  		int32_t outputNoteCode = noteCodePostArp;
-@@ -1708,9 +2272,9 @@ void Sound::noteOnPostArpeggiator(ModelStackWithSoundFlags* modelStack, int32_t
+@@ -1708,9 +2280,9 @@ void Sound::noteOnPostArpeggiator(ModelStackWithSoundFlags* modelStack, int32_t
  		midiEngine.sendNote(this, true, outputNoteCode, velocity, outputMidiChannel, 0);
  
  		// If the note doesn't have a tail (for ONCE samples for example and if ARP is OFF), we will never get a noteOff
@@ -74248,7 +74964,7 @@ index 5f4a82450..5c4d550fd 100644
  		}
  	}
  }
-@@ -1778,6 +2342,8 @@ void Sound::allNotesOff(ModelStackWithThreeMainThings* modelStack, ArpeggiatorBa
+@@ -1778,6 +2350,8 @@ void Sound::allNotesOff(ModelStackWithThreeMainThings* modelStack, ArpeggiatorBa
  
  // noteCode = ALL_NOTES_OFF (default) means stop *any* voice, regardless of noteCode
  void Sound::noteOffPostArpeggiator(ModelStackWithSoundFlags* modelStack, int32_t noteCode) {
@@ -74257,7 +74973,7 @@ index 5f4a82450..5c4d550fd 100644
  	// Send midi note offs out for specific notes,
  	// but only if the type of sound allows note tails (if not, note off was already sent right after its note on)
  	if (outputMidiChannel != MIDI_CHANNEL_NONE && allowNoteTails(modelStack, true)) {
-@@ -1865,6 +2431,16 @@ void Sound::noteOffPostArpeggiator(ModelStackWithSoundFlags* modelStack, int32_t
+@@ -1865,6 +2439,16 @@ void Sound::noteOffPostArpeggiator(ModelStackWithSoundFlags* modelStack, int32_t
  		midiEngine.sendAllNotesOff(this, outputMidiChannel, kMIDIOutputFilterNoMPE);
  	}
  
@@ -74274,7 +74990,7 @@ index 5f4a82450..5c4d550fd 100644
  	if (voices_.empty()) {
  		return;
  	}
-@@ -1927,6 +2503,11 @@ justSwitchOff:
+@@ -1927,6 +2511,11 @@ justSwitchOff:
  bool Sound::allowNoteTails(ModelStackWithSoundFlags* modelStack, bool disregardSampleLoop) {
  	// Return yes unless all active sources are play-once samples, or envelope 0 has no sustain
  
@@ -74286,7 +75002,7 @@ index 5f4a82450..5c4d550fd 100644
  	// If arp on, then definitely yes
  	ArpeggiatorSettings* arpSettings = getArpSettings((InstrumentClip*)modelStack->getTimelineCounterAllowNull());
  	if ((arpSettings != nullptr) && arpSettings->mode != ArpMode::OFF) {
-@@ -2176,7 +2757,7 @@ void Sound::reassessRenderSkippingStatus(ModelStackWithSoundFlags* modelStack, b
+@@ -2176,7 +2765,7 @@ void Sound::reassessRenderSkippingStatus(ModelStackWithSoundFlags* modelStack, b
  	// A note that couldn't get a voice yet is only ever started from render(), so we must keep rendering while one is
  	// pending - otherwise it'd stay pending forever (issue #2262)
  	bool skippingStatusNow =
@@ -74295,7 +75011,7 @@ index 5f4a82450..5c4d550fd 100644
  	     && ((arpSettings == nullptr) || !getArp()->hasAnyInputNotesActive() || arpSettings->mode == ArpMode::OFF)
  	     && !getArp()->hasPendingNotes(arpSettings));
  
-@@ -2381,9 +2962,38 @@ void Sound::process_postarp_notes(ModelStackWithSoundFlags* modelStackWithSoundF
+@@ -2381,9 +2970,38 @@ void Sound::process_postarp_notes(ModelStackWithSoundFlags* modelStackWithSoundF
  	}
  }
  
@@ -74334,7 +75050,7 @@ index 5f4a82450..5c4d550fd 100644
  
  	if (skippingRendering) {
  		compressor.gainReduction = 0;
-@@ -2392,6 +3002,9 @@ void Sound::render(ModelStackWithThreeMainThings* modelStack, std::span<StereoSa
+@@ -2392,6 +3010,9 @@ void Sound::render(ModelStackWithThreeMainThings* modelStack, std::span<StereoSa
  
  	ParamManagerForTimeline* paramManager = (ParamManagerForTimeline*)modelStack->paramManager;
  
@@ -74344,7 +75060,7 @@ index 5f4a82450..5c4d550fd 100644
  	// Do global LFO
  	if (paramManager->getPatchCableSet()->isSourcePatchedToSomething(PatchSource::LFO_GLOBAL_1)) {
  		const auto patchSourceLFOGlobalUnderlying = util::to_underlying(PatchSource::LFO_GLOBAL_1);
-@@ -2496,18 +3109,31 @@ void Sound::render(ModelStackWithThreeMainThings* modelStack, std::span<StereoSa
+@@ -2496,18 +3117,31 @@ void Sound::render(ModelStackWithThreeMainThings* modelStack, std::span<StereoSa
  
  	// Setup delay
  	Delay::State delayWorkingState{};
@@ -74379,7 +75095,7 @@ index 5f4a82450..5c4d550fd 100644
  
  	// FIXME(@stellar-aria): if we have simulataneous sounds rendering, they'll overwrite
  	// each other in this buffer. It probably should be object or thread-local
-@@ -2517,12 +3143,24 @@ void Sound::render(ModelStackWithThreeMainThings* modelStack, std::span<StereoSa
+@@ -2517,12 +3151,24 @@ void Sound::render(ModelStackWithThreeMainThings* modelStack, std::span<StereoSa
  	std::span sound_mono{sound_memory, output.size()};
  	std::span sound_stereo{(StereoSample*)sound_memory, output.size()};
  
@@ -74407,7 +75123,7 @@ index 5f4a82450..5c4d550fd 100644
  
  		// Setup filters
  		bool thisHasFilters = hasFilters();
-@@ -2538,12 +3176,20 @@ void Sound::render(ModelStackWithThreeMainThings* modelStack, std::span<StereoSa
+@@ -2538,12 +3184,20 @@ void Sound::render(ModelStackWithThreeMainThings* modelStack, std::span<StereoSa
  		    thisHasFilters
  		    && (paramManager->getPatchCableSet()->doesParamHaveSomethingPatchedToIt(params::LOCAL_HPF_FREQ)
  		        || (hpfFreq != std::numeric_limits<q31_t>::min()) || (hpfMorph > std::numeric_limits<q31_t>::min()));
@@ -74428,7 +75144,7 @@ index 5f4a82450..5c4d550fd 100644
  			if (!stillGoing) {
  				this->checkVoiceExists(voice, "E201");
  				this->freeActiveVoice(voice, modelStackWithSoundFlags, false);
-@@ -2605,9 +3251,27 @@ void Sound::render(ModelStackWithThreeMainThings* modelStack, std::span<StereoSa
+@@ -2605,9 +3259,27 @@ void Sound::render(ModelStackWithThreeMainThings* modelStack, std::span<StereoSa
  	int32_t modFXDepth = paramFinalValues[params::GLOBAL_MOD_FX_DEPTH - params::FIRST_GLOBAL];
  	int32_t modFXRate = paramFinalValues[params::GLOBAL_MOD_FX_RATE - params::FIRST_GLOBAL];
  
@@ -74457,7 +75173,7 @@ index 5f4a82450..5c4d550fd 100644
  	processStutter(sound_stereo, paramManager);
  
  	processReverbSendAndVolume(sound_stereo, reverbBuffer, postFXVolume, postReverbVolume, reverbSendAmount, 0, true);
-@@ -2615,7 +3279,7 @@ void Sound::render(ModelStackWithThreeMainThings* modelStack, std::span<StereoSa
+@@ -2615,7 +3287,7 @@ void Sound::render(ModelStackWithThreeMainThings* modelStack, std::span<StereoSa
  	q31_t compThreshold = paramManager->getUnpatchedParamSet()->getValue(params::UNPATCHED_COMPRESSOR_THRESHOLD);
  	compressor.setThreshold(compThreshold);
  	if (compThreshold > 0) {
@@ -74466,7 +75182,7 @@ index 5f4a82450..5c4d550fd 100644
  	}
  	else {
  		compressor.reset();
-@@ -2893,21 +3557,35 @@ const uint8_t patchedParamsWhichShouldBeZeroIfNoKnobAssigned[] = {
+@@ -2893,21 +3565,35 @@ const uint8_t patchedParamsWhichShouldBeZeroIfNoKnobAssigned[] = {
      params::LOCAL_PITCH_ADJUST, params::LOCAL_OSC_A_PITCH_ADJUST, params::LOCAL_OSC_B_PITCH_ADJUST,
      params::LOCAL_MODULATOR_0_PITCH_ADJUST, params::LOCAL_MODULATOR_1_PITCH_ADJUST};
  
@@ -74502,7 +75218,7 @@ index 5f4a82450..5c4d550fd 100644
  		ModelStackWithParamId* modelStackWithParamId =
  		    modelStackWithParamCollection->addParamId(patchedParamsWhichShouldBeZeroIfNoKnobAssigned[i]);
  		ModelStackWithAutoParam* modelStackWithAutoParam = modelStackWithParamId->paramCollection->getAutoParamFromId(
-@@ -2985,6 +3663,15 @@ void Sound::doneReadingFromFile() {
+@@ -2985,6 +3671,15 @@ void Sound::doneReadingFromFile() {
  	for (int32_t m = 0; m < kNumModulators; m++) {
  		recalculateModulatorTransposer(m, nullptr);
  	}
@@ -74518,7 +75234,7 @@ index 5f4a82450..5c4d550fd 100644
  }
  
  // Set cents for master transpose
-@@ -3042,6 +3729,32 @@ void Sound::setupUnisonStereoSpread() {
+@@ -3042,6 +3737,32 @@ void Sound::setupUnisonStereoSpread() {
  	}
  }
  
@@ -74551,7 +75267,7 @@ index 5f4a82450..5c4d550fd 100644
  void Sound::calculateEffectiveVolume() {
  	// volumeNeutralValueForUnison = (float)getParamNeutralValue(params::LOCAL_VOLUME) / sqrt(numUnison);
  	volumeNeutralValueForUnison = (float)134217728 / sqrtf(numUnison);
-@@ -3053,8 +3766,20 @@ void Sound::setSynthMode(SynthMode value, Song* song) {
+@@ -3053,8 +3774,20 @@ void Sound::setSynthMode(SynthMode value, Song* song) {
  	killAllVoices(); // This saves a lot of potential problems, to do with samples playing. E002 was being caused
  
  	SynthMode oldSynthMode = synthMode;
@@ -74572,7 +75288,7 @@ index 5f4a82450..5c4d550fd 100644
  	// Change mod knob functions over. Switching *to* FM...
  	if (synthMode == SynthMode::FM && oldSynthMode != SynthMode::FM) {
  		for (int32_t f = 0; f < kNumModButtons; f++) {
-@@ -3099,6 +3824,181 @@ void Sound::setSynthMode(SynthMode value, Song* song) {
+@@ -3099,6 +3832,181 @@ void Sound::setSynthMode(SynthMode value, Song* song) {
  	setupPatchingForAllParamManagers(song);
  }
  
@@ -74754,7 +75470,7 @@ index 5f4a82450..5c4d550fd 100644
  void Sound::setModulatorTranspose(int32_t m, int32_t value, ModelStackWithSoundFlags* modelStack) {
  	modulatorTranspose[m] = value;
  	recalculateAllVoicePhaseIncrements(modelStack);
-@@ -3212,7 +4112,7 @@ bool Sound::anyNoteIsOn() {
+@@ -3212,7 +4120,7 @@ bool Sound::anyNoteIsOn() {
  		return (getArp()->hasAnyInputNotesActive());
  	}
  
@@ -74763,7 +75479,7 @@ index 5f4a82450..5c4d550fd 100644
  }
  
  bool Sound::hasFilters() {
-@@ -3401,6 +4301,7 @@ Error Sound::readSourceFromFile(Deserializer& reader, int32_t s, ParamManagerFor
+@@ -3401,6 +4309,7 @@ Error Sound::readSourceFromFile(Deserializer& reader, int32_t s, ParamManagerFor
  				return Error::INSUFFICIENT_RAM;
  			}
  			int len = reader.readTagOrAttributeValueHexBytes(patch->params, 156);
@@ -74771,7 +75487,7 @@ index 5f4a82450..5c4d550fd 100644
  			reader.exitTag("dx7patch");
  		}
  		else if (!strcmp(tagName, "dx7randomdetune")) {
-@@ -3411,6 +4312,21 @@ Error Sound::readSourceFromFile(Deserializer& reader, int32_t s, ParamManagerFor
+@@ -3411,6 +4320,21 @@ Error Sound::readSourceFromFile(Deserializer& reader, int32_t s, ParamManagerFor
  			patch->random_detune = reader.readTagOrAttributeValueInt();
  			reader.exitTag("dx7randomdetune");
  		}
@@ -74793,7 +75509,7 @@ index 5f4a82450..5c4d550fd 100644
  		else if (!strcmp(tagName, "dx7enginemode")) {
  			DxPatch* patch = source->ensureDxPatch();
  			if (patch == nullptr) {
-@@ -3433,6 +4349,45 @@ Error Sound::readSourceFromFile(Deserializer& reader, int32_t s, ParamManagerFor
+@@ -3433,6 +4357,45 @@ Error Sound::readSourceFromFile(Deserializer& reader, int32_t s, ParamManagerFor
  			source->timeStretchAmount = reader.readTagOrAttributeValueInt();
  			reader.exitTag("timeStretchAmount");
  		}
@@ -74839,7 +75555,7 @@ index 5f4a82450..5c4d550fd 100644
  		else if (!strcmp(tagName, "linearInterpolation")) {
  			if (reader.readTagOrAttributeValueInt()) {
  				source->sampleControls.interpolationMode = InterpolationMode::LINEAR;
-@@ -3634,6 +4589,33 @@ void Sound::writeSourceToFile(Serializer& writer, int32_t s, char const* tagName
+@@ -3634,6 +4597,33 @@ void Sound::writeSourceToFile(Serializer& writer, int32_t s, char const* tagName
  
  	if (synthMode != SynthMode::FM) {
  		writer.writeAttribute("type", oscTypeToString(source->oscType));
@@ -74873,7 +75589,7 @@ index 5f4a82450..5c4d550fd 100644
  	}
  
  	// If (multi)sample...
-@@ -3643,6 +4625,9 @@ void Sound::writeSourceToFile(Serializer& writer, int32_t s, char const* tagName
+@@ -3643,6 +4633,9 @@ void Sound::writeSourceToFile(Serializer& writer, int32_t s, char const* tagName
  		writer.writeAttribute("reversed", source->sampleControls.reversed);
  		writer.writeAttribute("timeStretchEnable", source->sampleControls.pitchAndSpeedAreIndependent);
  		writer.writeAttribute("timeStretchAmount", source->timeStretchAmount);
@@ -74883,7 +75599,7 @@ index 5f4a82450..5c4d550fd 100644
  		if (source->sampleControls.interpolationMode == InterpolationMode::LINEAR) {
  			writer.writeAttribute("linearInterpolation", 1);
  		}
-@@ -3767,6 +4752,11 @@ void Sound::writeSourceToFile(Serializer& writer, int32_t s, char const* tagName
+@@ -3767,6 +4760,11 @@ void Sound::writeSourceToFile(Serializer& writer, int32_t s, char const* tagName
  			}
  			goto justCloseTag;
  		}
@@ -74895,7 +75611,7 @@ index 5f4a82450..5c4d550fd 100644
  		else {
  justCloseTag:
  			writer.closeTag();
-@@ -3856,6 +4846,18 @@ bool Sound::readParamTagFromFile(Deserializer& reader, char const* tagName, Para
+@@ -3856,6 +4854,18 @@ bool Sound::readParamTagFromFile(Deserializer& reader, char const* tagName, Para
  		patchedParams->readParam(reader, patchedParamsSummary, params::LOCAL_FOLD, readAutomationUpToPos);
  		reader.exitTag("waveFold");
  	}
@@ -74914,7 +75630,7 @@ index 5f4a82450..5c4d550fd 100644
  
  	else if (!strcmp(tagName, "envelope1")) {
  		reader.match('{');
-@@ -4038,9 +5040,20 @@ bool Sound::readParamTagFromFile(Deserializer& reader, char const* tagName, Para
+@@ -4038,9 +5048,20 @@ bool Sound::readParamTagFromFile(Deserializer& reader, char const* tagName, Para
  		reader.exitTag("delayRate");
  	}
  	else if (!strcmp(tagName, "delayFeedback")) {
@@ -74935,7 +75651,7 @@ index 5f4a82450..5c4d550fd 100644
  	else if (!strcmp(tagName, "reverbAmount")) {
  		patchedParams->readParam(reader, patchedParamsSummary, params::GLOBAL_REVERB_AMOUNT, readAutomationUpToPos);
  		reader.exitTag("reverbAmount");
-@@ -4120,6 +5133,11 @@ void Sound::writeParamsToFile(Serializer& writer, ParamManager* paramManager, bo
+@@ -4120,6 +5141,11 @@ void Sound::writeParamsToFile(Serializer& writer, ParamManager* paramManager, bo
  
  	patchedParams->writeParamAsAttribute(writer, "delayRate", params::GLOBAL_DELAY_RATE, writeAutomation);
  	patchedParams->writeParamAsAttribute(writer, "delayFeedback", params::GLOBAL_DELAY_FEEDBACK, writeAutomation);
@@ -74947,7 +75663,7 @@ index 5f4a82450..5c4d550fd 100644
  
  	patchedParams->writeParamAsAttribute(writer, "reverbAmount", params::GLOBAL_REVERB_AMOUNT, writeAutomation);
  
-@@ -4133,6 +5151,10 @@ void Sound::writeParamsToFile(Serializer& writer, ParamManager* paramManager, bo
+@@ -4133,6 +5159,10 @@ void Sound::writeParamsToFile(Serializer& writer, ParamManager* paramManager, bo
  	patchedParams->writeParamAsAttribute(writer, "hpfMorph", params::LOCAL_HPF_MORPH, writeAutomation);
  
  	patchedParams->writeParamAsAttribute(writer, "waveFold", params::LOCAL_FOLD, writeAutomation);
@@ -74958,7 +75674,7 @@ index 5f4a82450..5c4d550fd 100644
  
  	writer.writeOpeningTagEnd();
  
-@@ -4182,6 +5204,16 @@ void Sound::writeToFile(Serializer& writer, bool savingSong, ParamManager* param
+@@ -4182,6 +5212,16 @@ void Sound::writeToFile(Serializer& writer, bool savingSong, ParamManager* param
  	}
  
  	writer.writeAttribute("mode", (char*)synthModeToString(synthMode));
@@ -74975,7 +75691,7 @@ index 5f4a82450..5c4d550fd 100644
  
  	if (transpose != 0) {
  		writer.writeAttribute("transpose", transpose);
-@@ -4255,6 +5287,14 @@ void Sound::writeToFile(Serializer& writer, bool savingSong, ParamManager* param
+@@ -4255,6 +5295,14 @@ void Sound::writeToFile(Serializer& writer, bool savingSong, ParamManager* param
  	writer.writeAttribute("spread", unisonStereoSpread, false);
  	writer.closeTag();
  
@@ -74990,7 +75706,7 @@ index 5f4a82450..5c4d550fd 100644
  	if (paramManager) {
  		writer.writeOpeningTagBeginning("defaultParams", true);
  		Sound::writeParamsToFile(writer, paramManager, false);
-@@ -4441,6 +5481,22 @@ ModelStackWithAutoParam* Sound::getParamFromModEncoder(int32_t whichModEncoder,
+@@ -4441,6 +5489,22 @@ ModelStackWithAutoParam* Sound::getParamFromModEncoder(int32_t whichModEncoder,
  	if (isUIModeActive(UI_MODE_MACRO_SETTING_UP)) {
  		return modelStack->addParam(nullptr, nullptr, 0, nullptr); // "none"
  	}
@@ -75013,7 +75729,7 @@ index 5f4a82450..5c4d550fd 100644
  	return getParamFromModEncoderDeeper(whichModEncoder, modelStack, allowCreation);
  }
  
-@@ -4818,10 +5874,25 @@ bool Sound::renderingVoicesInStereo(ModelStackWithSoundFlags* modelStack) {
+@@ -4818,10 +5882,25 @@ bool Sound::renderingVoicesInStereo(ModelStackWithSoundFlags* modelStack) {
  		return true;
  	}
  
@@ -75039,7 +75755,7 @@ index 5f4a82450..5c4d550fd 100644
  	uint32_t mustExamineSourceInEachVoice = 0;
  
  	// Have a look at what samples, if any, are in each Source
-@@ -4948,6 +6019,9 @@ void Sound::killAllVoices() {
+@@ -4948,6 +6027,9 @@ void Sound::killAllVoices() {
  		voice->setAsUnassigned(nullptr);
  	}
  	voices_.clear();
@@ -77607,10 +78323,10 @@ index 714e25fcf..e4ebd54bb 100644
  In the main menu of the Deluge (accessed by pressing both "SHIFT" + the "SELECT" encoder) there is
 diff --git a/website/src/content/docs/features/drum_synth.mdx b/website/src/content/docs/features/drum_synth.mdx
 new file mode 100644
-index 000000000..63c727996
+index 000000000..add8aada6
 --- /dev/null
 +++ b/website/src/content/docs/features/drum_synth.mdx
-@@ -0,0 +1,632 @@
+@@ -0,0 +1,651 @@
 +---
 +title: Drum Synth
 +---
@@ -77793,6 +78509,7 @@ index 000000000..63c727996
 +| ULTRAKIK | ULTRAKIK, the kick engine (new in v1.21, see [ULTRAKIK](#ultrakik)) |
 +| TRIBE | TRIBE KICK, SNARE, HAT, RIM, TOM, CLAP, CYMBAL, COWBELL: the 808 / 909 machine (see [TRIBE](#tribe)) |
 +| BROOG | BROOG, the three oscillator monosynth (synths, new in v1.52, see [BROOG](#broog)) |
++| BRASH101 | BRASH101, the one oscillator monosynth (synths, new in v1.67, see [BRASH101](#brash101)) |
 +
 +Choose **Sample** to put a kit row back on its sample.
 +
@@ -78193,6 +78910,22 @@ index 000000000..63c727996
 +
 +**CPU.** A CHIP voice costs about 870 ns a sample (BRIBERSAW 970, the stock subtractive 600); 16 notes with the CHIP filter read 81% on the bench song, with no notes lost. MACRO and VOL STEPS add about 1%, the CHIP filter about a fifth.
 +
++## BRASH101
++
++**BRASH101** (new in v1.67) is a one oscillator monosynth after the SH-101. Only what makes that instrument sound as it does is new; everything else is the Deluge's own, laid out to work as the 101's panel does.
++
++- **Source mixer.** One oscillator gives a pulse (its width on Custom 3), a saw, a sub oscillator and white noise, each with its own level. The sub runs off the same phase, so it never drifts: one octave down, two octaves down, or two down as a thin pulse (**SUB MODE**: **-1OC**, **-2OC**, **THIN**). **SLOP** adds a little analog pitch wander. The oscillator keeps running between notes.
++- **BRASH101 filter.** LPF MODE **BRASH101** runs the BRUNO106 four pole filter with the SH-101's resonance loop: only the fed back signal is clipped, harder, and part of it returns to the output. Against BRUNO106 its resonance is gentler at low settings, climbs fast from about 70% and sings over the note from about 83%, where BRUNO106's stays under the note until the very top; with resonance up it keeps less bass. **MORPH** is drive. It works on any synth.
++- **The rest is the Deluge's.** LFO 1 is the MODULATOR, envelope 2 the ENV (cabled to the cutoff), envelope 1 the VCA, the note cabled to the cutoff is KYBD, MONO / LEGATO the trigger, portamento the glide. Picking BRASH101 sets this up: mono, snappy decay, the BRASH101 filter, envelope 2 to the cutoff.
++
++Pick it with **SYNTH MODE > BRASH101**, or **SHIFT + SYNTH > BRASH101** for its 24 presets (BASS, LEAD, PAD, MISC).
++
++**Pad Guides.** Hold SHIFT in a BRASH101 clip: OSC1 holds the pulse level, tune, pulse width and noise; OSC2 the saw; FM MOD 1 the sub level and SUB MODE; FM MOD 2 the slop. They light in synth purple.
++
++**Glass.** The BRASH101 panel lays the instrument out left to right as the SH-101: CONTROLLER, MODULATOR, VCO, SOURCE MIXER, VCF, VCA, ENV, the bender, then the Bribe mods (slop, drive, 101 / 106 filter) and the effects (delay amount, time and feedback, reverb), in grey, red or blue. Its levers set the Deluge settings they stand for: **PWM** moves the pulse width slider between the width (MAN) and how far LFO 1 or envelope 2 sweeps it; **VCA GATE** turns the loudness envelope into a gate and **VCA ENV** makes it follow ENV; **PORTA AUTO** and **TRIG GATE** are legato.
++
++**CPU.** Measured on the Deluge with the bench song: each mono BRASH101 track adds about 4.4% (about 1 µs a voice sample), so 12 tracks of fast 16th lines read 82% with no notes lost; at 16 tracks the Deluge drops a few notes and holds 87%. A mono track stays one voice with overlapping notes. Played poly, 16 held notes read 81%.
++
 +## CPU load
 +
 +**SHIFT + SELECT > CPU load** shows the audio engine's load while you play:
@@ -78237,6 +78970,8 @@ index 000000000..63c727996
 +BROOG (broog.cpp, filter/broog.cpp) is derived from the laws of CA-72 by Idle Foundry Ltd. (GPL-3.0-or-later), its light voice's fitted model of the Minimoog Model D. Not affiliated with or endorsed by Idle Foundry or Moog Music; Minimoog is a trademark of Moog Music.
 +
 +CHIP (oscillators/chip.cpp, filter/chip_filter.cpp) is written for this build from the chips' published behaviour. COMBO's four combined waveforms (oscillators/chip_sid_waves.inc) are the 8580 tables that reSID by Dag Lem sampled from a real chip (GPL-2.0-or-later); the CHIP filter follows reSID's notes on the SID filter without taking its code. No chip ROM is used. Not affiliated with any chip's maker or with the reSID authors.
++
++BRASH101 (brash101.cpp) is original code, GPL-3.0-or-later. Its filter is the BRUNO106 filter (filter/bruno106_core.h, derived from Ultramaster KR-106 by Karl LaRocca, GPL-3.0; its PolyBLEP oscillator too) with the SH-101's resonance loop, worked out from the instrument's service manual with the bk40-home/sh101-vcf derivation read as a reference. Not affiliated with or endorsed by Roland.
 +
 +TRIBE (tribe.cpp, tribe_kits.cpp) is original code, GPL-3.0-or-later, written from published descriptions of the TR-808 and TR-909 circuits. No samples are used. TR-808 and TR-909 are trademarks of Roland; TRIBE is not affiliated with or endorsed by Roland.
 +

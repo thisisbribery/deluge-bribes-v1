@@ -1,6 +1,6 @@
 <a id="readme-top"></a>
 
-# BRIBELUGE: Deluge Bribes FW v1.66.1
+# BRIBELUGE: Deluge Bribes FW v1.67
 
 > **Contributing and beta testing:** anyone is welcome to contribute and beta test. Please send bug reports and feature requests through the [Issues](https://github.com/thisisbribery/deluge-bribes-v1/issues) tab, and code changes through [Pull requests](https://github.com/thisisbribery/deluge-bribes-v1/pulls). Fair warning: I'm not overly responsive, and this won't turn into a wild free-for-all feature set. It's designed to be a contained set of instruments. Open to input though! This repo is for Bribeluge only: to contribute to the Deluge firmware itself, go to the [community firmware](https://github.com/SynthstromAudible/DelugeFirmware) ([delugecommunity.com](https://delugecommunity.com/)).
 
@@ -10,7 +10,7 @@ I build Bribeluge for those who want more wonk, more destruction options, more s
 
 **Built on the community firmware:** Bribeluge is a set of additions. The firmware underneath is the work of Rohan Hill and Synthstrom Audible, who made the Deluge and open sourced its firmware, and of the volunteers who have built the [Deluge Community Firmware](https://delugecommunity.com/) since. Anything Bribeluge does that isn't in the numbered list below is theirs, not mine: see the community firmware's own [feature list](https://github.com/SynthstromAudible/DelugeFirmware/blob/v1.3.0/docs/community_features.md). More in [Design and credit](#design-and-credit).
 
-**Source code (GPL-3.0):** the complete source, with the community firmware's full history and contributors, is at [thisisbribery/DelugeFirmware](https://github.com/thisisbribery/DelugeFirmware), a fork of the community firmware. This release is tag [`bribes-v1.66.1`](https://github.com/thisisbribery/DelugeFirmware/tree/bribes-v1.66.1), the exact commit the bin was built from, and a full source download on the [v1.66.1 release](https://github.com/thisisbribery/deluge-bribes-v1/releases/tag/v1.66.1). See [Source code](#source-code).
+**Source code (GPL-3.0):** the complete source, with the community firmware's full history and contributors, is at [thisisbribery/DelugeFirmware](https://github.com/thisisbribery/DelugeFirmware), a fork of the community firmware. This release is tag [`bribes-v1.67`](https://github.com/thisisbribery/DelugeFirmware/tree/bribes-v1.67), the exact commit the bin was built from, and a full source download on the [v1.67 release](https://github.com/thisisbribery/deluge-bribes-v1/releases/tag/v1.67). See [Source code](#source-code).
 
 What Bribeluge adds:
 
@@ -25,8 +25,8 @@ What Bribeluge adds:
 9. **[303 synth](#9-303-synth):** A TB-303 voice from Open303 with accent and slide from the mono sequencer, three filters (303, LP18, DIRT), an overdrive after them, and Shikaka Piranha: nine more controls after the classic 303 mods, from accent decay and filter FM to a self-oscillating filter. Oversampling 2x or 1x for less CPU.
 10. **[Delay feedback and tone](#10-delay-feedback-and-tone):** Delay amount and feedback on separate controls, plus a DJ filter in the loop, one SHIFT layer down.
 11. **[Affect all](#11-affect-all):** SHIFT + AFFECT ENTIRE takes a snapshot you can wreck and then drop back in time. In any clip (kit, synth, MIDI, CV, audio) it covers that track, and a kit's knobs move all its sound rows at once. In song view it covers the whole song, and every knob moves that control on every track together.
-12. **[Pad Guides](#12-pad-guides):** SHIFT makes a drum synth's setting pads pulse pink (purple on BRINGS, BROPHET, BRUNO106, BROOG, BRIBERSAW, CHIP and the 303, whose Shikaka Piranha pads and BRIBERSAW's stack settings pulse Bribery pink), with the Shortcut Overlay on or off, gold knob buttons flash theirs, shortcut pads blink their gold knob's button, and a held shortcut pad scrolls its name on the 7-segment display.
-13. **[Synth browser](#13-synth-browser):** SHIFT + SYNTH: pick a type (SUBT, FM, WAVE, RING, BRINGS, DX7, BROPHET, BRUNO106, 303, BROOG, BRIBERSAW, CHIP, INIT), then a category, then play through the presets. The audition pads play each type's init synth (or your own patch) the whole way. 99 wavetable, 288 DX7, 37 BRINGS, 536 BROPHET, 212 BRUNO106, 22 BROOG, 32 BRIBERSAW and 32 CHIP presets included.
+12. **[Pad Guides](#12-pad-guides):** SHIFT makes a drum synth's setting pads pulse pink (purple on BRINGS, BROPHET, BRUNO106, BROOG, BRIBERSAW, CHIP, BRASH101 and the 303, whose Shikaka Piranha pads and BRIBERSAW's stack settings pulse Bribery pink), with the Shortcut Overlay on or off, gold knob buttons flash theirs, shortcut pads blink their gold knob's button, and a held shortcut pad scrolls its name on the 7-segment display.
+13. **[Synth browser](#13-synth-browser):** SHIFT + SYNTH: pick a type (SUBT, FM, WAVE, RING, BRINGS, DX7, BROPHET, BRUNO106, 303, BROOG, BRIBERSAW, CHIP, BRASH101, INIT), then a category, then play through the presets. The audition pads play each type's init synth (or your own patch) the whole way. 99 wavetable, 288 DX7, 37 BRINGS, 536 BROPHET, 212 BRUNO106, 22 BROOG, 32 BRIBERSAW and 32 CHIP presets included.
 14. **[Instrument Picker](#14-instrument-picker):** The kit and synth type every new track starts as, on its top preset.
 15. **[Gate out](#15-gate-out):** A kit's bottom four rows fire the four gate outputs. GATE and MIDI out sit at the top of each row's menu.
 16. **[MIDI kits](#16-midi-kits):** SHIFT + MIDI makes an MKIT: sixteen MIDI rows that kit patterns and Autofill can play.
@@ -57,6 +57,7 @@ What Bribeluge adds:
 41. **[BRIBERSAW](#41-bribersaw):** A hypersaw oscillator: up to nine detuned saws in one oscillator, from a gentle chorus to an octave wide wall, squared up by SHAPE and synced by SHIFT, with stereo WIDTH and a sub. About the CPU of a BRUNO106 voice. A BRIBERSAW synth type with 32 trance and rave presets and a Glass panel.
 42. **[Scenes](#42-scenes):** Eight scenes per song, after the Octatrack's. A scene locks whatever you change, on any track, and two scenes sit on a fader: slide it and every locked setting moves between them. AFFECT ENTIRE + SONG turns scene mode on. Hold AFFECT ENTIRE and whatever you change goes into the scene while the track stays as it was. Let go and you are playing the song as normal.
 43. **[CHIP](#43-chip):** A chiptune synth: one oscillator with five families of old sound chips (SID-style combined waves and ring mod, NES-style stepped triangle and noises, 4-bit wavetables, POKEY-style polynomial squares, AY-style buzz), tracker arps and drum macros at a frame rate you set, stepped volume, a CHIP filter mode after the SID's that sweeps low, band, high pass and notch, 32 presets and a Glass panel. Cheaper than a BRIBERSAW voice.
+44. **[BRASH101](#44-brash101):** A one oscillator monosynth after the SH-101: pulse, saw, a sub locked to it (one or two octaves down, or a thin pulse) and noise on a source mixer, into the SH-101's filter voicing, which sings over the note as the resonance comes up. Everything else is the Deluge's own LFO, envelopes and glide, and its Glass panel is laid out as the instrument, levers and all. About 4% of the CPU per track.
 
 **On the web:** [feature overview](https://www.thisisbribery.com/bribeluge/) and this [manual](https://www.thisisbribery.com/bribeluge/manual/) at thisisbribery.com.
 
@@ -70,9 +71,9 @@ Names in **bold capitals** in brackets are what the 7-segment display shows.
 
 **Everything in one zip:** the firmware, every preset below and the steps for putting them on the SD card download together from [thisisbribery.com/bribeluge](https://www.thisisbribery.com/bribeluge/#download). The files here are the same ones, piece by piece.
 
-[`firmware/deluge-bribes-v1.66.1.bin`](firmware/deluge-bribes-v1.66.1.bin)
+[`firmware/deluge-bribes-v1.67.bin`](firmware/deluge-bribes-v1.67.bin)
 
-SHA-256: `48626b7675eeb275234c9502e7531fc2c0e49a9581e8fd340cebafe37fc3eb5e`
+SHA-256: `55350eaac401fa7caeab001107586a5c35ec24a1dc99f83662eb774808fea0c3`
 
 Presets (optional), copied to the same place on the SD card:
 
@@ -85,6 +86,7 @@ Presets (optional), copied to the same place on the SD card:
 - [`presets/SYNTHS/BROOG`](presets/SYNTHS/BROOG) to `SYNTHS/BROOG`: 22 presets in `LEAD`, `BASS`, `PAD` and `MISC`.
 - [`presets/SYNTHS/BRIBERSAW`](presets/SYNTHS/BRIBERSAW) to `SYNTHS/BRIBERSAW`: 32 presets in `LEAD`, `PAD`, `STAB`, `PLUK`, `BASS` and `MISC`.
 - [`presets/SYNTHS/CHIP`](presets/SYNTHS/CHIP) to `SYNTHS/CHIP`: 32 presets in `LEAD`, `BASS`, `ARP`, `DRUM` and `MISC`.
+- [`presets/SYNTHS/BRASH101`](presets/SYNTHS/BRASH101) to `SYNTHS/BRASH101`: 24 presets in `BASS`, `LEAD`, `PAD` and `MISC`.
 - Your own synth presets: [`tools/sort_synth_presets.py`](tools/sort_synth_presets.py) copies them into the synth browser's folders (see [Synth browser](#13-synth-browser)).
 
 **Updating a card from an older Bribeluge:** copy each preset folder over the one on the card. Delete the old presets in `SYNTHS/WAVE` first, as the set has new names, and rename a `SYNTHS/BRIB` folder to `BRINGS`.
@@ -92,6 +94,7 @@ Presets (optional), copied to the same place on the SD card:
 <details>
 <summary>Changelog</summary>
 
+- **v1.67:** BRASH101 presets.
 - **2026-12-13:** LXR kit levels fixed (no new firmware): copy `presets/KITS/LXR` over `KITS/LXR` again.
 - **v1.59:** BRIBERSAW presets.
 - **v1.40:** every Cycles and LXR kit preset has eight rows.
@@ -106,7 +109,7 @@ Presets (optional), copied to the same place on the SD card:
 
 ## Install
 
-1. Copy `deluge-bribes-v1.66.1.bin` to the top level of the Deluge's SD card. Remove any other `.bin` files from the top level.
+1. Copy `deluge-bribes-v1.67.bin` to the top level of the Deluge's SD card. Remove any other `.bin` files from the top level.
 2. Turn the Deluge off.
 3. Hold **SHIFT** and switch the Deluge on. Let go once it starts loading the new firmware.
 
@@ -910,6 +913,7 @@ Bribeluge's own overlay for its kits and synths: the pads where a drum engine or
 - On the synth engines, [BRINGS](#21-bribering-mode), [BROPHET](#24-brophet), [BRUNO106](#26-bruno106) and [BROOG](#34-broog), the pulse is **purple**, and it lights their pads on the OSC1, OSC2, FM MOD 1 and FM MOD 2 columns.
 - On the [303](#9-303-synth) it lights every 303 shortcut pad in **purple**, and the [Shikaka Piranha](#shikaka-piranha) pads in **Bribery pink**.
 - On a synth with a [BRIBERSAW](#41-bribersaw) oscillator it lights the oscillator's DETUNE, SHAPE and SHIFT pads in **purple**, and its SUB, SUB SHAPE, DENSITY and WIDTH pads in **Bribery pink**.
+- On a [BRASH101](#44-brash101) synth it lights, in **purple**, the pulse level, tune, pulse width and noise on OSC1, the saw on OSC2, the sub level and SUB MODE on FM MOD 1 and the slop on FM MOD 2.
 - On a synth with a [CHIP](#43-chip) oscillator it lights, all in **purple**, the oscillator's whole column, its MACRO, SPEED, MODEL and VOL STEPS pads, and the LPF pads (where the CHIP filter is).
 - No pulse with **AFFECT ENTIRE** on in a kit, where SHIFT + pad edits the kit's FX.
 
@@ -974,6 +978,7 @@ Drum synth rows' gold knobs follow the shared pad layout (see [Gold knobs](#gold
 | **Broog** | **BROOG** | `SYNTHS/BROOG` | [BROOG](#34-broog) sounds: 22 presets |
 | **Bribersaw** | **BRIBERSAW** | `SYNTHS/BRIBERSAW` | [BRIBERSAW](#41-bribersaw) sounds: 32 presets |
 | **Chip** | **CHIP** | `SYNTHS/CHIP` | [CHIP](#43-chip) sounds: 32 presets |
+| **Brash101** | **BRASH101** | `SYNTHS/BRASH101` | [BRASH101](#44-brash101) sounds: 24 presets |
 | **Init** | **INIT** | | The stock blank synth |
 
 Every type's folder holds four categories, in this order: **LEAD**, **BASS**, **PAD** and **MISC**. DX7 has six: **LEAD**, **BASS**, **PAD**, **KEYS**, **BELL** and **MISC**. BRIBERSAW has six too: **LEAD**, **PAD**, **STAB**, **PLUK**, **BASS** and **MISC**. CHIP has five: **LEAD**, **BASS**, **ARP**, **DRUM** and **MISC**. BROPHET's follow Pro-53 instead: **BNK1** to **BNK8**, then **BRIB**.
@@ -1631,6 +1636,7 @@ At the bottom of the track and song views: the USB audio mode, whether the compu
 <details>
 <summary>Changelog</summary>
 
+- **v1.67:** the [BRASH101](#44-brash101) panel, laid out as the SH-101 with levers you drag (they click into each position) or tap, and delay amount, time and feedback.
 - **v1.59:** the [BRIBERSAW](#41-bribersaw) panel. BRIBERSAW joins the oscillator picker with a tile of its own (a fan of saws), and the synth picker with a card. The oscillator tiles go by name now, so the ones after it stay right on older firmware without it.
 - **v1.58:** the compressor gets a block of its own on the SIDE page: MODE ([BR-OTT](#40-br-ott)), amount, ratio, attack, release, blend and HPF. *Fixed:* the compressor's threshold knob did nothing in the bottom half of its turn.
 - **v1.57.1:** *Fixed:* using a shortcut button while the Deluge's sample browser was open could freeze the Deluge. Shortcuts now only act where SHIFT + a pad does on the Deluge itself. Arpeggiator menu taps missing on OLED: I couldn't reproduce this on v1.57. If it still happens, please open an issue with your firmware version and whether the Deluge's own screen moves when you tap.
@@ -1856,6 +1862,7 @@ With a kit row or a synth on one of these engines selected, Glass shows its pane
 
 - **BROOG:** see [The BROOG panel](#the-broog-panel).
 - **BRIBERSAW:** see [The BRIBERSAW panel](#the-bribersaw-panel).
+- **BRASH101:** see [The BRASH101 panel](#the-brash101-panel).
 - **BRIBERING:** deep teal, with a resonator drawn in rings that follow **Structure**, **Brightness** and **Damping** and a string struck at **Position**. Model, strings per voice, bow, drive, the four big knobs, tuning, attack and release, filters and sends.
 - **303:** brushed metal, big black knobs and a sprayed-on acid smiley: tuning, a big cutoff, resonance, env mod, decay, accent, the saw to square wave, the level up top, slide, the filter type (303, LP18, DIRT) and its drive, amp decay, delay amount, time and feedback and reverb, and a row for [Shikaka Piranha](#shikaka-piranha).
 - **DX7:** a brown body with a green screen showing the voice's name, which operators are on, the algorithm and feedback. Six operator strips (on, ratio and fine beside a tall level fader), the algorithm and feedback, the LFO, transpose and sends.
@@ -1876,6 +1883,7 @@ Every panel works both ways: drag a knob up or down and the Deluge follows, as i
 <details>
 <summary>Changelog</summary>
 
+- **v1.67:** the BRASH101 panel.
 - **v1.59:** the BRIBERSAW panel.
 - **v1.52:** the BROOG panel.
 - **v1.51:** the 303 panel redrawn, with Shikaka Piranha, delay time and feedback (it showed the delay amount as feedback before).
@@ -2047,7 +2055,7 @@ An audio clip can record or play the computer's audio: **AUDIO SOURCE > USB INPU
 - Bribeluge keeps its USB AUDIO settings in a different place in the Deluge's memory from the community firmware's, so they don't carry over if you go back and forth.
 - Kits are routed as a whole, not row by row.
 - **Windows:** since v1.56 MULTITRACK describes its channels the way Windows 11's built-in driver expects (eight out as 7.1, four in as quad); before, it could fail to load the device in that mode. The Windows side hasn't been confirmed on a Windows machine yet: reports welcome in [Issues](https://github.com/thisisbribery/deluge-bribes-v1/issues).
-- The full details, including sending a track out through an effect on the computer and back, are on the [USB audio page](https://github.com/thisisbribery/DelugeFirmware/blob/bribes-v1.66.1/website/src/content/docs/features/usb_audio.mdx) in the source.
+- The full details, including sending a track out through an effect on the computer and back, are on the [USB audio page](https://github.com/thisisbribery/DelugeFirmware/blob/bribes-v1.67/website/src/content/docs/features/usb_audio.mdx) in the source.
 
 USB audio is the community firmware's, by m-m-adams, merged after v1.3.0 and in Bribeluge ahead of a community release. The multitrack mode is sticknobills' [USB Multitrack Audio 2.0](https://github.com/sticknobills/DelugeFirmware/releases/tag/USB-Multitrack-Audio). See [Design and credit](#design-and-credit).
 
@@ -2282,7 +2290,7 @@ An [affect all](#11-affect-all) snapshot (**SHIFT + AFFECT ENTIRE**) comes first
 
 A chiptune synth. CHIP is one oscillator that plays the voices of the old 8-bit computer and console sound chips, with the tracker tricks that make them chiptune: arps and drum hits played a frame at a time, and volume that moves in steps. It's an oscillator type, so it goes anywhere a saw would, through the Deluge's filters, envelopes, LFOs and FX, and there's a CHIP synth type with 32 presets. Its own filter mode, CHIP, is in every LPF list.
 
-**Jump to:** [Getting it](#getting-it-1) · [The models](#the-models) · [The controls](#the-controls-1) · [The CHIP filter](#the-chip-filter) · [Pads](#pads-1) · [The CHIP panel](#the-chip-panel) · [Good to know](#good-to-know-1)
+**Jump to:** [Getting it](#getting-it-1) · [The models](#the-models) · [The controls](#the-controls-1) · [The CHIP filter](#the-chip-filter) · [Pads](#pads-1) · [The CHIP panel](#the-chip-panel) · [Good to know](#good-to-know-29)
 
 ### Getting it
 
@@ -2336,6 +2344,67 @@ LPF MODE **CHIP**, after BROOG in every LPF list, is a 12 dB filter after the SI
 
 - **CPU:** a CHIP voice costs about 0.87 microseconds a sample on the Deluge, a BRIBERSAW voice 0.97 and a plain saw 0.60. STEP, POLY and noise are cheapest, both oscillators on CHIP about 1.15. MACRO and VOL STEPS add about 1%, the CHIP filter about a fifth. Sixteen CHIP notes through the CHIP filter came to 81% on my bench song, with no notes cut.
 - Songs and presets save it. Older firmware plays a CHIP oscillator as a triangle and the CHIP filter as its default.
+
+[Back to top](#readme-top)
+
+## 44. BRASH101
+
+A one oscillator monosynth after the SH-101. Only what makes that instrument sound as it does is new: its source mixer, with a sub oscillator locked to the main one, and its filter's resonance. The LFO, the envelopes, the glide and the trigger are the Deluge's own, set up and laid out to work as the 101's panel does, so it costs about as much as a plain Deluge voice.
+
+**Jump to:** [Getting it](#getting-it-2) · [The source mixer](#the-source-mixer) · [The BRASH101 filter](#the-brash101-filter) · [The rest of the 101](#the-rest-of-the-101) · [Pads](#pads-2) · [The BRASH101 panel](#the-brash101-panel) · [Good to know](#good-to-know-30)
+
+### Getting it
+
+- **SHIFT + SYNTH**, then **BRASH101**, then **BASS**, **LEAD**, **PAD** or **MISC**, then turn SELECT to play through the 24 presets. See [Synth browser](#13-synth-browser).
+- Or **SYNTH MODE > BRASH101** on any synth. It starts mono, with snappy decay, the BRASH101 filter and envelope 2 cabled to the cutoff.
+
+### The source mixer
+
+One oscillator, four levels, all running off the same phase so nothing drifts apart:
+
+- **PULSE** (**PULS**), its width on **PULSE WIDTH** (**PW**, gold knob Custom 3).
+- **SAW**.
+- **SUB** (gold knob Custom 2), with **SUB MODE** (**SUBM**): **1 oct down** (**-1OC**), **2 oct down** (**-2OC**) or **2 oct thin** (**THIN**), a narrow pulse two octaves down.
+- **NOISE** (**NOIS**): white noise.
+
+**SLOP** adds a little analog pitch wander. The oscillator keeps running between notes, as the 101's does, so every note starts somewhere different.
+
+### The BRASH101 filter
+
+LPF MODE **BRASH101**, after CHIP in every LPF list, is the [BRUNO106](#26-bruno106) four pole filter with the SH-101's resonance loop: only the fed back signal is clipped, harder, and part of it comes back to the output. Next to BRUNO106 its resonance is gentler at low settings, then climbs fast from about 70% and sings over the note from about 83%, where BRUNO106's stays under the note until the very top. With the resonance up it keeps less bass. **MORPH** is its drive. It works on any synth.
+
+### The rest of the 101
+
+| On the SH-101 | On the Deluge |
+|---|---|
+| MODULATOR (rate, wave) | LFO 1 |
+| VCO MOD | LFO 1 cabled to pitch |
+| PWM LFO / MAN / ENV | PULSE WIDTH, or LFO 1 or envelope 2 cabled to it |
+| VCF ENV, MOD, KYBD | envelope 2, LFO 1 and the note cabled to the cutoff |
+| ENV | envelope 2 |
+| VCA ENV / GATE | envelope 1 following envelope 2, or set as a gate |
+| PORTAMENTO, TRIG | portamento, MONO / LEGATO |
+
+Glass sets the cables and envelopes for you; on the Deluge they're the usual patch cables and envelope settings.
+
+### Pads
+
+- Hold **SHIFT**: OSC1 holds the pulse level, tune, pulse width and noise; OSC2 the saw; **FM MOD 1** the sub level and SUB MODE; **FM MOD 2** the slop.
+- [Pad Guides](#12-pad-guides) pulse them **purple**.
+
+### The presets
+
+24 made for this build: acid and rubber basses, sub and gate basses, leads, two pads, zaps and noise. The bass presets play legato, so overlapping notes glide.
+
+### The BRASH101 panel
+
+[Glass](#27-bribeluge-glass) lays BRASH101 out left to right as the SH-101, in grey, red or blue: CONTROLLER, MODULATOR, VCO, SOURCE MIXER, VCF, VCA, ENV with its graph, the bender, then the Bribe mods (slop, drive, a 101 / 106 filter lever) and the effects (delay, time, feedback, reverb). Its levers drag like a slider that clicks into each position, or tap a position's name. They set the Deluge settings they stand for: **PWM** moves the pulse width slider between the width (MAN) and how far LFO 1 or envelope 2 sweeps it; **VCA GATE** turns the loudness envelope into a gate and **VCA ENV** makes it follow ENV; **PORTA** AUTO and **TRIG** GATE are legato; **RANGE** and **TRANSPOSE** move the pitch in octaves.
+
+### Good to know
+
+- **CPU:** measured on the Deluge, each mono BRASH101 track adds about 4% of the CPU (about 1 microsecond a voice sample). Twelve tracks of fast 16th lines read 82% with no notes lost; at sixteen the Deluge drops a few notes and holds 87%. A mono track stays one voice with overlapping notes.
+- Songs and presets save it. Older firmware plays a BRASH101 synth as a plain subtractive and the BRASH101 filter as its default.
+- After the SH-101; not affiliated with or endorsed by Roland.
 
 [Back to top](#readme-top)
 
@@ -2438,6 +2507,9 @@ LPF MODE **CHIP**, after BROOG in every LPF list, is a 12 dB filter after the SI
 | **SHIFT + SYNTH > CHIP** | The CHIP synth type and its presets (CHIP) |
 | **Oscillator > Type > CHIP** | The chiptune oscillator: WAVE on WAVE INDEX, DUTY on PULSE WIDTH, SYNC on FEEDBACK; MACRO, SPEED, MODEL and VOL STEPS in its menu (CHIP) |
 | **LPF MODE > CHIP**, then MORPH | The CHIP filter: low, band, high pass and notch (CHIP) |
+| **SHIFT + SYNTH > BRASH101** | The BRASH101 monosynth and its presets (BRASH101) |
+| **SYNTH MODE > BRASH101** | Pulse, saw, sub and noise levels, PULSE WIDTH, SUB MODE and SLOP in the drum synth menu (BRASH101) |
+| **LPF MODE > BRASH101**, then MORPH | The SH-101's filter voicing, MORPH as drive (BRASH101) |
 | **Compressor > MODE** | **CLAS** the stock compressor, **BOTT** [BR-OTT](#40-br-ott): Threshold is the amount, Ratio the upward lift |
 | **REVERB > MODEL > VOID** | The huge delay-reverb. Its room size becomes its time (VOID reverb) |
 | **STUTTER > MODE** | **CLAS**, **OCTV**, **SHUF** or **DRON**: what holding the stutter knob does (Stutter modes) |
@@ -2461,6 +2533,7 @@ My approach to Bribeluge isn't to stack features on top of the Deluge's existing
 
 Newest first: what changed in each release, why, and what it taught me.
 
+- **v1.67: BRASH101.** A one oscillator monosynth after the SH-101: [BRASH101](#44-brash101) is a source mixer of pulse, saw, a sub locked to it and noise, into LPF MODE **BRASH101**, the BRUNO106 filter with the SH-101's resonance loop, which sings over the note as the resonance comes up. 24 presets, and a Glass panel laid out as the instrument with levers that drag into place, with delay amount, time and feedback. About 4% of the CPU per track. *Why:* the 101 is a bass and acid workhorse, and almost all of it was already in the Deluge: the LFO, the envelopes, glide and mono. Only the sub oscillator and the filter's resonance needed new code; the panel and the presets make the rest feel like a 101. *Learned:* the first build gave the new filter voicing its own copy of the filter loops, and it took 12 KB of the Deluge's fastest memory. A single number in the filter's settings does the same job for under 4 KB, with BRUNO106 unchanged bit for bit. And switches you can only tap feel broken on a touch screen: they have to slide.
 - **LXR kits, levels fixed (presets update, 2026-12-13, firmware still v1.66.1).** Every [LXR kit](#6-drum-synth) row can now be heard: re-copy [`presets/KITS/LXR`](presets/KITS/LXR) to `KITS/LXR` on the card. Hats and cymbals in many kits were near silent and some rows sat 20 to 30 dB under the kick; now every row is between 15 dB under its kit's kick and the kick. Only row volumes and high pass cutoffs change. Songs you already saved keep their old values, so load the kits fresh. Thanks to thejesiah on Reddit for the report. *Why:* a kit where you can't hear the hats looks broken, and turning the row up didn't bring them back. *Learned:* the converter that made the kits from LXR-02 files guessed two of the Deluge's curves and got both wrong. The Deluge squares its volume setting, so every level gap in a source kit doubled. And its high pass filter shuts completely from 40 up, where the converter thought 50 was 20 kHz, so hats meant to be filtered at 5 to 9 kHz were set to 42 to 45: shut. I measured the real filter by running the firmware's own code on the Mac. A preset kit now gets every row rendered and checked before it ships.
 - **v1.66.1: CHIP's Glass panel works.** Turning a knob on the [CHIP](#43-chip) panel in Glass (Hollow Tracker) now changes the sound and stays put. In v1.66 the panel showed the move, but the Deluge ignored it, so the knob jumped back about two seconds later; touching a control didn't light its gold knob pair either. Thanks to bushradio for the report. *Why:* a panel you can't turn is just a picture. *Learned:* the Deluge only accepted Glass moves for panels up to the one before CHIP. Each new panel has to be let through, and that was missed for CHIP, so the firmware now refuses to build if a new panel isn't.
 - **v1.66: CHIP.** A chiptune synth: [CHIP](#43-chip) is one oscillator with five families of old sound chips (SID-style, NES-style, 4-bit wavetable, POKEY-style and AY-style), frame-rate arps and drum macros at a SPEED from 6 to 400 Hz, VOL STEPS, a CHIP synth type with 32 presets, a Glass panel, and the CHIP filter: a 12 dB mode after the SID's that MORPH sweeps through low, band, high pass and notch. *Why:* a few people asked for a SID oscillator, and once I looked at what the old chips did between them it was clear a single oscillator could cover the lot without becoming a whole new engine. *What it taught me:* the first test bin's SPEED had four choices from 25 to 100 Hz, and every one of them was already fast enough to blur an arp into a chord, so turning it sounded like nothing happened. A rate control has to reach down to where you can count it. And the first bin used the stock filter: a chip synth without the chip's filter just sounds like a thin subtractive.
@@ -2608,6 +2681,7 @@ The additions described here were designed by [thisisbribery](https://github.com
 - **Delay feedback and tone** are small changes to the Deluge's own delay: each echo is scaled twice, once for what you hear and once for what goes back into the delay, and passes through a one-pole DJ filter on its way out of the delay line.
 - **The Cycles presets** are my own Model:Cycles kits, made on my own machine and converted for the Cyc engines.
 - **The LXR presets** are sixteen kits by **Hrtl**, released free by Erica Synths for the LXR-02 ([Fresh kits and patterns for the LXR-02 from Hrtl!](https://www.ericasynths.lv/news/fresh-kits-and-patterns-lxr-02-hrtl/), [Hrtl on SoundCloud](https://soundcloud.com/hrtl)), ten kits by **EntropiaLabs** from [ELABS RLX](https://github.com/mcamaradev/ELABS-RLX-02-LXR02-CLONE-VST) (GPL-3.0), both converted for the drum synth, and sixteen kits made for this build. Credit for those sounds goes to Hrtl and EntropiaLabs.
+- **BRASH101** is original code for this build. Its oscillator and filter are built on BRUNO106's (from Karl LaRocca's [Ultramaster KR-106](https://github.com/kayrockscreenprinting/ultramaster_kr106), GPL-3.0), with the SH-101's resonance loop worked out from its service manual, and [bk40-home/sh101-vcf](https://github.com/bk40-home/sh101-vcf) read as a reference for it. The SH-101's sub modes and mixer come from its service manual; [joebritt/SH101_Disassembled](https://github.com/joebritt/SH101_Disassembled), [simozzer/Mz101](https://github.com/simozzer/Mz101) and [charCulbert/picoh-101](https://github.com/charCulbert/picoh-101) were read for facts only. No code from them is used.
 - **CHIP** is original code for this build, from the chips' published behaviour. COMBO's four combined waveforms are the 8580 tables that [reSID](https://github.com/libsidplayfp/resid) by Dag Lem sampled from a real chip (GPL-2.0-or-later), and the CHIP filter follows reSID's notes on the SID filter without taking its code. No chip ROM is used. The presets and Glass panel were made for this build.
 - **BRIBERSAW** is original code for this build: band limited saws (differentiated parabolic waves), after the supersaw of Roland's JP-8000, the Hypersaw of the Access Virus and the Ripsaw and Chainsaw of Acid Rain Technology. No code or data from any of them is used.
 - **BR-OTT** is an original design for this build, after the classic over-the-top three band smash that squeezes down and lifts up at once: written fresh, and tuned by ear on a Deluge.
