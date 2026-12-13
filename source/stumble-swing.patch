@@ -63818,6 +63818,74 @@ index 000000000..e5646d53b
 +};
 +
 +} // namespace deluge::memory
+diff --git a/src/deluge/memory/make_after_render.h b/src/deluge/memory/make_after_render.h
+new file mode 100644
+index 000000000..aa83b034c
+--- /dev/null
++++ b/src/deluge/memory/make_after_render.h
+@@ -0,0 +1,62 @@
++/*
++ * Copyright © 2026 thisisbribery
++ *
++ * This file is part of The Synthstrom Audible Deluge Firmware.
++ *
++ * The Synthstrom Audible Deluge Firmware is free software: you can redistribute it and/or modify it under the
++ * terms of the GNU General Public License as published by the Free Software Foundation,
++ * either version 3 of the License, or (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY;
++ * without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
++ * See the GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License along with this program.
++ * If not, see <https://www.gnu.org/licenses/>.
++ */
++
++#pragma once
++
++#include <array>
++#include <cstddef>
++
++namespace deluge::memory {
++
++/// State the audio render wants but mustn't allocate there (the allocator can take long enough to cost the buffer).
++/// The render asks with requestMakeAfterRender() and goes without it for this buffer; the audio engine calls
++/// makeRequestedAfterRender() straight after the render, before anything else runs, so the owner is still there.
++using MakeAfterRenderFn = void (*)(void* owner);
++
++namespace make_after_render_detail {
++struct Request {
++	void* owner;
++	MakeAfterRenderFn make;
++};
++inline std::array<Request, 16> requests{};
++inline size_t count = 0;
++} // namespace make_after_render_detail
++
++/// From the render: make this owner's state once this render is done. Asking twice in one render is one request. A
++/// full list drops it: the owner asks again in the next render.
++inline void requestMakeAfterRender(void* owner, MakeAfterRenderFn make) {
++	using namespace make_after_render_detail;
++	for (size_t i = 0; i < count; i++) {
++		if (requests[i].owner == owner && requests[i].make == make) {
++			return;
++		}
++	}
++	if (count < requests.size()) {
++		requests[count++] = {owner, make};
++	}
++}
++
++/// From the audio engine, straight after the render: make everything the render asked for
++inline void makeRequestedAfterRender() {
++	using namespace make_after_render_detail;
++	for (size_t i = 0; i < count; i++) {
++		requests[i].make(requests[i].owner);
++	}
++	count = 0;
++}
++
++} // namespace deluge::memory
 diff --git a/src/deluge/memory/object_pool.h b/src/deluge/memory/object_pool.h
 index a3eb6d175..81487ffc4 100644
 --- a/src/deluge/memory/object_pool.h
@@ -73643,7 +73711,7 @@ index 7da62587f..6b2083e8e 100644
  			}
  		}
 diff --git a/src/deluge/processing/engines/audio_engine.cpp b/src/deluge/processing/engines/audio_engine.cpp
-index 818e72233..be31c71e9 100644
+index 818e72233..ad7762134 100644
 --- a/src/deluge/processing/engines/audio_engine.cpp
 +++ b/src/deluge/processing/engines/audio_engine.cpp
 @@ -20,6 +20,7 @@
@@ -73654,15 +73722,16 @@ index 818e72233..be31c71e9 100644
  #include "dsp/reverb/reverb.hpp"
  #include "dsp/timestretch/time_stretcher.h"
  #include "extern.h"
-@@ -39,6 +40,7 @@
+@@ -39,6 +40,8 @@
  #include "io/midi/midi_engine.h"
  #include "io/midi/midi_queue.h"
  #include "memory/general_memory_allocator.h"
++#include "memory/make_after_render.h"
 +#include "model/drum/drum_gates.h"
  #include "model/instrument/kit.h"
  #include "model/mod_controllable/mod_controllable_audio.h"
  #include "model/sample/sample_recorder.h"
-@@ -48,6 +50,7 @@
+@@ -48,6 +51,7 @@
  #include "modulation/envelope.h"
  #include "modulation/patch/patch_cable_set.h"
  #include "processing/audio_output.h"
@@ -73670,7 +73739,7 @@ index 818e72233..be31c71e9 100644
  #include "processing/engines/cv_engine.h"
  #include "processing/live/live_input_buffer.h"
  #include "processing/metronome/metronome.h"
-@@ -64,6 +67,7 @@
+@@ -64,6 +68,7 @@
  #include "util/functions.h"
  #include "util/misc.h"
  #include <algorithm>
@@ -73678,7 +73747,7 @@ index 818e72233..be31c71e9 100644
  #include <array>
  #include <bits/ranges_algo.h>
  #include <cstdint>
-@@ -119,15 +123,126 @@ int16_t zeroMPEValues[kNumExpressionDimensions] = {0, 0, 0};
+@@ -119,15 +124,126 @@ int16_t zeroMPEValues[kNumExpressionDimensions] = {0, 0, 0};
  
  namespace AudioEngine {
  
@@ -73810,7 +73879,7 @@ index 818e72233..be31c71e9 100644
  // 7 can overwhelm SD bandwidth if we schedule the loads badly. It could be improved by starting future loads
  // earlier for now we provide an outlet in culling a single voice if we're under MIN_VOICES and still getting close
  // to the limit
-@@ -157,8 +272,10 @@ int32_t timeLastPopup{0};
+@@ -157,8 +273,10 @@ int32_t timeLastPopup{0};
  SoundDrum* sampleForPreview;
  ParamManagerForTimeline* paramManagerForSamplePreview;
  
@@ -73823,7 +73892,7 @@ index 818e72233..be31c71e9 100644
  
  SampleRecorder* firstRecorder = nullptr;
  
-@@ -166,6 +283,8 @@ SampleRecorder* firstRecorder = nullptr;
+@@ -166,6 +284,8 @@ SampleRecorder* firstRecorder = nullptr;
  int32_t cpuDireness = 0;
  uint32_t timeDirenessChanged;
  uint32_t timeThereWasLastSomeReverb = 0x8FFFFFFF;
@@ -73832,7 +73901,7 @@ index 818e72233..be31c71e9 100644
  int32_t numSamplesLastTime = 0;
  uint32_t nextVoiceState = 1;
  bool renderInStereo = true;
-@@ -173,6 +292,7 @@ bool bypassCulling = false;
+@@ -173,6 +293,7 @@ bool bypassCulling = false;
  bool audioRoutineLocked = false;
  uint32_t audioSampleTimer = 0;
  bool inputMonitoringWarmedUp = false;
@@ -73840,7 +73909,7 @@ index 818e72233..be31c71e9 100644
  // ~500ms after power-on for the codec ADC to settle before we start monitoring its input (see inputMonitoringWarmedUp),
  // then ~50ms to fade it in so monitoring doesn't switch on with a click.
  constexpr uint32_t kInputMonitoringWarmupSamples = kSampleRate / 2;
-@@ -194,6 +314,8 @@ uint16_t lastRoutineTime;
+@@ -194,6 +315,8 @@ uint16_t lastRoutineTime;
  
  alignas(CACHE_LINE_SIZE) std::array<StereoSample, SSI_TX_BUFFER_NUM_SAMPLES> renderingMemory;
  alignas(CACHE_LINE_SIZE) std::array<int32_t, 2 * SSI_TX_BUFFER_NUM_SAMPLES> reverbMemory;
@@ -73849,7 +73918,7 @@ index 818e72233..be31c71e9 100644
  
  StereoSample* renderingBufferOutputPos = renderingMemory.begin();
  StereoSample* renderingBufferOutputEnd = renderingMemory.begin();
-@@ -285,8 +407,10 @@ int32_t numAudioLogItems = 0;
+@@ -285,8 +408,10 @@ int32_t numAudioLogItems = 0;
  /// same render. Will stop an audio clip if there are no voices to kill
  void killOneVoice(size_t num_samples) {
  	logAction("kill");
@@ -73861,7 +73930,7 @@ index 818e72233..be31c71e9 100644
  	                              | std::views::transform(&Sound::getLowestPriorityVoice);
  	auto it = std::ranges::max_element(lowest_priority_voices, [](const auto& a, const auto& b) {
  		return a->getPriorityRating() < b->getPriorityRating();
-@@ -473,6 +597,7 @@ void cullVoices(size_t numSamples, int32_t numAudio, int32_t numVoice) {
+@@ -473,6 +598,7 @@ void cullVoices(size_t numSamples, int32_t numAudio, int32_t numVoice) {
  			}
  			// soft cull
  			forceReleaseOneVoice(numSamples);
@@ -73869,7 +73938,7 @@ index 818e72233..be31c71e9 100644
  
  #if ALPHA_OR_BETA_VERSION
  			logAction("hard cull");
-@@ -481,11 +606,14 @@ void cullVoices(size_t numSamples, int32_t numAudio, int32_t numVoice) {
+@@ -481,11 +607,14 @@ void cullVoices(size_t numSamples, int32_t numAudio, int32_t numVoice) {
  			culled = true;
  		}
  
@@ -73887,7 +73956,7 @@ index 818e72233..be31c71e9 100644
  				if (numRoutines > 0) {
  					culled = true;
  					D_PRINTLN("culling in second routine");
-@@ -498,6 +626,7 @@ void cullVoices(size_t numSamples, int32_t numAudio, int32_t numVoice) {
+@@ -498,6 +627,7 @@ void cullVoices(size_t numSamples, int32_t numAudio, int32_t numVoice) {
  		if (num_samples_over_limit >= 40) {
  			D_PRINTLN("under min voices but culling anyway");
  			terminateOneVoice(numSamples);
@@ -73895,7 +73964,7 @@ index 818e72233..be31c71e9 100644
  			culled = true;
  		}
  	}
-@@ -513,22 +642,95 @@ void cullVoices(size_t numSamples, int32_t numAudio, int32_t numVoice) {
+@@ -513,22 +643,95 @@ void cullVoices(size_t numSamples, int32_t numAudio, int32_t numVoice) {
  
  // not in header (private to audio engine)
  /// set the direness level and cull any voices
@@ -73922,7 +73991,8 @@ index 818e72233..be31c71e9 100644
 +		}
 +	}
 +	numSamples = std::min(numSamples, maxAdjustedNumSamples);
-+
+ 
+-		int32_t newDireness = std::min<int32_t>(numSamples - (direnessThreshold - 1), 14);
 +	// But not so many that the render (and a song tick before it) would use up what's still queued for the codec -
 +	// when the CPU's busy, doubling can make a render take longer than the backlog it's catching up on. Never fewer
 +	// than there's space for, though
@@ -73934,7 +74004,7 @@ index 818e72233..be31c71e9 100644
 +			numSamples = std::max(spaceInBuffer, (size_t)std::max(sizeAllowed, 0.f));
 +		}
 +	}
-+
+ 
 +	// Want to round to be doing a multiple of 4 samples so the NEON functions can be utilized most efficiently.
 +	// Note - this can take numSamples up as high as SSI_TX_BUFFER_NUM_SAMPLES (currently 128).
 +	if (numSamples >= 3) {
@@ -73942,8 +74012,7 @@ index 818e72233..be31c71e9 100644
 +	}
 +	return numSamples;
 +}
- 
--		int32_t newDireness = std::min<int32_t>(numSamples - (direnessThreshold - 1), 14);
++
 +// not in header (private to audio engine)
 +/// set the direness level and cull any voices - before increasing the number of samples
 +inline void setDireness(size_t numSamples, int32_t timeTilNextTick) {
@@ -73973,7 +74042,7 @@ index 818e72233..be31c71e9 100644
 +	int32_t direnessLevel = std::max<int32_t>(numSamplesLimit + kCullMargin - keepUpMargin, 0);
 +	bool afterTick = rendersSinceSongTick <= kTickRecoveryRenders;
 +	numSamples = std::max<int32_t>(numSamplesLimit + kCullMargin - margin, 0);
- 
++
 +	// don't smooth this - used for other decisions as well
 +	if (direnessLevel >= direnessThreshold && !afterTick) {
 +		int32_t newDireness = std::min<int32_t>(direnessLevel - (direnessThreshold - 1), 14);
@@ -74000,7 +74069,7 @@ index 818e72233..be31c71e9 100644
  		auto numAudio = currentSong ? currentSong->countAudioVoices() : 0;
  		auto numVoice = getNumVoices();
  		if (!bypassCulling) {
-@@ -543,20 +745,6 @@ inline void setDireness(size_t numSamples) { // Consider direness and culling -
+@@ -543,20 +746,6 @@ inline void setDireness(size_t numSamples) { // Consider direness and culling -
  			}
  		}
  	}
@@ -74021,7 +74090,7 @@ index 818e72233..be31c71e9 100644
  }
  
  // MIDI / gate output scheduling. Gates changed while finalizing the render window are captured along with their sample
-@@ -723,6 +911,7 @@ void renderSongFX(size_t numSamples);
+@@ -723,6 +912,7 @@ void renderSongFX(size_t numSamples);
  void renderSamplePreview(size_t numSamples);
  void renderReverb(size_t numSamples);
  void tickSongFinalizeWindows(size_t& numSamples);
@@ -74029,7 +74098,7 @@ index 818e72233..be31c71e9 100644
  void flushMIDIGateBuffers();
  void renderAudio(size_t numSamples);
  void renderAudioForStemExport(size_t numSamples);
-@@ -765,34 +954,40 @@ bool calledFromScheduler = false;
+@@ -765,34 +955,43 @@ bool calledFromScheduler = false;
  	windowSamplesBeforeLappingPlayHead = numSamples;
  	setMIDIDueAtWindowOffset(0);
  
@@ -74084,10 +74153,13 @@ index 818e72233..be31c71e9 100644
 +		cpu_meter::rendersToTimeVoices--;
 +		cpu_meter::notePeak(renderEndTicks - renderStartTicks, numSamples);
 +	}
++	// State the render asked for but couldn't allocate in it (BRUNO106's HPF): made now, before anything can delete
++	// its owner, and outside the render's timing
++	deluge::memory::makeRequestedAfterRender();
  
  	scheduleMidiGateOutISR(numSamples);
  
-@@ -827,6 +1022,19 @@ q31_t getInputMonitoringGain(uint32_t offset) {
+@@ -827,6 +1026,19 @@ q31_t getInputMonitoringGain(uint32_t offset) {
  	                          / kInputMonitoringFadeInSamples);
  }
  
@@ -74107,7 +74179,7 @@ index 818e72233..be31c71e9 100644
  void renderAudio(size_t numSamples) {
  	std::span renderingBuffer{renderingMemory.data(), numSamples};
  	std::span reverbBuffer{reverbMemory.data(), numSamples};
-@@ -840,19 +1048,30 @@ void renderAudio(size_t numSamples) {
+@@ -840,19 +1052,30 @@ void renderAudio(size_t numSamples) {
  	}
  
  	numHopsEndedThisRoutineCall = 0;
@@ -74145,7 +74217,7 @@ index 818e72233..be31c71e9 100644
  
  	approxRMSLevel = envelopeFollower.calcApproxRMS(renderingBuffer);
  
-@@ -875,6 +1094,8 @@ void renderAudioForStemExport(size_t numSamples) {
+@@ -875,6 +1098,8 @@ void renderAudioForStemExport(size_t numSamples) {
  	}
  
  	numHopsEndedThisRoutineCall = 0;
@@ -74154,7 +74226,7 @@ index 818e72233..be31c71e9 100644
  
  	// Render audio for song
  	if (currentSong != nullptr) {
-@@ -923,27 +1144,41 @@ void flushMIDIGateBuffers() {
+@@ -923,27 +1148,41 @@ void flushMIDIGateBuffers() {
  	}
  }
  
@@ -74206,7 +74278,7 @@ index 818e72233..be31c71e9 100644
  
  		// If tick occurs right now at the start of this window - which is fairly likely, cos we would have cut the
  		// previous window short if it had such a tick during it...
-@@ -1010,6 +1245,36 @@ startAgain:
+@@ -1010,6 +1249,36 @@ startAgain:
  void feedReverbBackdoorForGrain(int index, q31_t value) {
  	reverbMemory[index] += value;
  }
@@ -74243,7 +74315,7 @@ index 818e72233..be31c71e9 100644
  void renderReverb(size_t numSamples) {
  	std::span renderingBuffer{renderingMemory.data(), numSamples};
  	std::span reverbBuffer{reverbMemory.data(), numSamples};
-@@ -1032,33 +1297,51 @@ void renderReverb(size_t numSamples) {
+@@ -1032,33 +1301,51 @@ void renderReverb(size_t numSamples) {
  	int32_t reverbAmplitudeL;
  	int32_t reverbAmplitudeR;
  
@@ -74316,7 +74388,7 @@ index 818e72233..be31c71e9 100644
  }
  void renderSamplePreview(size_t numSamples) { // Previewing sample
  	std::span renderingBuffer{renderingMemory.data(), numSamples};
-@@ -1086,12 +1369,13 @@ void renderSongFX(size_t numSamples) { // LPF and stutter for song (must happen
+@@ -1086,12 +1373,13 @@ void renderSongFX(size_t numSamples) { // LPF and stutter for song (must happen
  	if (currentSong) {
  		currentSong->globalEffectable.setupFilterSetConfig(&masterVolumeAdjustmentL, &currentSong->paramManager);
  		currentSong->globalEffectable.processFilters(renderingBuffer);
@@ -74333,7 +74405,7 @@ index 818e72233..be31c71e9 100644
  
  		// And we do panning for song here too - must be post reverb, and we had to do a volume adjustment below
  		// anyway
-@@ -1118,14 +1402,27 @@ void renderSongFX(size_t numSamples) { // LPF and stutter for song (must happen
+@@ -1118,14 +1406,27 @@ void renderSongFX(size_t numSamples) { // LPF and stutter for song (must happen
  		// there used to be a static subtraction of 2 nepers (natural log based dB), this is the multiplicative
  		// equivalent
  		currentSong->globalEffectable.compressor.render(renderingBuffer, masterVolumeAdjustmentL >> 1,
@@ -74362,7 +74434,7 @@ index 818e72233..be31c71e9 100644
  	if (audioRecorder.recordingSource == AudioInputChannel::STEREO
  	    || audioRecorder.recordingSource == AudioInputChannel::LEFT) {
  		if (inputMonitoringMode == InputMonitoringMode::SMART) {
-@@ -1306,7 +1603,31 @@ bool doSomeOutputting() {
+@@ -1306,7 +1607,31 @@ bool doSomeOutputting() {
  	std::span<StereoSample> outputBufferForResampling{reinterpret_cast<StereoSample*>(spareRenderingBuffer), 128 * 2};
  	StereoSample* __restrict__ renderingBufferOutputPosNow = renderingBufferOutputPos;
  	int32_t* __restrict__ i2sTXBufferPosNow = (int32_t*)i2sTXBufferPos;
@@ -74395,7 +74467,7 @@ index 818e72233..be31c71e9 100644
  
  	while (renderingBufferOutputPosNow != renderingBufferOutputEnd) {
  
-@@ -1356,11 +1677,35 @@ bool doSomeOutputting() {
+@@ -1356,11 +1681,35 @@ bool doSomeOutputting() {
  			}
  
  			inputReadPos += NUM_MONO_INPUT_CHANNELS;
@@ -74432,7 +74504,7 @@ index 818e72233..be31c71e9 100644
  		outputBufferForResampling[numSamplesOutputted].l = lshiftAndSaturate<AUDIO_OUTPUT_GAIN_DOUBLINGS>(lAdjusted);
  		outputBufferForResampling[numSamplesOutputted].r = lshiftAndSaturate<AUDIO_OUTPUT_GAIN_DOUBLINGS>(rAdjusted);
  		if (!stemExport.processStarted || (stemExport.processStarted && !stemExport.renderOffline)) {
-@@ -1387,6 +1732,13 @@ bool doSomeOutputting() {
+@@ -1387,6 +1736,13 @@ bool doSomeOutputting() {
  
  	if (numSamplesOutputted) {
  
@@ -74446,7 +74518,7 @@ index 818e72233..be31c71e9 100644
  		i2sRXBufferPos += (numSamplesOutputted << (NUM_MONO_INPUT_CHANNELS_MAGNITUDE + 2));
  		if (i2sRXBufferPos >= (uint32_t)getRxBufferEnd()) {
  			i2sRXBufferPos -= (SSI_RX_BUFFER_NUM_SAMPLES << (NUM_MONO_INPUT_CHANNELS_MAGNITUDE + 2));
-@@ -1410,8 +1762,9 @@ bool doSomeOutputting() {
+@@ -1410,8 +1766,9 @@ bool doSomeOutputting() {
  				// We'll feed a bunch of samples to the SampleRecorder - normally all of what we just advanced, but
  				// if the buffer wrapped around, we'll just go to the end of the buffer, and not worry about the
  				// extra bit at the start - that'll get done next time.
@@ -74457,7 +74529,7 @@ index 818e72233..be31c71e9 100644
  
  				size_t numSamplesFeedingNow =
  				    (stopPos - (uint32_t)recorder->sourcePos) >> (2 + NUM_MONO_INPUT_CHANNELS_MAGNITUDE);
-@@ -1430,7 +1783,7 @@ bool doSomeOutputting() {
+@@ -1430,7 +1787,7 @@ bool doSomeOutputting() {
  				recorder->feedAudio(streamToRecord);
  
  				recorder->sourcePos += numSamplesFeedingNow << NUM_MONO_INPUT_CHANNELS_MAGNITUDE;
@@ -74466,7 +74538,7 @@ index 818e72233..be31c71e9 100644
  					recorder->sourcePos -= SSI_RX_BUFFER_NUM_SAMPLES << NUM_MONO_INPUT_CHANNELS_MAGNITUDE;
  				}
  			}
-@@ -1607,6 +1960,7 @@ void stopAnyPreviewing() {
+@@ -1607,6 +1964,7 @@ void stopAnyPreviewing() {
  }
  
  void getReverbParamsFromSong(Song* song) {
@@ -75096,7 +75168,7 @@ index 000000000..5f60c27db
 +
 +} // namespace deluge::dsp::drum_synth
 diff --git a/src/deluge/processing/sound/sound.cpp b/src/deluge/processing/sound/sound.cpp
-index 5f4a82450..67bbcbe5d 100644
+index 5f4a82450..8f267ab37 100644
 --- a/src/deluge/processing/sound/sound.cpp
 +++ b/src/deluge/processing/sound/sound.cpp
 @@ -18,9 +18,11 @@
@@ -75111,7 +75183,11 @@ index 5f4a82450..67bbcbe5d 100644
  #include "gui/views/view.h"
  #include "hid/buttons.h"
  #include "hid/display/display.h"
-@@ -32,11 +34,13 @@
+@@ -29,14 +31,17 @@
+ #include "io/midi/midi_engine.h"
+ #include "memory/fast_allocator.h"
+ #include "memory/general_memory_allocator.h"
++#include "memory/make_after_render.h"
  #include "model/action/action.h"
  #include "model/action/action_logger.h"
  #include "model/clip/instrument_clip.h"
@@ -75125,7 +75201,7 @@ index 5f4a82450..67bbcbe5d 100644
  #include "model/song/song.h"
  #include "model/timeline_counter.h"
  #include "model/voice/voice.h"
-@@ -67,10 +71,14 @@
+@@ -67,10 +72,14 @@
  #include <limits>
  #include <ranges>
  
@@ -75140,7 +75216,7 @@ index 5f4a82450..67bbcbe5d 100644
  }
  
  constexpr Patcher::Config kPatcherConfigForSound = {
-@@ -145,6 +153,7 @@ void Sound::initParams(ParamManager* paramManager) {
+@@ -145,6 +154,7 @@ void Sound::initParams(ParamManager* paramManager) {
  	    getParamFromUserValue(params::GLOBAL_VOLUME_POST_FX, kDefaultSoundVolumeUserValue));
  	patchedParams->params[params::GLOBAL_VOLUME_POST_REVERB_SEND].setCurrentValueBasicForSetup(0);
  	patchedParams->params[params::LOCAL_FOLD].setCurrentValueBasicForSetup(-2147483648);
@@ -75148,7 +75224,7 @@ index 5f4a82450..67bbcbe5d 100644
  	patchedParams->params[params::LOCAL_HPF_RESONANCE].setCurrentValueBasicForSetup(-2147483648);
  	patchedParams->params[params::LOCAL_HPF_FREQ].setCurrentValueBasicForSetup(-2147483648);
  	patchedParams->params[params::LOCAL_HPF_MORPH].setCurrentValueBasicForSetup(-2147483648);
-@@ -177,6 +186,8 @@ void Sound::initParams(ParamManager* paramManager) {
+@@ -177,6 +187,8 @@ void Sound::initParams(ParamManager* paramManager) {
  	patchedParams->params[params::GLOBAL_LFO_FREQ_2].setCurrentValueBasicForSetup(
  	    getParamFromUserValue(params::GLOBAL_LFO_FREQ_2, 30));
  	patchedParams->params[params::LOCAL_PAN].setCurrentValueBasicForSetup(0);
@@ -75157,7 +75233,7 @@ index 5f4a82450..67bbcbe5d 100644
  	patchedParams->params[params::LOCAL_NOISE_VOLUME].setCurrentValueBasicForSetup(-2147483648);
  	patchedParams->params[params::GLOBAL_MOD_FX_DEPTH].setCurrentValueBasicForSetup(0);
  	patchedParams->params[params::GLOBAL_MOD_FX_RATE].setCurrentValueBasicForSetup(0);
-@@ -221,6 +232,114 @@ void Sound::setupAsSample(ParamManagerForTimeline* paramManager) {
+@@ -221,6 +233,114 @@ void Sound::setupAsSample(ParamManagerForTimeline* paramManager) {
  	doneReadingFromFile();
  }
  
@@ -75272,7 +75348,7 @@ index 5f4a82450..67bbcbe5d 100644
  void Sound::setupAsDefaultSynth(ParamManager* paramManager) {
  
  	PatchedParamSet* patchedParams = paramManager->getPatchedParamSet();
-@@ -259,7 +378,34 @@ void Sound::setupAsDefaultSynth(ParamManager* paramManager) {
+@@ -259,7 +379,34 @@ void Sound::setupAsDefaultSynth(ParamManager* paramManager) {
  	doneReadingFromFile();
  }
  
@@ -75307,7 +75383,7 @@ index 5f4a82450..67bbcbe5d 100644
  
  	if (song_firmware_version < FirmwareVersion::official({4, 0, 0, "beta"})) {
  
-@@ -325,6 +471,328 @@ void Sound::setupAsBlankSynth(ParamManager* paramManager, bool is_dx) {
+@@ -325,6 +472,328 @@ void Sound::setupAsBlankSynth(ParamManager* paramManager, bool is_dx) {
  	doneReadingFromFile();
  }
  
@@ -75636,7 +75712,7 @@ index 5f4a82450..67bbcbe5d 100644
  ModFXType Sound::getModFXType() {
  	return modFXType_;
  }
-@@ -332,8 +800,18 @@ ModFXType Sound::getModFXType() {
+@@ -332,8 +801,18 @@ ModFXType Sound::getModFXType() {
  // Returns false if not enough ram
  bool Sound::setModFXType(ModFXType newType) {
  
@@ -75656,7 +75732,7 @@ index 5f4a82450..67bbcbe5d 100644
  		modfx.setupBuffer();
  		disableGrain();
  	}
-@@ -435,6 +913,9 @@ Error Sound::readTagFromFileOrError(Deserializer& reader, char const* tagName, P
+@@ -435,6 +914,9 @@ Error Sound::readTagFromFileOrError(Deserializer& reader, char const* tagName, P
  		if (synthMode != SynthMode::RINGMOD) { // Compatibility with old XML files
  			synthMode = stringToSynthMode(contents);
  		}
@@ -75666,7 +75742,7 @@ index 5f4a82450..67bbcbe5d 100644
  		// Uart::print("synth mode set to: ");
  		// Uart::println(synthMode);
  		reader.exitTag("mode");
-@@ -638,6 +1119,27 @@ Error Sound::readTagFromFileOrError(Deserializer& reader, char const* tagName, P
+@@ -638,6 +1120,27 @@ Error Sound::readTagFromFileOrError(Deserializer& reader, char const* tagName, P
  		reader.exitTag("unison", true);
  	}
  
@@ -75694,7 +75770,7 @@ index 5f4a82450..67bbcbe5d 100644
  	else if (!strcmp(tagName, "oscAPitchAdjust")) {
  		ENSURE_PARAM_MANAGER_EXISTS
  		patchedParams->readParam(reader, patchedParamsSummary, params::LOCAL_OSC_A_PITCH_ADJUST, readAutomationUpToPos);
-@@ -1249,6 +1751,39 @@ Error Sound::readTagFromFileOrError(Deserializer& reader, char const* tagName, P
+@@ -1249,6 +1752,39 @@ Error Sound::readTagFromFileOrError(Deserializer& reader, char const* tagName, P
  		reader.exitTag("envelope3", true);
  	}
  
@@ -75734,7 +75810,7 @@ index 5f4a82450..67bbcbe5d 100644
  	else if (!strcmp(tagName, "polyphonic")) {
  		polyphonic = stringToPolyphonyMode(reader.readTagOrAttributeValue());
  		reader.exitTag("polyphonic");
-@@ -1280,6 +1815,11 @@ Error Sound::readTagFromFileOrError(Deserializer& reader, char const* tagName, P
+@@ -1280,6 +1816,11 @@ Error Sound::readTagFromFileOrError(Deserializer& reader, char const* tagName, P
  		patchedParams->readParam(reader, patchedParamsSummary, params::LOCAL_FOLD, readAutomationUpToPos);
  		reader.exitTag("waveFold");
  	}
@@ -75746,7 +75822,7 @@ index 5f4a82450..67bbcbe5d 100644
  	else if (!strcmp(tagName, "midiOutput")) {
  		reader.match('{');
  		while (*(tagName = reader.readNextTagOrAttributeName())) {
-@@ -1347,6 +1887,13 @@ PatchCableAcceptance Sound::maySourcePatchToParam(PatchSource s, uint8_t p, Para
+@@ -1347,6 +1888,13 @@ PatchCableAcceptance Sound::maySourcePatchToParam(PatchSource s, uint8_t p, Para
  		return PatchCableAcceptance::DISALLOWED; // Can't patch local source to global param
  	}
  
@@ -75760,7 +75836,7 @@ index 5f4a82450..67bbcbe5d 100644
  	PatchedParamSet* patchedParams = paramManager->getPatchedParamSet();
  
  	switch (p) {
-@@ -1378,7 +1925,9 @@ PatchCableAcceptance Sound::maySourcePatchToParam(PatchSource s, uint8_t p, Para
+@@ -1378,7 +1926,9 @@ PatchCableAcceptance Sound::maySourcePatchToParam(PatchSource s, uint8_t p, Para
  		                                                                      : PatchCableAcceptance::EDITABLE;
  
  	case params::LOCAL_CARRIER_0_FEEDBACK:
@@ -75771,7 +75847,7 @@ index 5f4a82450..67bbcbe5d 100644
  			return PatchCableAcceptance::DISALLOWED;
  		}
  		return (isSourceActiveEver(0, paramManager)
-@@ -1402,7 +1951,9 @@ PatchCableAcceptance Sound::maySourcePatchToParam(PatchSource s, uint8_t p, Para
+@@ -1402,7 +1952,9 @@ PatchCableAcceptance Sound::maySourcePatchToParam(PatchSource s, uint8_t p, Para
  		                                                                      : PatchCableAcceptance::EDITABLE;
  
  	case params::LOCAL_CARRIER_1_FEEDBACK:
@@ -75782,7 +75858,7 @@ index 5f4a82450..67bbcbe5d 100644
  			return PatchCableAcceptance::DISALLOWED;
  		}
  		return (isSourceActiveEver(1, paramManager)
-@@ -1514,7 +2065,8 @@ void Sound::noteOn(ModelStackWithThreeMainThings* modelStack, ArpeggiatorBase* a
+@@ -1514,7 +2066,8 @@ void Sound::noteOn(ModelStackWithThreeMainThings* modelStack, ArpeggiatorBase* a
  
  	ModelStackWithSoundFlags* modelStackWithSoundFlags = modelStack->addSoundFlags();
  
@@ -75792,7 +75868,7 @@ index 5f4a82450..67bbcbe5d 100644
  	      || (modelStackWithSoundFlags->checkSourceEverActive(1))
  	      || (paramManager->getPatchedParamSet()->params[params::LOCAL_NOISE_VOLUME].containsSomething(-2147483648))))
  	    [[unlikely]] {
-@@ -1609,21 +2161,25 @@ void Sound::noteOnPostArpeggiator(ModelStackWithSoundFlags* modelStack, int32_t
+@@ -1609,21 +2162,25 @@ void Sound::noteOnPostArpeggiator(ModelStackWithSoundFlags* modelStack, int32_t
  
  	auto* paramManager = static_cast<ParamManagerForTimeline*>(modelStack->paramManager);
  
@@ -75822,7 +75898,7 @@ index 5f4a82450..67bbcbe5d 100644
  			    || std::ranges::any_of(std::views::iota(0, kNumSources),
  			                           [&](int32_t s) {
  				                           return isSourceActiveCurrently(s, paramManager)
-@@ -1646,7 +2202,17 @@ void Sound::noteOnPostArpeggiator(ModelStackWithSoundFlags* modelStack, int32_t
+@@ -1646,7 +2203,17 @@ void Sound::noteOnPostArpeggiator(ModelStackWithSoundFlags* modelStack, int32_t
  		}
  	}
  
@@ -75841,7 +75917,7 @@ index 5f4a82450..67bbcbe5d 100644
  		(*voiceForLegato)->changeNoteCode(modelStack, noteCodePreArp, noteCodePostArp, fromMIDIChannel, mpeValues);
  	}
  	else {
-@@ -1654,6 +2220,11 @@ void Sound::noteOnPostArpeggiator(ModelStackWithSoundFlags* modelStack, int32_t
+@@ -1654,6 +2221,11 @@ void Sound::noteOnPostArpeggiator(ModelStackWithSoundFlags* modelStack, int32_t
  			const ActiveVoice& voice = voiceToReuse != nullptr ? *voiceToReuse : this->acquireVoice();
  			int32_t envelopePositions[kNumEnvelopes];
  
@@ -75853,7 +75929,7 @@ index 5f4a82450..67bbcbe5d 100644
  			if (voiceToReuse != nullptr) [[unlikely]] {
  				// The osc phases and stuff will remain
  				for (int32_t e = 0; e < kNumEnvelopes; e++) {
-@@ -1692,6 +2263,8 @@ void Sound::noteOnPostArpeggiator(ModelStackWithSoundFlags* modelStack, int32_t
+@@ -1692,6 +2264,8 @@ void Sound::noteOnPostArpeggiator(ModelStackWithSoundFlags* modelStack, int32_t
  
  	lastNoteCode = noteCodePostArp; // Store for porta. We store that at both note-on and note-off.
  
@@ -75862,7 +75938,7 @@ index 5f4a82450..67bbcbe5d 100644
  	// Send midi out for sound drums
  	if (outputMidiChannel != MIDI_CHANNEL_NONE) {
  		int32_t outputNoteCode = noteCodePostArp;
-@@ -1708,9 +2281,9 @@ void Sound::noteOnPostArpeggiator(ModelStackWithSoundFlags* modelStack, int32_t
+@@ -1708,9 +2282,9 @@ void Sound::noteOnPostArpeggiator(ModelStackWithSoundFlags* modelStack, int32_t
  		midiEngine.sendNote(this, true, outputNoteCode, velocity, outputMidiChannel, 0);
  
  		// If the note doesn't have a tail (for ONCE samples for example and if ARP is OFF), we will never get a noteOff
@@ -75874,7 +75950,7 @@ index 5f4a82450..67bbcbe5d 100644
  		}
  	}
  }
-@@ -1778,6 +2351,8 @@ void Sound::allNotesOff(ModelStackWithThreeMainThings* modelStack, ArpeggiatorBa
+@@ -1778,6 +2352,8 @@ void Sound::allNotesOff(ModelStackWithThreeMainThings* modelStack, ArpeggiatorBa
  
  // noteCode = ALL_NOTES_OFF (default) means stop *any* voice, regardless of noteCode
  void Sound::noteOffPostArpeggiator(ModelStackWithSoundFlags* modelStack, int32_t noteCode) {
@@ -75883,7 +75959,7 @@ index 5f4a82450..67bbcbe5d 100644
  	// Send midi note offs out for specific notes,
  	// but only if the type of sound allows note tails (if not, note off was already sent right after its note on)
  	if (outputMidiChannel != MIDI_CHANNEL_NONE && allowNoteTails(modelStack, true)) {
-@@ -1865,6 +2440,16 @@ void Sound::noteOffPostArpeggiator(ModelStackWithSoundFlags* modelStack, int32_t
+@@ -1865,6 +2441,16 @@ void Sound::noteOffPostArpeggiator(ModelStackWithSoundFlags* modelStack, int32_t
  		midiEngine.sendAllNotesOff(this, outputMidiChannel, kMIDIOutputFilterNoMPE);
  	}
  
@@ -75900,7 +75976,7 @@ index 5f4a82450..67bbcbe5d 100644
  	if (voices_.empty()) {
  		return;
  	}
-@@ -1927,6 +2512,11 @@ justSwitchOff:
+@@ -1927,6 +2513,11 @@ justSwitchOff:
  bool Sound::allowNoteTails(ModelStackWithSoundFlags* modelStack, bool disregardSampleLoop) {
  	// Return yes unless all active sources are play-once samples, or envelope 0 has no sustain
  
@@ -75912,7 +75988,7 @@ index 5f4a82450..67bbcbe5d 100644
  	// If arp on, then definitely yes
  	ArpeggiatorSettings* arpSettings = getArpSettings((InstrumentClip*)modelStack->getTimelineCounterAllowNull());
  	if ((arpSettings != nullptr) && arpSettings->mode != ArpMode::OFF) {
-@@ -2176,7 +2766,7 @@ void Sound::reassessRenderSkippingStatus(ModelStackWithSoundFlags* modelStack, b
+@@ -2176,7 +2767,7 @@ void Sound::reassessRenderSkippingStatus(ModelStackWithSoundFlags* modelStack, b
  	// A note that couldn't get a voice yet is only ever started from render(), so we must keep rendering while one is
  	// pending - otherwise it'd stay pending forever (issue #2262)
  	bool skippingStatusNow =
@@ -75921,7 +75997,7 @@ index 5f4a82450..67bbcbe5d 100644
  	     && ((arpSettings == nullptr) || !getArp()->hasAnyInputNotesActive() || arpSettings->mode == ArpMode::OFF)
  	     && !getArp()->hasPendingNotes(arpSettings));
  
-@@ -2381,9 +2971,38 @@ void Sound::process_postarp_notes(ModelStackWithSoundFlags* modelStackWithSoundF
+@@ -2381,9 +2972,38 @@ void Sound::process_postarp_notes(ModelStackWithSoundFlags* modelStackWithSoundF
  	}
  }
  
@@ -75960,7 +76036,7 @@ index 5f4a82450..67bbcbe5d 100644
  
  	if (skippingRendering) {
  		compressor.gainReduction = 0;
-@@ -2392,6 +3011,9 @@ void Sound::render(ModelStackWithThreeMainThings* modelStack, std::span<StereoSa
+@@ -2392,6 +3012,9 @@ void Sound::render(ModelStackWithThreeMainThings* modelStack, std::span<StereoSa
  
  	ParamManagerForTimeline* paramManager = (ParamManagerForTimeline*)modelStack->paramManager;
  
@@ -75970,7 +76046,7 @@ index 5f4a82450..67bbcbe5d 100644
  	// Do global LFO
  	if (paramManager->getPatchCableSet()->isSourcePatchedToSomething(PatchSource::LFO_GLOBAL_1)) {
  		const auto patchSourceLFOGlobalUnderlying = util::to_underlying(PatchSource::LFO_GLOBAL_1);
-@@ -2496,18 +3118,31 @@ void Sound::render(ModelStackWithThreeMainThings* modelStack, std::span<StereoSa
+@@ -2496,18 +3119,31 @@ void Sound::render(ModelStackWithThreeMainThings* modelStack, std::span<StereoSa
  
  	// Setup delay
  	Delay::State delayWorkingState{};
@@ -76005,7 +76081,7 @@ index 5f4a82450..67bbcbe5d 100644
  
  	// FIXME(@stellar-aria): if we have simulataneous sounds rendering, they'll overwrite
  	// each other in this buffer. It probably should be object or thread-local
-@@ -2517,12 +3152,24 @@ void Sound::render(ModelStackWithThreeMainThings* modelStack, std::span<StereoSa
+@@ -2517,12 +3153,24 @@ void Sound::render(ModelStackWithThreeMainThings* modelStack, std::span<StereoSa
  	std::span sound_mono{sound_memory, output.size()};
  	std::span sound_stereo{(StereoSample*)sound_memory, output.size()};
  
@@ -76033,7 +76109,7 @@ index 5f4a82450..67bbcbe5d 100644
  
  		// Setup filters
  		bool thisHasFilters = hasFilters();
-@@ -2538,12 +3185,20 @@ void Sound::render(ModelStackWithThreeMainThings* modelStack, std::span<StereoSa
+@@ -2538,12 +3186,20 @@ void Sound::render(ModelStackWithThreeMainThings* modelStack, std::span<StereoSa
  		    thisHasFilters
  		    && (paramManager->getPatchCableSet()->doesParamHaveSomethingPatchedToIt(params::LOCAL_HPF_FREQ)
  		        || (hpfFreq != std::numeric_limits<q31_t>::min()) || (hpfMorph > std::numeric_limits<q31_t>::min()));
@@ -76054,7 +76130,7 @@ index 5f4a82450..67bbcbe5d 100644
  			if (!stillGoing) {
  				this->checkVoiceExists(voice, "E201");
  				this->freeActiveVoice(voice, modelStackWithSoundFlags, false);
-@@ -2605,9 +3260,27 @@ void Sound::render(ModelStackWithThreeMainThings* modelStack, std::span<StereoSa
+@@ -2605,9 +3261,33 @@ void Sound::render(ModelStackWithThreeMainThings* modelStack, std::span<StereoSa
  	int32_t modFXDepth = paramFinalValues[params::GLOBAL_MOD_FX_DEPTH - params::FIRST_GLOBAL];
  	int32_t modFXRate = paramFinalValues[params::GLOBAL_MOD_FX_RATE - params::FIRST_GLOBAL];
  
@@ -76067,8 +76143,14 @@ index 5f4a82450..67bbcbe5d 100644
 +		        ? static_cast<ds::bruno106::Hpf>(std::min<uint8_t>(sources[0].drumPatch().get(ds::Patch::BRUNO_HPF), 3))
 +		        : ds::bruno106::Hpf::FLAT;
 +		if (hpf != ds::bruno106::Hpf::FLAT) {
-+			if (EngineFxState* fx = engineFx_.getOrMake()) {
++			// Its state is made the first time it's needed, straight after this render (no allocator in the render):
++			// the first buffer after switching it on goes through flat
++			if (EngineFxState* fx = engineFx_.get()) {
 +				fx->brunoHpf.process(sound_stereo, hpf);
++			}
++			else {
++				deluge::memory::requestMakeAfterRender(
++				    this, [](void* sound) { (void)static_cast<Sound*>(sound)->engineFx_.getOrMake(); });
 +			}
 +		}
 +		else if (EngineFxState* fx = engineFx_.get()) {
@@ -76083,7 +76165,7 @@ index 5f4a82450..67bbcbe5d 100644
  	processStutter(sound_stereo, paramManager);
  
  	processReverbSendAndVolume(sound_stereo, reverbBuffer, postFXVolume, postReverbVolume, reverbSendAmount, 0, true);
-@@ -2615,7 +3288,7 @@ void Sound::render(ModelStackWithThreeMainThings* modelStack, std::span<StereoSa
+@@ -2615,7 +3295,7 @@ void Sound::render(ModelStackWithThreeMainThings* modelStack, std::span<StereoSa
  	q31_t compThreshold = paramManager->getUnpatchedParamSet()->getValue(params::UNPATCHED_COMPRESSOR_THRESHOLD);
  	compressor.setThreshold(compThreshold);
  	if (compThreshold > 0) {
@@ -76092,7 +76174,7 @@ index 5f4a82450..67bbcbe5d 100644
  	}
  	else {
  		compressor.reset();
-@@ -2893,21 +3566,35 @@ const uint8_t patchedParamsWhichShouldBeZeroIfNoKnobAssigned[] = {
+@@ -2893,21 +3573,35 @@ const uint8_t patchedParamsWhichShouldBeZeroIfNoKnobAssigned[] = {
      params::LOCAL_PITCH_ADJUST, params::LOCAL_OSC_A_PITCH_ADJUST, params::LOCAL_OSC_B_PITCH_ADJUST,
      params::LOCAL_MODULATOR_0_PITCH_ADJUST, params::LOCAL_MODULATOR_1_PITCH_ADJUST};
  
@@ -76128,7 +76210,7 @@ index 5f4a82450..67bbcbe5d 100644
  		ModelStackWithParamId* modelStackWithParamId =
  		    modelStackWithParamCollection->addParamId(patchedParamsWhichShouldBeZeroIfNoKnobAssigned[i]);
  		ModelStackWithAutoParam* modelStackWithAutoParam = modelStackWithParamId->paramCollection->getAutoParamFromId(
-@@ -2985,6 +3672,15 @@ void Sound::doneReadingFromFile() {
+@@ -2985,6 +3679,15 @@ void Sound::doneReadingFromFile() {
  	for (int32_t m = 0; m < kNumModulators; m++) {
  		recalculateModulatorTransposer(m, nullptr);
  	}
@@ -76144,7 +76226,7 @@ index 5f4a82450..67bbcbe5d 100644
  }
  
  // Set cents for master transpose
-@@ -3042,6 +3738,32 @@ void Sound::setupUnisonStereoSpread() {
+@@ -3042,6 +3745,32 @@ void Sound::setupUnisonStereoSpread() {
  	}
  }
  
@@ -76177,7 +76259,7 @@ index 5f4a82450..67bbcbe5d 100644
  void Sound::calculateEffectiveVolume() {
  	// volumeNeutralValueForUnison = (float)getParamNeutralValue(params::LOCAL_VOLUME) / sqrt(numUnison);
  	volumeNeutralValueForUnison = (float)134217728 / sqrtf(numUnison);
-@@ -3053,8 +3775,36 @@ void Sound::setSynthMode(SynthMode value, Song* song) {
+@@ -3053,8 +3782,36 @@ void Sound::setSynthMode(SynthMode value, Song* song) {
  	killAllVoices(); // This saves a lot of potential problems, to do with samples playing. E002 was being caused
  
  	SynthMode oldSynthMode = synthMode;
@@ -76214,7 +76296,7 @@ index 5f4a82450..67bbcbe5d 100644
  	// Change mod knob functions over. Switching *to* FM...
  	if (synthMode == SynthMode::FM && oldSynthMode != SynthMode::FM) {
  		for (int32_t f = 0; f < kNumModButtons; f++) {
-@@ -3099,6 +3849,187 @@ void Sound::setSynthMode(SynthMode value, Song* song) {
+@@ -3099,6 +3856,187 @@ void Sound::setSynthMode(SynthMode value, Song* song) {
  	setupPatchingForAllParamManagers(song);
  }
  
@@ -76402,7 +76484,7 @@ index 5f4a82450..67bbcbe5d 100644
  void Sound::setModulatorTranspose(int32_t m, int32_t value, ModelStackWithSoundFlags* modelStack) {
  	modulatorTranspose[m] = value;
  	recalculateAllVoicePhaseIncrements(modelStack);
-@@ -3212,7 +4143,7 @@ bool Sound::anyNoteIsOn() {
+@@ -3212,7 +4150,7 @@ bool Sound::anyNoteIsOn() {
  		return (getArp()->hasAnyInputNotesActive());
  	}
  
@@ -76411,7 +76493,7 @@ index 5f4a82450..67bbcbe5d 100644
  }
  
  bool Sound::hasFilters() {
-@@ -3401,6 +4332,7 @@ Error Sound::readSourceFromFile(Deserializer& reader, int32_t s, ParamManagerFor
+@@ -3401,6 +4339,7 @@ Error Sound::readSourceFromFile(Deserializer& reader, int32_t s, ParamManagerFor
  				return Error::INSUFFICIENT_RAM;
  			}
  			int len = reader.readTagOrAttributeValueHexBytes(patch->params, 156);
@@ -76419,7 +76501,7 @@ index 5f4a82450..67bbcbe5d 100644
  			reader.exitTag("dx7patch");
  		}
  		else if (!strcmp(tagName, "dx7randomdetune")) {
-@@ -3411,6 +4343,21 @@ Error Sound::readSourceFromFile(Deserializer& reader, int32_t s, ParamManagerFor
+@@ -3411,6 +4350,21 @@ Error Sound::readSourceFromFile(Deserializer& reader, int32_t s, ParamManagerFor
  			patch->random_detune = reader.readTagOrAttributeValueInt();
  			reader.exitTag("dx7randomdetune");
  		}
@@ -76441,7 +76523,7 @@ index 5f4a82450..67bbcbe5d 100644
  		else if (!strcmp(tagName, "dx7enginemode")) {
  			DxPatch* patch = source->ensureDxPatch();
  			if (patch == nullptr) {
-@@ -3433,6 +4380,45 @@ Error Sound::readSourceFromFile(Deserializer& reader, int32_t s, ParamManagerFor
+@@ -3433,6 +4387,45 @@ Error Sound::readSourceFromFile(Deserializer& reader, int32_t s, ParamManagerFor
  			source->timeStretchAmount = reader.readTagOrAttributeValueInt();
  			reader.exitTag("timeStretchAmount");
  		}
@@ -76487,7 +76569,7 @@ index 5f4a82450..67bbcbe5d 100644
  		else if (!strcmp(tagName, "linearInterpolation")) {
  			if (reader.readTagOrAttributeValueInt()) {
  				source->sampleControls.interpolationMode = InterpolationMode::LINEAR;
-@@ -3634,6 +4620,33 @@ void Sound::writeSourceToFile(Serializer& writer, int32_t s, char const* tagName
+@@ -3634,6 +4627,33 @@ void Sound::writeSourceToFile(Serializer& writer, int32_t s, char const* tagName
  
  	if (synthMode != SynthMode::FM) {
  		writer.writeAttribute("type", oscTypeToString(source->oscType));
@@ -76521,7 +76603,7 @@ index 5f4a82450..67bbcbe5d 100644
  	}
  
  	// If (multi)sample...
-@@ -3643,6 +4656,9 @@ void Sound::writeSourceToFile(Serializer& writer, int32_t s, char const* tagName
+@@ -3643,6 +4663,9 @@ void Sound::writeSourceToFile(Serializer& writer, int32_t s, char const* tagName
  		writer.writeAttribute("reversed", source->sampleControls.reversed);
  		writer.writeAttribute("timeStretchEnable", source->sampleControls.pitchAndSpeedAreIndependent);
  		writer.writeAttribute("timeStretchAmount", source->timeStretchAmount);
@@ -76531,7 +76613,7 @@ index 5f4a82450..67bbcbe5d 100644
  		if (source->sampleControls.interpolationMode == InterpolationMode::LINEAR) {
  			writer.writeAttribute("linearInterpolation", 1);
  		}
-@@ -3767,6 +4783,11 @@ void Sound::writeSourceToFile(Serializer& writer, int32_t s, char const* tagName
+@@ -3767,6 +4790,11 @@ void Sound::writeSourceToFile(Serializer& writer, int32_t s, char const* tagName
  			}
  			goto justCloseTag;
  		}
@@ -76543,7 +76625,7 @@ index 5f4a82450..67bbcbe5d 100644
  		else {
  justCloseTag:
  			writer.closeTag();
-@@ -3856,6 +4877,18 @@ bool Sound::readParamTagFromFile(Deserializer& reader, char const* tagName, Para
+@@ -3856,6 +4884,18 @@ bool Sound::readParamTagFromFile(Deserializer& reader, char const* tagName, Para
  		patchedParams->readParam(reader, patchedParamsSummary, params::LOCAL_FOLD, readAutomationUpToPos);
  		reader.exitTag("waveFold");
  	}
@@ -76562,7 +76644,7 @@ index 5f4a82450..67bbcbe5d 100644
  
  	else if (!strcmp(tagName, "envelope1")) {
  		reader.match('{');
-@@ -4038,9 +5071,20 @@ bool Sound::readParamTagFromFile(Deserializer& reader, char const* tagName, Para
+@@ -4038,9 +5078,20 @@ bool Sound::readParamTagFromFile(Deserializer& reader, char const* tagName, Para
  		reader.exitTag("delayRate");
  	}
  	else if (!strcmp(tagName, "delayFeedback")) {
@@ -76583,7 +76665,7 @@ index 5f4a82450..67bbcbe5d 100644
  	else if (!strcmp(tagName, "reverbAmount")) {
  		patchedParams->readParam(reader, patchedParamsSummary, params::GLOBAL_REVERB_AMOUNT, readAutomationUpToPos);
  		reader.exitTag("reverbAmount");
-@@ -4120,6 +5164,11 @@ void Sound::writeParamsToFile(Serializer& writer, ParamManager* paramManager, bo
+@@ -4120,6 +5171,11 @@ void Sound::writeParamsToFile(Serializer& writer, ParamManager* paramManager, bo
  
  	patchedParams->writeParamAsAttribute(writer, "delayRate", params::GLOBAL_DELAY_RATE, writeAutomation);
  	patchedParams->writeParamAsAttribute(writer, "delayFeedback", params::GLOBAL_DELAY_FEEDBACK, writeAutomation);
@@ -76595,7 +76677,7 @@ index 5f4a82450..67bbcbe5d 100644
  
  	patchedParams->writeParamAsAttribute(writer, "reverbAmount", params::GLOBAL_REVERB_AMOUNT, writeAutomation);
  
-@@ -4133,6 +5182,10 @@ void Sound::writeParamsToFile(Serializer& writer, ParamManager* paramManager, bo
+@@ -4133,6 +5189,10 @@ void Sound::writeParamsToFile(Serializer& writer, ParamManager* paramManager, bo
  	patchedParams->writeParamAsAttribute(writer, "hpfMorph", params::LOCAL_HPF_MORPH, writeAutomation);
  
  	patchedParams->writeParamAsAttribute(writer, "waveFold", params::LOCAL_FOLD, writeAutomation);
@@ -76606,7 +76688,7 @@ index 5f4a82450..67bbcbe5d 100644
  
  	writer.writeOpeningTagEnd();
  
-@@ -4182,6 +5235,16 @@ void Sound::writeToFile(Serializer& writer, bool savingSong, ParamManager* param
+@@ -4182,6 +5242,16 @@ void Sound::writeToFile(Serializer& writer, bool savingSong, ParamManager* param
  	}
  
  	writer.writeAttribute("mode", (char*)synthModeToString(synthMode));
@@ -76623,7 +76705,7 @@ index 5f4a82450..67bbcbe5d 100644
  
  	if (transpose != 0) {
  		writer.writeAttribute("transpose", transpose);
-@@ -4255,6 +5318,14 @@ void Sound::writeToFile(Serializer& writer, bool savingSong, ParamManager* param
+@@ -4255,6 +5325,14 @@ void Sound::writeToFile(Serializer& writer, bool savingSong, ParamManager* param
  	writer.writeAttribute("spread", unisonStereoSpread, false);
  	writer.closeTag();
  
@@ -76638,7 +76720,7 @@ index 5f4a82450..67bbcbe5d 100644
  	if (paramManager) {
  		writer.writeOpeningTagBeginning("defaultParams", true);
  		Sound::writeParamsToFile(writer, paramManager, false);
-@@ -4441,6 +5512,22 @@ ModelStackWithAutoParam* Sound::getParamFromModEncoder(int32_t whichModEncoder,
+@@ -4441,6 +5519,22 @@ ModelStackWithAutoParam* Sound::getParamFromModEncoder(int32_t whichModEncoder,
  	if (isUIModeActive(UI_MODE_MACRO_SETTING_UP)) {
  		return modelStack->addParam(nullptr, nullptr, 0, nullptr); // "none"
  	}
@@ -76661,7 +76743,7 @@ index 5f4a82450..67bbcbe5d 100644
  	return getParamFromModEncoderDeeper(whichModEncoder, modelStack, allowCreation);
  }
  
-@@ -4818,10 +5905,25 @@ bool Sound::renderingVoicesInStereo(ModelStackWithSoundFlags* modelStack) {
+@@ -4818,10 +5912,25 @@ bool Sound::renderingVoicesInStereo(ModelStackWithSoundFlags* modelStack) {
  		return true;
  	}
  
@@ -76687,7 +76769,7 @@ index 5f4a82450..67bbcbe5d 100644
  	uint32_t mustExamineSourceInEachVoice = 0;
  
  	// Have a look at what samples, if any, are in each Source
-@@ -4948,6 +6050,9 @@ void Sound::killAllVoices() {
+@@ -4948,6 +6057,9 @@ void Sound::killAllVoices() {
  		voice->setAsUnassigned(nullptr);
  	}
  	voices_.clear();
