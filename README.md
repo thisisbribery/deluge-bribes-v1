@@ -1,6 +1,6 @@
 <a id="readme-top"></a>
 
-# BRIBELUGE: Deluge Bribes FW v1.68
+# BRIBELUGE: Deluge Bribes FW v1.68.1
 
 > **Contributing and beta testing:** anyone is welcome to contribute and beta test. Please send bug reports and feature requests through the [Issues](https://github.com/thisisbribery/deluge-bribes-v1/issues) tab, and code changes through [Pull requests](https://github.com/thisisbribery/deluge-bribes-v1/pulls). Fair warning: I'm not overly responsive, and this won't turn into a wild free-for-all feature set. It's designed to be a contained set of instruments. Open to input though! This repo is for Bribeluge only: to contribute to the Deluge firmware itself, go to the [community firmware](https://github.com/SynthstromAudible/DelugeFirmware) ([delugecommunity.com](https://delugecommunity.com/)).
 
@@ -10,7 +10,7 @@ I build Bribeluge for those who want more wonk, more destruction options, more s
 
 **Built on the community firmware:** Bribeluge is a set of additions. The firmware underneath is the work of Rohan Hill and Synthstrom Audible, who made the Deluge and open sourced its firmware, and of the volunteers who have built the [Deluge Community Firmware](https://delugecommunity.com/) since. Anything Bribeluge does that isn't in the numbered list below is theirs, not mine: see the community firmware's own [feature list](https://github.com/SynthstromAudible/DelugeFirmware/blob/v1.3.0/docs/community_features.md). More in [Design and credit](#design-and-credit).
 
-**Source code (GPL-3.0):** the complete source, with the community firmware's full history and contributors, is at [thisisbribery/DelugeFirmware](https://github.com/thisisbribery/DelugeFirmware), a fork of the community firmware. This release is tag [`bribes-v1.68`](https://github.com/thisisbribery/DelugeFirmware/tree/bribes-v1.68), the exact commit the bin was built from, and a full source download on the [v1.68 release](https://github.com/thisisbribery/deluge-bribes-v1/releases/tag/v1.68). See [Source code](#source-code).
+**Source code (GPL-3.0):** the complete source, with the community firmware's full history and contributors, is at [thisisbribery/DelugeFirmware](https://github.com/thisisbribery/DelugeFirmware), a fork of the community firmware. This release is tag [`bribes-v1.68.1`](https://github.com/thisisbribery/DelugeFirmware/tree/bribes-v1.68.1), the exact commit the bin was built from, and a full source download on the [v1.68.1 release](https://github.com/thisisbribery/deluge-bribes-v1/releases/tag/v1.68.1). See [Source code](#source-code).
 
 What Bribeluge adds:
 
@@ -71,9 +71,9 @@ Names in **bold capitals** in brackets are what the 7-segment display shows.
 
 **Everything in one zip:** the firmware, every preset below and the steps for putting them on the SD card download together from [thisisbribery.com/bribeluge](https://www.thisisbribery.com/bribeluge/#download). The files here are the same ones, piece by piece.
 
-[`firmware/deluge-bribes-v1.68.bin`](firmware/deluge-bribes-v1.68.bin)
+[`firmware/deluge-bribes-v1.68.1.bin`](firmware/deluge-bribes-v1.68.1.bin)
 
-SHA-256: `8f5d59bbb459b5162e08aae5319f45e238fab4dbc549f58f687c380635a5c25a`
+SHA-256: `9681e649a21138a43b3790ebaf26862df18f3b9f312a5b2661143e92cd2eb8c6`
 
 Presets (optional), copied to the same place on the SD card:
 
@@ -109,7 +109,7 @@ Presets (optional), copied to the same place on the SD card:
 
 ## Install
 
-1. Copy `deluge-bribes-v1.68.bin` to the top level of the Deluge's SD card. Remove any other `.bin` files from the top level.
+1. Copy `deluge-bribes-v1.68.1.bin` to the top level of the Deluge's SD card. Remove any other `.bin` files from the top level.
 2. Turn the Deluge off.
 3. Hold **SHIFT** and switch the Deluge on. Let go once it starts loading the new firmware.
 
@@ -1648,6 +1648,7 @@ At the bottom of the track and song views: the USB audio mode, whether the compu
 <details>
 <summary>Changelog</summary>
 
+- **v1.68.1:** *Fixed:* the delay amount moved the feedback too on sounds saved before the delay had its own feedback, which includes most presets; it moves only the amount now, and Fdbk shows the feedback you hear. BRASH101 has a card in the synth and engine pickers.
 - **v1.67:** the [BRASH101](#44-brash101) panel, laid out as the SH-101 with levers you drag (they click into each position) or tap, and delay amount, time and feedback.
 - **v1.59:** the [BRIBERSAW](#41-bribersaw) panel. BRIBERSAW joins the oscillator picker with a tile of its own (a fan of saws), and the synth picker with a card. The oscillator tiles go by name now, so the ones after it stay right on older firmware without it.
 - **v1.58:** the compressor gets a block of its own on the SIDE page: MODE ([BR-OTT](#40-br-ott)), amount, ratio, attack, release, blend and HPF. *Fixed:* the compressor's threshold knob did nothing in the bottom half of its turn.
@@ -2067,7 +2068,7 @@ An audio clip can record or play the computer's audio: **AUDIO SOURCE > USB INPU
 - Bribeluge keeps its USB AUDIO settings in a different place in the Deluge's memory from the community firmware's, so they don't carry over if you go back and forth.
 - Kits are routed as a whole, not row by row.
 - **Windows:** since v1.56 MULTITRACK describes its channels the way Windows 11's built-in driver expects (eight out as 7.1, four in as quad); before, it could fail to load the device in that mode. The Windows side hasn't been confirmed on a Windows machine yet: reports welcome in [Issues](https://github.com/thisisbribery/deluge-bribes-v1/issues).
-- The full details, including sending a track out through an effect on the computer and back, are on the [USB audio page](https://github.com/thisisbribery/DelugeFirmware/blob/bribes-v1.68/website/src/content/docs/features/usb_audio.mdx) in the source.
+- The full details, including sending a track out through an effect on the computer and back, are on the [USB audio page](https://github.com/thisisbribery/DelugeFirmware/blob/bribes-v1.68.1/website/src/content/docs/features/usb_audio.mdx) in the source.
 
 USB audio is the community firmware's, by m-m-adams, merged after v1.3.0 and in Bribeluge ahead of a community release. The multitrack mode is sticknobills' [USB Multitrack Audio 2.0](https://github.com/sticknobills/DelugeFirmware/releases/tag/USB-Multitrack-Audio). See [Design and credit](#design-and-credit).
 
@@ -2546,6 +2547,7 @@ My approach to Bribeluge isn't to stack features on top of the Deluge's existing
 
 Newest first: what changed in each release, why, and what it taught me.
 
+- **v1.68.1: Glass's delay amount moves only the amount.** On most presets, turning the delay amount on a Glass panel moved the feedback with it, and the feedback slider showed 0 while the delay was clearly feeding back. Now the amount moves on its own, the feedback slider shows what you hear, and nothing changes in the sound until you move one. Glass also has a [BRASH101](#44-brash101) card in its synth and engine pickers. *Why:* a panel with separate amount and feedback sliders has to keep them separate. *Learned:* songs and presets saved before the delay had its own feedback keep it tied to the amount, so they sound as they always did, and that's every preset that didn't come with this build. Glass now splits the two the first time you touch the amount, starting the feedback from the amount's value so the echo stays the same. The first test bin didn't: the Deluge hands out each setting through one shared scratch area, so fetching the amount wiped out the feedback I'd just fetched.
 - **v1.68: Accent steps.** In the [mono sequencer](#accent), hold a step and click the left/right knob to accent it, the partner of slide on the up/down knob. The step goes to velocity 127 and turns yellow, and the [303](#9-303-synth) hits it as an accented note: louder, brighter and snappier. Click again and it goes back to plain. Other synths play an accent louder, and MIDI sends it at 127, so a 303 line carries its accents to whatever plays it. *Why:* the 303 has always accented notes at velocity 100 and up, but on the Deluge that meant setting each step's velocity by hand, which nobody does while writing a line. An acid line without accents is half a line. *Learned:* an accent didn't need anything new stored in the song. It's velocity, so old songs, copy and paste, undo, MIDI out and every synth already understand it, and the toggle only has to jump over the line the 303 draws at 100.
 - **v1.67: BRASH101.** A one oscillator monosynth after the SH-101: [BRASH101](#44-brash101) is a source mixer of pulse, saw, a sub locked to it and noise, into LPF MODE **BRASH101**, the BRUNO106 filter with the SH-101's resonance loop, which sings over the note as the resonance comes up. 24 presets, and a Glass panel laid out as the instrument with levers that drag into place, with delay amount, time and feedback. About 4% of the CPU per track. *Why:* the 101 is a bass and acid workhorse, and almost all of it was already in the Deluge: the LFO, the envelopes, glide and mono. Only the sub oscillator and the filter's resonance needed new code; the panel and the presets make the rest feel like a 101. *Learned:* the first build gave the new filter voicing its own copy of the filter loops, and it took 12 KB of the Deluge's fastest memory. A single number in the filter's settings does the same job for under 4 KB, with BRUNO106 unchanged bit for bit. And switches you can only tap feel broken on a touch screen: they have to slide.
 - **LXR kits, levels fixed (presets update, 2026-12-13, firmware still v1.66.1).** Every [LXR kit](#6-drum-synth) row can now be heard: re-copy [`presets/KITS/LXR`](presets/KITS/LXR) to `KITS/LXR` on the card. Hats and cymbals in many kits were near silent and some rows sat 20 to 30 dB under the kick; now every row is between 15 dB under its kit's kick and the kick. Only row volumes and high pass cutoffs change. Songs you already saved keep their old values, so load the kits fresh. Thanks to thejesiah on Reddit for the report. *Why:* a kit where you can't hear the hats looks broken, and turning the row up didn't bring them back. *Learned:* the converter that made the kits from LXR-02 files guessed two of the Deluge's curves and got both wrong. The Deluge squares its volume setting, so every level gap in a source kit doubled. And its high pass filter shuts completely from 40 up, where the converter thought 50 was 20 kHz, so hats meant to be filtered at 5 to 9 kHz were set to 42 to 45: shut. I measured the real filter by running the firmware's own code on the Mac. A preset kit now gets every row rendered and checked before it ships.
