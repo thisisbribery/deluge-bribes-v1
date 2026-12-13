@@ -55491,7 +55491,7 @@ index bec64c015..ca12760e8 100644
  	uint32_t getMaxLength() override;
  	bool setupScroll(uint32_t oldScroll) override;
 diff --git a/src/deluge/gui/views/view.cpp b/src/deluge/gui/views/view.cpp
-index 1a20da07c..b920ee58a 100644
+index 1a20da07c..76118d645 100644
 --- a/src/deluge/gui/views/view.cpp
 +++ b/src/deluge/gui/views/view.cpp
 @@ -29,15 +29,20 @@
@@ -55711,7 +55711,7 @@ index 1a20da07c..b920ee58a 100644
  		copyModelStack(newModelStackMemory, modelStackWithParam, sizeof(ModelStackWithAutoParam));
  		modelStackWithParam = (ModelStackWithAutoParam*)newModelStackMemory;
  		modelStackWithParam->setTimelineCounter(nullptr);
-@@ -945,6 +1032,143 @@ void View::modEncoderAction_existentParam(int32_t whichModEncoder, int32_t offse
+@@ -945,6 +1032,263 @@ void View::modEncoderAction_existentParam(int32_t whichModEncoder, int32_t offse
  	}
  }
  
@@ -55812,7 +55812,10 @@ index 1a20da07c..b920ee58a 100644
 +		static uint32_t lastTurnTime = 0;
 +		uint32_t now = AudioEngine::audioSampleTimer;
 +		uint32_t sinceLast = now - lastTurnTime;
-+		int32_t msPerClick = (sinceLast < kSampleRate / 40) ? 20 : (sinceLast < kSampleRate / 16) ? 5 : 1;
++		int32_t msPerClick = sliceStartOneMsClicks            ? 1
++		                     : (sinceLast < kSampleRate / 40) ? 20
++		                     : (sinceLast < kSampleRate / 16) ? 5
++		                                                      : 1;
 +		lastTurnTime = now;
 +
 +		int32_t move = holder.getSliceStartMove(slice);
@@ -55852,10 +55855,127 @@ index 1a20da07c..b920ee58a 100644
 +	return true;
 +}
 +
++namespace {
++enum class SliceKnob : uint8_t { NONE, SLICE, START, PITCH };
++constexpr int32_t kSliceSemitone = (1 << 29) / 12; // Pitch adjust preset value per semitone
++
++PLACE_SDRAM_TEXT int32_t roundedDiv(int32_t a, int32_t b) {
++	return (a >= 0) ? (a + b / 2) / b : -((-a + b / 2) / b);
++}
++
++/// Which slice job mod button / knob has on this sound, as sliceKnobTurned() decides it
++PLACE_SDRAM_TEXT SliceKnob sliceKnobOf(Sound* sound, int32_t button, int32_t which) {
++	const Source& source = sound->sources[0];
++	if (sound->getSynthMode() == SynthMode::FM || source.oscType != OscType::SAMPLE || !source.isSliced()) {
++		return SliceKnob::NONE;
++	}
++	const ParamDescriptor& descriptor = sound->modKnobs[button][which].paramDescriptor;
++	if (descriptor.isSetToParamWithNoSource(params::LOCAL_OSC_A_START_OFFSET)) {
++		return SliceKnob::SLICE;
++	}
++	if (button == 7 && which == 0) {
++		return SliceKnob::START;
++	}
++	if (descriptor.isSetToParamWithNoSource(params::LOCAL_PITCH_ADJUST)) {
++		return SliceKnob::PITCH;
++	}
++	return SliceKnob::NONE;
++}
++
++/// The row's current slice, and its sample holder (nullptr if no sample is loaded)
++PLACE_SDRAM_TEXT int32_t currentSliceOf(Sound* sound, ParamManager* paramManager, SampleHolderForVoice** holder) {
++	int32_t value = paramManager->getPatchedParamSet()->getValue(params::LOCAL_OSC_A_START_OFFSET);
++	auto* range = static_cast<MultisampleRange*>(sound->sources[0].ranges.getElement(0));
++	*holder = (range != nullptr && range->sampleHolder.audioFile != nullptr) ? &range->sampleHolder : nullptr;
++	return deluge::slices::sliceFromPreset(value, sound->sources[0].sliceCount);
++}
++
++/// A slice start move in ms, and the most it can be (one slice), for Glass
++PLACE_SDRAM_TEXT void sliceStartMs(SampleHolderForVoice* holder, int32_t slice, int32_t* moveMs, int32_t* rangeMs) {
++	auto* sample = static_cast<Sample*>(holder->audioFile);
++	int32_t samplesPerMs = std::max<int32_t>(1, static_cast<int32_t>(sample->sampleRate / 1000));
++	uint32_t sliceStart;
++	uint32_t sliceEnd;
++	deluge::slices::sliceBounds(slice, std::max<int32_t>(holder->sliceCount, 1), holder->startPos,
++	                            static_cast<uint32_t>(holder->getEndPos()), &sliceStart, &sliceEnd);
++	*moveMs = roundedDiv(holder->getSliceStartMove(slice), samplesPerMs);
++	*rangeMs = std::max<int32_t>(1, roundedDiv(static_cast<int32_t>(sliceEnd - sliceStart), samplesPerMs));
++}
++} // namespace
++
++PLACE_SDRAM_TEXT bool View::sliceKnobForCompanion(Sound* sound, ParamManager* paramManager, int32_t button,
++                                                  int32_t which, int32_t* pos, int32_t* shown, bool* bipolar,
++                                                  char* name, size_t nameSize) {
++	SliceKnob knob = sliceKnobOf(sound, button, which);
++	if (knob == SliceKnob::NONE || paramManager == nullptr || paramManager->getPatchedParamSet() == nullptr) {
++		return false;
++	}
++	int32_t n = sound->sources[0].sliceCount;
++	SampleHolderForVoice* holder;
++	int32_t slice = currentSliceOf(sound, paramManager, &holder);
++	if (knob == SliceKnob::SLICE) {
++		*pos = roundedDiv(slice * 127, n - 1);
++		*shown = slice + 1;
++		*bipolar = false;
++		snprintf(name, nameSize, "Slice of %d", static_cast<int>(n));
++	}
++	else if (knob == SliceKnob::PITCH) {
++		int32_t value = paramManager->getPatchedParamSet()->getValue(params::LOCAL_PITCH_ADJUST);
++		int32_t semitones = std::clamp<int32_t>(roundedDiv(value, kSliceSemitone), -24, 24);
++		*pos = 64 + roundedDiv(semitones * 64, 24);
++		*shown = semitones;
++		*bipolar = true;
++		snprintf(name, nameSize, "Pitch (semitones)");
++	}
++	else {
++		int32_t moveMs = 0;
++		int32_t rangeMs = 1;
++		if (holder != nullptr) {
++			sliceStartMs(holder, slice, &moveMs, &rangeMs);
++		}
++		*pos = std::clamp<int32_t>(64 + roundedDiv(moveMs * 64, rangeMs), 0, 127);
++		*shown = moveMs;
++		*bipolar = true;
++		snprintf(name, nameSize, "Slice %d start ms", static_cast<int>(slice + 1));
++	}
++	*pos = std::clamp<int32_t>(*pos, 0, 127);
++	return true;
++}
++
++PLACE_SDRAM_TEXT bool View::sliceKnobClicksTo(Sound* sound, ParamManager* paramManager, int32_t button, int32_t which,
++                                              int32_t pos, int32_t* clicks) {
++	SliceKnob knob = sliceKnobOf(sound, button, which);
++	if (knob == SliceKnob::NONE || paramManager == nullptr || paramManager->getPatchedParamSet() == nullptr) {
++		return false;
++	}
++	pos = std::clamp<int32_t>(pos, 0, 127);
++	int32_t n = sound->sources[0].sliceCount;
++	SampleHolderForVoice* holder;
++	int32_t slice = currentSliceOf(sound, paramManager, &holder);
++	if (knob == SliceKnob::SLICE) {
++		*clicks = roundedDiv(pos * (n - 1), 127) - slice;
++	}
++	else if (knob == SliceKnob::PITCH) {
++		int32_t value = paramManager->getPatchedParamSet()->getValue(params::LOCAL_PITCH_ADJUST);
++		int32_t semitones = std::clamp<int32_t>(roundedDiv(value, kSliceSemitone), -24, 24);
++		*clicks = roundedDiv((pos - 64) * 24, 64) - semitones;
++	}
++	else {
++		*clicks = 0;
++		if (holder != nullptr) {
++			int32_t moveMs;
++			int32_t rangeMs;
++			sliceStartMs(holder, slice, &moveMs, &rangeMs);
++			*clicks = roundedDiv((pos - 64) * rangeMs, 64) - moveMs; // 1 ms a click (sliceStartOneMsClicks)
++		}
++	}
++	return true;
++}
++
  int32_t View::calculateKnobPosForModEncoderTurn(params::Kind kind, int32_t knobPos, int32_t offset) {
  	int32_t lowerLimit;
  	int32_t upperLimit = 64_i32;
-@@ -1007,6 +1231,20 @@ ModelStackWithAutoParam* View::getModelStackWithParam(int32_t whichModEncoder, b
+@@ -1007,6 +1351,20 @@ ModelStackWithAutoParam* View::getModelStackWithParam(int32_t whichModEncoder, b
  	return modelStackWithParam;
  }
  
@@ -55876,7 +55996,7 @@ index 1a20da07c..b920ee58a 100644
  // used to get name of parameter assigned to mod encoder
  void View::getParameterNameFromModEncoder(int32_t whichModEncoder, char* parameterName) {
  	bool noteTailsAllowedBefore;
-@@ -1118,6 +1356,13 @@ void View::displayModEncoderValuePopup(params::Kind kind, int32_t paramID, int32
+@@ -1118,6 +1476,13 @@ void View::displayModEncoderValuePopup(params::Kind kind, int32_t paramID, int32
  
  	// On OLED, display the name of the parameter on the first line of the popup
  	if (display->haveOLED()) {
@@ -55890,7 +56010,7 @@ index 1a20da07c..b920ee58a 100644
  		if (kind == params::Kind::PATCH_CABLE) {
  			parameter_name.append(sourceToStringShort(source1));
  			parameter_name.append("->");
-@@ -1128,8 +1373,9 @@ void View::displayModEncoderValuePopup(params::Kind kind, int32_t paramID, int32
+@@ -1128,8 +1493,9 @@ void View::displayModEncoderValuePopup(params::Kind kind, int32_t paramID, int32
  			parameter_name.append(modulation::params::getPatchedParamShortName(
  			    paramID, (ModControllableAudio*)view.activeModControllableModelStack.modControllable));
  		}
@@ -55902,7 +56022,7 @@ index 1a20da07c..b920ee58a 100644
  			if (kind == params::Kind::EXPRESSION) {
  				if (paramID == X_PITCH_BEND) {
  					parameter_name.append(deluge::l10n::get(deluge::l10n::String::STRING_FOR_PITCH_BEND));
-@@ -1205,7 +1451,26 @@ void View::displayModEncoderValuePopup(params::Kind kind, int32_t paramID, int32
+@@ -1205,7 +1571,26 @@ void View::displayModEncoderValuePopup(params::Kind kind, int32_t paramID, int32
  	}
  	else {
  		current_display_value = calculateKnobPosForDisplay(kind, paramID, newKnobPos + kKnobPosOffset);
@@ -55930,7 +56050,7 @@ index 1a20da07c..b920ee58a 100644
  	}
  
  	// Check if we need to update the notification (avoid excessive updates)
-@@ -1332,7 +1597,7 @@ int32_t View::calculateKnobPosForDisplay(params::Kind kind, int32_t paramID, int
+@@ -1332,7 +1717,7 @@ int32_t View::calculateKnobPosForDisplay(params::Kind kind, int32_t paramID, int
  	valueForDisplayFloat = (knobPosFloat / maxKnobPosFloat) * maxMenuValueFloat;
  
  	// check if parameter is pan or pitch, in which case, further adjust range from 0 - 50 to -25 to +25
@@ -55939,7 +56059,7 @@ index 1a20da07c..b920ee58a 100644
  		valueForDisplayFloat = valueForDisplayFloat - maxMenuRelativeValueFloat;
  	}
  
-@@ -1350,15 +1615,18 @@ void View::modEncoderButtonAction(uint8_t whichModEncoder, bool on) {
+@@ -1350,15 +1735,18 @@ void View::modEncoderButtonAction(uint8_t whichModEncoder, bool on) {
  
  	// If the learn button is pressed, user is trying to copy or paste, and the fact that we've ended up here means they
  	// can't
@@ -55962,7 +56082,7 @@ index 1a20da07c..b920ee58a 100644
  	if (activeModControllableModelStack.modControllable) {
  
  		if (Buttons::isShiftButtonPressed() && on) {
-@@ -1420,9 +1688,23 @@ void View::setKnobIndicatorLevels() {
+@@ -1420,9 +1808,23 @@ void View::setKnobIndicatorLevels() {
  	else {
  		indicator_leds::clearKnobIndicatorLevels();
  	}
@@ -55986,7 +56106,7 @@ index 1a20da07c..b920ee58a 100644
  	// timelineCounter and paramManager could be NULL - if the user is holding down an audition pad in Arranger,
  	// and that Output has no Clips. Especially if it's a MIDIInstrument (no ParamManager).
  	ModelStackWithAutoParam* modelStackWithParam =
-@@ -1434,6 +1716,10 @@ void View::setKnobIndicatorLevel(uint8_t whichModEncoder) {
+@@ -1434,6 +1836,10 @@ void View::setKnobIndicatorLevel(uint8_t whichModEncoder) {
  
  	if (modelStackWithParam->autoParam) {
  		int32_t value = modelStackWithParam->autoParam->getValuePossiblyAtPos(modPos, modelStackWithParam);
@@ -55997,7 +56117,7 @@ index 1a20da07c..b920ee58a 100644
  		ParamCollection* paramCollection = modelStackWithParam->paramCollection;
  		params::Kind kind = paramCollection->getParamKind();
  		isBipolar = isParamBipolar(kind, modelStackWithParam->paramId);
-@@ -1474,8 +1760,15 @@ void View::setKnobIndicatorLevel(uint8_t whichModEncoder) {
+@@ -1474,8 +1880,15 @@ void View::setKnobIndicatorLevel(uint8_t whichModEncoder) {
  	}
  	else {
  		if (modelStackWithParam->paramId == 255) {
@@ -56015,7 +56135,7 @@ index 1a20da07c..b920ee58a 100644
  			knobPos += kKnobPosOffset;
  		}
  		// is it not just a param? then its a patch cable
-@@ -1558,6 +1851,7 @@ void View::modButtonAction(uint8_t whichButton, bool on) {
+@@ -1558,6 +1971,7 @@ void View::modButtonAction(uint8_t whichButton, bool on) {
  
  				setKnobIndicatorLevels();
  				setModLedStates();
@@ -56023,7 +56143,7 @@ index 1a20da07c..b920ee58a 100644
  			}
  		}
  		else {
-@@ -1565,6 +1859,118 @@ void View::modButtonAction(uint8_t whichButton, bool on) {
+@@ -1565,6 +1979,118 @@ void View::modButtonAction(uint8_t whichButton, bool on) {
  			    whichButton, false, (ParamManagerForTimeline*)activeModControllableModelStack.paramManager);
  		}
  	}
@@ -56142,7 +56262,7 @@ index 1a20da07c..b920ee58a 100644
  }
  
  void View::setModLedStates() {
-@@ -1595,6 +2001,8 @@ void View::setModLedStates() {
+@@ -1595,6 +2121,8 @@ void View::setModLedStates() {
  		affectEntire = (uiContextType == UIType::INSTRUMENT_CLIP) ? ((InstrumentClip*)clip)->affectEntire : true;
  	}
  	indicator_leds::setLedState(IndicatorLED::AFFECT_ENTIRE, affectEntire);
@@ -56151,7 +56271,7 @@ index 1a20da07c..b920ee58a 100644
  
  	bool onAutomationClipView = false;
  
-@@ -2297,7 +2705,7 @@ void View::navigateThroughAudioOutputsForAudioClip(int32_t offset, AudioClip* cl
+@@ -2297,7 +2825,7 @@ void View::navigateThroughAudioOutputsForAudioClip(int32_t offset, AudioClip* cl
  }
  
  void View::navigateThroughPresetsForInstrumentClip(int32_t offset, ModelStackWithTimelineCounter* modelStack,
@@ -56160,7 +56280,7 @@ index 1a20da07c..b920ee58a 100644
  
  	AudioEngine::logAction("navigateThroughPresets");
  
-@@ -2521,7 +2929,7 @@ gotAnInstrument:
+@@ -2521,7 +3049,7 @@ gotAnInstrument:
  			}
  		}
  
@@ -56169,7 +56289,7 @@ index 1a20da07c..b920ee58a 100644
  
  		// Special case: when it is a saved MIDI preset (with a name), then we need to show the channel in a popup, as
  		// the name will print over the midi channel and we can't see it while changing it
-@@ -2543,8 +2951,8 @@ gotAnInstrument:
+@@ -2543,8 +3071,8 @@ gotAnInstrument:
  	// Or if we're on a Kit or Synth...
  	else {
  
@@ -56181,7 +56301,7 @@ index 1a20da07c..b920ee58a 100644
  getOut:
  			display->removeWorkingAnimation();
 diff --git a/src/deluge/gui/views/view.h b/src/deluge/gui/views/view.h
-index 823aee7b0..3b2806f94 100644
+index 823aee7b0..3226fe068 100644
 --- a/src/deluge/gui/views/view.h
 +++ b/src/deluge/gui/views/view.h
 @@ -71,7 +71,12 @@ public:
@@ -56208,11 +56328,20 @@ index 823aee7b0..3b2806f94 100644
  	void navigateThroughAudioOutputsForAudioClip(int32_t offset, AudioClip* clip, bool doBlink = false);
  	bool changeOutputType(OutputType newOutputType, ModelStackWithTimelineCounter* modelStack, bool doBlink = false);
  	void drawOutputNameFromDetails(OutputType outputType, int32_t slot, int32_t subSlot, char const* name,
-@@ -151,8 +157,12 @@ public:
+@@ -151,8 +157,21 @@ public:
  
  	bool isClipContext();
  
 +	bool sliceKnobTurned(int32_t whichModEncoder, int32_t offset, ModelStackWithAutoParam* modelStackWithParam);
++	/// AUTOSLICE on Glass: a sliced sound's gold knob as GOLD shows it (position 0-127, the number shown, a name).
++	/// False if that knob isn't one of the slice knobs right now
++	bool sliceKnobForCompanion(Sound* sound, ParamManager* params, int32_t button, int32_t which, int32_t* pos,
++	                           int32_t* shown, bool* bipolar, char* name, size_t nameSize);
++	/// AUTOSLICE on Glass: the clicks that take a slice knob to a GOLD position. False if not a slice knob
++	bool sliceKnobClicksTo(Sound* sound, ParamManager* params, int32_t button, int32_t which, int32_t pos,
++	                       int32_t* clicks);
++	/// While Glass turns Custom 3: every click is 1 ms, however fast they come
++	bool sliceStartOneMsClicks = false;
  	int32_t calculateKnobPosForModEncoderTurn(deluge::modulation::params::Kind kind, int32_t knobPos, int32_t offset);
  
 +	/// Companion: where a gold knob sits now, as a turn of it would read it; INT32_MIN if it has no param
@@ -56221,7 +56350,7 @@ index 823aee7b0..3b2806f94 100644
  private:
  	void pretendModKnobsUntouchedForAWhile();
  	void instrumentBeenEdited();
-@@ -172,6 +182,13 @@ private:
+@@ -172,6 +191,13 @@ private:
  	                                    ModelStackWithAutoParam* modelStackWithParam, bool noteTailsAllowedBefore);
  	ModelStackWithAutoParam* getModelStackWithParam(int32_t whichModEncoder, bool& noteTailsAllowedBefore);
  
@@ -56978,7 +57107,7 @@ index 8ba4446a9..b40f41e82 100644
  	NumericLayer* topLayer = nullptr;
  	int8_t nextTransitionDirection = 0;
 diff --git a/src/deluge/hid/hid_sysex.cpp b/src/deluge/hid/hid_sysex.cpp
-index 51a40bfd2..63c6e964f 100644
+index 51a40bfd2..149ca1141 100644
 --- a/src/deluge/hid/hid_sysex.cpp
 +++ b/src/deluge/hid/hid_sysex.cpp
 @@ -1,15 +1,83 @@
@@ -57065,7 +57194,7 @@ index 51a40bfd2..63c6e964f 100644
  #include <cstring>
  
  MIDICable* midiDisplayCable = nullptr;
-@@ -17,6 +85,6474 @@ int32_t midiDisplayUntil = 0;
+@@ -17,6 +85,6499 @@ int32_t midiDisplayUntil = 0;
  uint8_t* oledDeltaImage = nullptr;
  bool oledDeltaForce = true;
  
@@ -58552,6 +58681,21 @@ index 51a40bfd2..63c6e964f 100644
 +				cable = true;
 +			}
 +			knobPos = std::clamp<int32_t>(knobPos, cable ? -192 : -64, 64);
++			// AUTOSLICE: on a sliced sample the slice knobs show the slice, the slice's start move (ms) and semitones
++			int32_t slicePos;
++			int32_t sliceShown;
++			bool sliceBipolar;
++			char sliceName[kStateNameMax + 1];
++			if (view.sliceKnobForCompanion(sound, params, button, w, &slicePos, &sliceShown, &sliceBipolar, sliceName,
++			                               sizeof(sliceName))) {
++				out[i++] = sliceBipolar ? 1 : 0;
++				out[i++] = static_cast<uint8_t>(slicePos);
++				const int32_t v = std::clamp<int32_t>(sliceShown + 8192, 0, 16383);
++				out[i++] = (v >> 7) & 0x7F;
++				out[i++] = v & 0x7F;
++				i += putName(out + i, sliceName);
++				continue;
++			}
 +			const int32_t shown = found ? view.calculateKnobPosForDisplay(kind, paramId, knobPos + 64) : 0;
 +			const bool bipolar = cable || (found && view.calculateKnobPosForDisplay(kind, paramId, 0) < 0);
 +			// A cable's position covers its whole range, -100% to +100% (flag 2), so the middle is none
@@ -62481,6 +62625,16 @@ index 51a40bfd2..63c6e964f 100644
 +				continue; // It didn't take
 +			}
 +		}
++		// AUTOSLICE: a slice knob moves in slices, ms or semitones, so go there in those clicks
++		int32_t clicks;
++		if (view.sliceKnobClicksTo(sound, params, button, which, pendingGold[k] + 64, &clicks)) {
++			if (clicks != 0) {
++				view.sliceStartOneMsClicks = true;
++				view.modEncoderAction(which, clicks);
++				view.sliceStartOneMsClicks = false;
++			}
++			continue;
++		}
 +		const int32_t now = view.companionModKnobPos(which);
 +		if (now == INT32_MIN) {
 +			continue;
@@ -63540,7 +63694,7 @@ index 51a40bfd2..63c6e964f 100644
  void HIDSysex::sysexReceived(MIDICable& cable, uint8_t* data, int32_t len) {
  	if (len < 3) {
  		return;
-@@ -35,6 +6571,10 @@ void HIDSysex::sysexReceived(MIDICable& cable, uint8_t* data, int32_t len) {
+@@ -35,6 +6596,10 @@ void HIDSysex::sysexReceived(MIDICable& cable, uint8_t* data, int32_t len) {
  		readBlock(cable);
  		break;
  
@@ -63551,7 +63705,7 @@ index 51a40bfd2..63c6e964f 100644
  	default:
  		break;
  	}
-@@ -50,6 +6590,8 @@ void HIDSysex::requestOLEDDisplay(MIDICable& cable, uint8_t* data, int32_t len)
+@@ -50,6 +6615,8 @@ void HIDSysex::requestOLEDDisplay(MIDICable& cable, uint8_t* data, int32_t len)
  	else if (data[2] == 2 || data[2] == 3) {
  		// bool force = (data[4] == 3);
  		bool force = (data[2] == 3);
@@ -63560,7 +63714,7 @@ index 51a40bfd2..63c6e964f 100644
  		midiDisplayCable = &cable;
  		// two seconds
  		midiDisplayUntil = AudioEngine::audioSampleTimer + 2 * kSampleRate;
-@@ -68,6 +6610,30 @@ void HIDSysex::requestOLEDDisplay(MIDICable& cable, uint8_t* data, int32_t len)
+@@ -68,6 +6635,30 @@ void HIDSysex::requestOLEDDisplay(MIDICable& cable, uint8_t* data, int32_t len)
  			send7SegData(cable);
  		}
  	}
@@ -63591,7 +63745,7 @@ index 51a40bfd2..63c6e964f 100644
  	// else if (data[4] == 4) { // SWAP
  	else if (data[2] == 4) { // SWAP
  		deluge::hid::display::swapDisplayType();
-@@ -79,6 +6645,12 @@ void HIDSysex::sendDisplayIfChanged() {
+@@ -79,6 +6670,12 @@ void HIDSysex::sendDisplayIfChanged() {
  	// NB: timer is only used for throttling, under good conditions sending
  	// is driven by the display subsystem only
  	uiTimerManager.unsetTimer(TimerName::SYSEX_DISPLAY);
@@ -63604,7 +63758,7 @@ index 51a40bfd2..63c6e964f 100644
  	if (midiDisplayCable == nullptr || AudioEngine::audioSampleTimer > midiDisplayUntil) {
  		return;
  	}
-@@ -89,10 +6661,12 @@ void HIDSysex::sendDisplayIfChanged() {
+@@ -89,10 +6686,12 @@ void HIDSysex::sendDisplayIfChanged() {
  		return;
  	}
  
@@ -63619,7 +63773,7 @@ index 51a40bfd2..63c6e964f 100644
  		send7SegData(*midiDisplayCable);
  	}
  }
-@@ -236,3 +6810,514 @@ void HIDSysex::readBlock(MIDICable& cable) {
+@@ -236,3 +6835,514 @@ void HIDSysex::readBlock(MIDICable& cable) {
  	                                     // 		device->sendSysex(reply, packed + 7); //
  	cable.sendSysex(reply, packed + 10); //
  }
@@ -81549,10 +81703,10 @@ index 000000000..d801dfeea
 +	CHECK(Patch::isUsedBy(Patch::SNAPPY_DECAY, Engine::TIA));
 +}
 diff --git a/website/src/content/docs/features/community_features.mdx b/website/src/content/docs/features/community_features.mdx
-index 714e25fcf..b5dea6d26 100644
+index 714e25fcf..7d48f3ec9 100644
 --- a/website/src/content/docs/features/community_features.mdx
 +++ b/website/src/content/docs/features/community_features.mdx
-@@ -788,6 +788,45 @@ Here is a list of features that have been added to the firmware as a list, group
+@@ -788,6 +788,48 @@ Here is a list of features that have been added to the firmware as a list, group
  
  - (#3213) <Badge text="c1.3" variant="tip" /> A new option, 'Launch Exclusively', isolates a clip section from all other launch activity. This option is found to the left of option 'Launch non-exclusively' when selecting the section's number of repetitions. As a complement to non-exclusive sections that arm and turn off when another section is launched, exclusive sections remain independant and continue playing.
  
@@ -81594,11 +81748,14 @@ index 714e25fcf..b5dea6d26 100644
 +    Stock firmware plays a sliced row's whole sample.
 +  - CPU: a sliced row costs the same as a plain sample row (measured with 1 to 16 rows). Includes the upstream slicer
 +    fixes #5452 and #5454.
++  - Bribeluge Glass (v1.76): on a sliced row the gold knobs read `Slice of 16` with the slice number,
++    `Slice 5 start ms` with the move, and `Pitch (semitones)`. Dragging them on the tablet moves whole slices,
++    milliseconds and semitones, as the hardware knobs do.
 +
  ## 4.3 - Instrument Clip View - General Features
  
  These features were added to the Instrument Clip View and affect Synth, Kit and MIDI instrument clip types.
-@@ -1046,7 +1085,6 @@ For a detailed description of this feature, please refer to the feature document
+@@ -1046,7 +1088,6 @@ For a detailed description of this feature, please refer to the feature document
      norns, turn off the Midigrid mod in the mod menu, or determine another method to pause the grid updating MIDI
      messages from norns.
    - The functionality of the grid changes with each norns script.
@@ -81606,7 +81763,7 @@ index 714e25fcf..b5dea6d26 100644
      1. Connect Deluge to norns with a USB cable for MIDI.
      2. Install [Midigrid](https://llllllll.co/t/midigrid-use-launchpads-midi-grid-controllers-with-norns/42336/) on your norns, turn on the mod, set to 128 grid size.
      3. Turn on two features in the `COMMUNITY FEATURES` menu (via `SETTINGS > COMMUNITY FEATURES`): "Highlight
-@@ -1321,6 +1359,18 @@ for the Lumi Keys Studio Edition, described below.
+@@ -1321,6 +1362,18 @@ for the Lumi Keys Studio Edition, described below.
    - While Lumi has limited options for MPE separation, it will be configured to align with the dominant MPE range
      defined on the Deluge (upper or lower dominant).
  
@@ -81625,7 +81782,7 @@ index 714e25fcf..b5dea6d26 100644
  ## 5. Community Features Menu (aka Runtime Settings)
  
  In the main menu of the Deluge (accessed by pressing both "SHIFT" + the "SELECT" encoder) there is
-@@ -1368,6 +1418,8 @@ Note: these settings are saved to `SETTINGS/CommunityFeatures.XML` on your SD ca
+@@ -1368,6 +1421,8 @@ Note: these settings are saved to `SETTINGS/CommunityFeatures.XML` on your SD ca
    - With the "7SEG" mode, the deluge will boot with the emulated display.
    - This option is technically available also on deluge with 7SEG hardware. But as you need an external display to
      render the OLED screen, it is of more limited use.

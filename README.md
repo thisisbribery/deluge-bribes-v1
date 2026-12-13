@@ -1,6 +1,6 @@
 <a id="readme-top"></a>
 
-# BRIBELUGE: Deluge Bribes FW v1.75
+# BRIBELUGE: Deluge Bribes FW v1.76
 
 > **Contributing and beta testing:** anyone is welcome to contribute and beta test. Please send bug reports and feature requests through the [Issues](https://github.com/thisisbribery/deluge-bribes-v1/issues) tab, and code changes through [Pull requests](https://github.com/thisisbribery/deluge-bribes-v1/pulls). Fair warning: I'm not overly responsive, and this won't turn into a wild free-for-all feature set. It's designed to be a contained set of instruments. Open to input though! This repo is for Bribeluge only: to contribute to the Deluge firmware itself, go to the [community firmware](https://github.com/SynthstromAudible/DelugeFirmware) ([delugecommunity.com](https://delugecommunity.com/)).
 
@@ -10,7 +10,7 @@ I build Bribeluge for those who want more wonk, more destruction options, more s
 
 **Built on the community firmware:** Bribeluge is a set of additions. The firmware underneath is the work of Rohan Hill and Synthstrom Audible, who made the Deluge and open sourced its firmware, and of the volunteers who have built the [Deluge Community Firmware](https://delugecommunity.com/) since. Anything Bribeluge does that isn't in the numbered list below is theirs, not mine: see the community firmware's own [feature list](https://github.com/SynthstromAudible/DelugeFirmware/blob/v1.3.0/docs/community_features.md). More in [Design and credit](#design-and-credit).
 
-**Source code (GPL-3.0):** the complete source, with the community firmware's full history and contributors, is at [thisisbribery/DelugeFirmware](https://github.com/thisisbribery/DelugeFirmware), a fork of the community firmware. This release is tag [`bribes-v1.75`](https://github.com/thisisbribery/DelugeFirmware/tree/bribes-v1.75), the exact commit the bin was built from, and a full source download on the [v1.75 release](https://github.com/thisisbribery/deluge-bribes-v1/releases/tag/v1.75). See [Source code](#source-code).
+**Source code (GPL-3.0):** the complete source, with the community firmware's full history and contributors, is at [thisisbribery/DelugeFirmware](https://github.com/thisisbribery/DelugeFirmware), a fork of the community firmware. This release is tag [`bribes-v1.76`](https://github.com/thisisbribery/DelugeFirmware/tree/bribes-v1.76), the exact commit the bin was built from, and a full source download on the [v1.76 release](https://github.com/thisisbribery/deluge-bribes-v1/releases/tag/v1.76). See [Source code](#source-code).
 
 What Bribeluge adds:
 
@@ -73,9 +73,9 @@ Names in **bold capitals** in brackets are what the 7-segment display shows.
 
 **Everything in one zip:** the firmware, every preset below and the steps for putting them on the SD card download together from [thisisbribery.com/bribeluge](https://www.thisisbribery.com/bribeluge/#download). The files here are the same ones, piece by piece.
 
-[`firmware/deluge-bribes-v1.75.bin`](firmware/deluge-bribes-v1.75.bin)
+[`firmware/deluge-bribes-v1.76.bin`](firmware/deluge-bribes-v1.76.bin)
 
-SHA-256: `6667d385f40765a095b5e96a73cfea0fbd40b04733d78e9ce2d53323242f366c`
+SHA-256: `ecfdd694a0e41b3017f5ae5462dc3e300d6ed482efa4f55a3b0137099311fd55`
 
 Presets (optional), copied to the same place on the SD card:
 
@@ -111,7 +111,7 @@ Presets (optional), copied to the same place on the SD card:
 
 ## Install
 
-1. Copy `deluge-bribes-v1.75.bin` to the top level of the Deluge's SD card. Remove any other `.bin` files from the top level.
+1. Copy `deluge-bribes-v1.76.bin` to the top level of the Deluge's SD card. Remove any other `.bin` files from the top level.
 2. Turn the Deluge off.
 3. Hold **SHIFT** and switch the Deluge on. Let go once it starts loading the new firmware.
 
@@ -1578,7 +1578,7 @@ It talks plain USB MIDI. The display mirror is the Deluge Community firmware's s
 - **Top bar:** Play, Record, the tempo, the Deluge's display mirrored (7SEG or OLED, switchable; the Deluge's own display stays on either way), Back, the select knob left and right, and a big SELECT button.
 - **Readout:** whatever the display shows, spelled out in full English (no four letter abbreviations), with a menu item's name and value side by side.
 - **Track:** a drawing of the engine, the main settings as knobs (greyed out where the Deluge would say **CANT**), and each engine's own controls and switches: a drum engine's controls, the 303's knobs and filter. They work both ways: drag a knob up or down with a finger or the mouse and the Deluge follows, as if you'd turned it there; turn it on the Deluge and the knob moves. Tap a knob without dragging and it opens on the Deluge. Tap a switch to step it to its next setting. Every engine gets its own panel (below, and [Engine panels](#33-engine-panels)).
-- **Gold knobs:** the two knobs of each of the eight mod buttons, with the lit pair glowing. Drag one to turn it: if its mod button isn't lit, the Deluge lights it first, as only the lit pair turns. It goes through the Deluge's own knob, so the value popup, affect all on a kit and holding notes for parameter locks work as with your hand on it. A knob on a patch cable covers its whole range, -50 to +50. Tap a pair to light its mod button.
+- **Gold knobs:** the two knobs of each of the eight mod buttons, with the lit pair glowing. Drag one to turn it: if its mod button isn't lit, the Deluge lights it first, as only the lit pair turns. It goes through the Deluge's own knob, so the value popup, affect all on a kit and holding notes for parameter locks work as with your hand on it. A knob on a patch cable covers its whole range, -50 to +50. On an [AUTOSLICE](#46-autoslice) row the slice knobs read the slice, the slice start in ms and the pitch in semitones, and dragging them moves in those steps. Tap a pair to light its mod button.
 - **Kits:** every row's engine, and a list of the kit's sample rows that light as they play. Tap one to open its sample's waveform.
 - **Pickers and browsers:** SHIFT + SYNTH and SHIFT + KIT as picture tiles, preset folders as a scrollable list. Tap to choose, tap again to load. Choosing an engine, an oscillator type or a crush, saturation or master clip type gets picture tiles too: see [Picture pickers](#picture-pickers).
 - **Follows the Deluge:** the screen goes where the Deluge goes, so there's nothing to scroll to find. A menu, SHIFT + SYNTH, SHIFT + KIT, a browser, a waveform or the song view opens at the top with its selection in view. Choose a new kit or synth, or change track, and the page centres on its main panel, ready to play. Back out of a menu without changing anything and you're where you left off. Open a setting on the Deluge and its knob scrolls into view.
@@ -2090,7 +2090,7 @@ An audio clip can record or play the computer's audio: **AUDIO SOURCE > USB INPU
 - Bribeluge keeps its USB AUDIO settings in a different place in the Deluge's memory from the community firmware's, so they don't carry over if you go back and forth.
 - Kits are routed as a whole, not row by row.
 - **Windows:** since v1.56 MULTITRACK describes its channels the way Windows 11's built-in driver expects (eight out as 7.1, four in as quad); before, it could fail to load the device in that mode. The Windows side hasn't been confirmed on a Windows machine yet: reports welcome in [Issues](https://github.com/thisisbribery/deluge-bribes-v1/issues).
-- The full details, including sending a track out through an effect on the computer and back, are on the [USB audio page](https://github.com/thisisbribery/DelugeFirmware/blob/bribes-v1.75/website/src/content/docs/features/usb_audio.mdx) in the source.
+- The full details, including sending a track out through an effect on the computer and back, are on the [USB audio page](https://github.com/thisisbribery/DelugeFirmware/blob/bribes-v1.76/website/src/content/docs/features/usb_audio.mdx) in the source.
 
 USB audio is the community firmware's, by m-m-adams, merged after v1.3.0 and in Bribeluge ahead of a community release. The multitrack mode is sticknobills' [USB Multitrack Audio 2.0](https://github.com/sticknobills/DelugeFirmware/releases/tag/USB-Multitrack-Audio). See [Design and credit](#design-and-credit).
 
@@ -2510,6 +2510,7 @@ On a sliced row the last two gold knob modes change jobs:
 - Slice and pitch locks are ordinary automation, so snapshots, scenes and LINK capture them. Slice start moves belong to the row, like its markers: they aren't in undo, snapshots or scenes.
 - STRETCH repeat mode ignores slicing. CHOP works on a sliced row: each slice chops from its own start.
 - Songs and presets save the slice count and slice starts only when used, so older songs load and sound the same. Older firmware plays a sliced row's whole sample.
+- **Glass** (v1.76): the gold knobs read **Slice of 16** with the slice you're on, **Slice 5 start ms** with that slice's move, and **Pitch (semitones)**. Drag them on the tablet and they move whole slices, milliseconds and semitones, as the knobs on the Deluge do.
 - Includes two community firmware fixes to the kit slicer by gismya ([#5452](https://github.com/SynthstromAudible/DelugeFirmware/pull/5452), [#5454](https://github.com/SynthstromAudible/DelugeFirmware/pull/5454)).
 
 [Back to top](#readme-top)
@@ -2644,6 +2645,7 @@ My approach to Bribeluge isn't to stack features on top of the Deluge's existing
 
 Newest first: what changed in each release, why, and what it taught me.
 
+- **v1.76: AUTOSLICE in Glass.** On a sliced row, [Glass](#27-bribeluge-glass)'s gold knobs now say what they do: **Slice of 16** with the slice you're on, **Slice 5 start ms** with that slice's start move, and **Pitch (semitones)**. *Fixed:* dragging those knobs in Glass on v1.75 overshot, four slices at a time on 16 slices; now a drag moves whole slices, milliseconds and semitones, as the hardware knobs do. Every sound is the same as v1.75. *Why:* Glass showed a sliced row's knobs as a raw start offset, bitcrush and pitch, which told you nothing about the slices. *Learned:* Glass sends a knob position and the Deluge turns it into clicks, so a knob whose clicks are slices or semitones has to translate the position itself; the labels alone wouldn't have fixed the drag. The Glass page didn't change: the Deluge sends the names and numbers.
 - **v1.75: AUTOSLICE.** [AUTOSLICE](#46-autoslice) splits a sample into 2 to 64 even slices inside one kit row, while it plays, with no save step: SHIFT + the pulse width pad, press it again, pick the number and press SELECT. CUSTOM 2 picks the slice (hold a step to lock it, hold the row's pad to play through them), CUSTOM 3 moves a slice's start for every step on it, and CUSTOM 1 sets the pitch in semitones. Reslicing keeps every lock on the same part of the sample. A sliced row costs the same CPU as a plain sample. This release also brings in two community firmware fixes to the kit slicer by gismya ([#5452](https://github.com/SynthstromAudible/DelugeFirmware/pull/5452), [#5454](https://github.com/SynthstromAudible/DelugeFirmware/pull/5454)), merged after v1.3.0. *Why:* chopping a loop on the Deluge meant stopping, slicing it out to a kit of new files and saving, so nobody did it mid-jam. *Learned:* the first idea, a synth with a slice per note, felt like pitching up the keyboard, not playing a break; one row with a knob per step plays like a sampler. And the slice start moves first fit in two bytes, which stopped them at 743 ms: plenty on a 16th of a loop, not on a long slice.
 - **v1.74: CHOP.** A third PITCH/SPEED setting for samples and audio clips: [CHOP](#45-chop) stretches the way late-80s rack samplers did, repeating or skipping a fixed slice instead of hiding the splice, so slowed loops chatter and sped-up ones stutter. Press the PITCH/SPEED pad again for the slice length, 8 to 50 ms. It costs the same CPU as the Deluge's own stretch or a little less. This release also brings in two community firmware fixes to the time stretch by m-m-adams ([#5273](https://github.com/SynthstromAudible/DelugeFirmware/pull/5273), [#5292](https://github.com/SynthstromAudible/DelugeFirmware/pull/5292)), merged after v1.3.0, so a stretch that jumps back near the start of a sample no longer reads before it. Thanks to borututuforte on Reddit for the request, and to alphaminus, whose fork the stretch comes from. *Why:* the old samplers' stretch is a sound people chase, not a flaw, and the Deluge already had everything around it. *Learned:* the first test put the chop length on the CRUSH knob, which took bitcrush away on every CHOP sound; the setting belongs on the pad that turns CHOP on.
 - **v1.73: BRUNO106's HPF, tidied.** The first time a [BRUNO106](#26-bruno106) track's HPF slider left FLAT, the Deluge set up the filter's memory in the middle of making the sound, which can cost a busy song a buffer. It now sets it up straight after, so the first few milliseconds after switching the HPF on play flat. Every sound is the same as v1.72. *Why:* the last place the weekend sweep found where an engine asked for memory while the audio was being made. *Learned:* the HPF setting lives with the engine's own settings, which a dozen places can change (menus, Glass, presets, snapshots), so there's no single moment to set it up ahead of time; doing it right after the render covers every one of them.
