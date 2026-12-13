@@ -1,6 +1,6 @@
 <a id="readme-top"></a>
 
-# BRIBELUGE: Deluge Bribes FW v1.71
+# BRIBELUGE: Deluge Bribes FW v1.72
 
 > **Contributing and beta testing:** anyone is welcome to contribute and beta test. Please send bug reports and feature requests through the [Issues](https://github.com/thisisbribery/deluge-bribes-v1/issues) tab, and code changes through [Pull requests](https://github.com/thisisbribery/deluge-bribes-v1/pulls). Fair warning: I'm not overly responsive, and this won't turn into a wild free-for-all feature set. It's designed to be a contained set of instruments. Open to input though! This repo is for Bribeluge only: to contribute to the Deluge firmware itself, go to the [community firmware](https://github.com/SynthstromAudible/DelugeFirmware) ([delugecommunity.com](https://delugecommunity.com/)).
 
@@ -10,7 +10,7 @@ I build Bribeluge for those who want more wonk, more destruction options, more s
 
 **Built on the community firmware:** Bribeluge is a set of additions. The firmware underneath is the work of Rohan Hill and Synthstrom Audible, who made the Deluge and open sourced its firmware, and of the volunteers who have built the [Deluge Community Firmware](https://delugecommunity.com/) since. Anything Bribeluge does that isn't in the numbered list below is theirs, not mine: see the community firmware's own [feature list](https://github.com/SynthstromAudible/DelugeFirmware/blob/v1.3.0/docs/community_features.md). More in [Design and credit](#design-and-credit).
 
-**Source code (GPL-3.0):** the complete source, with the community firmware's full history and contributors, is at [thisisbribery/DelugeFirmware](https://github.com/thisisbribery/DelugeFirmware), a fork of the community firmware. This release is tag [`bribes-v1.71`](https://github.com/thisisbribery/DelugeFirmware/tree/bribes-v1.71), the exact commit the bin was built from, and a full source download on the [v1.71 release](https://github.com/thisisbribery/deluge-bribes-v1/releases/tag/v1.71). See [Source code](#source-code).
+**Source code (GPL-3.0):** the complete source, with the community firmware's full history and contributors, is at [thisisbribery/DelugeFirmware](https://github.com/thisisbribery/DelugeFirmware), a fork of the community firmware. This release is tag [`bribes-v1.72`](https://github.com/thisisbribery/DelugeFirmware/tree/bribes-v1.72), the exact commit the bin was built from, and a full source download on the [v1.72 release](https://github.com/thisisbribery/deluge-bribes-v1/releases/tag/v1.72). See [Source code](#source-code).
 
 What Bribeluge adds:
 
@@ -71,9 +71,9 @@ Names in **bold capitals** in brackets are what the 7-segment display shows.
 
 **Everything in one zip:** the firmware, every preset below and the steps for putting them on the SD card download together from [thisisbribery.com/bribeluge](https://www.thisisbribery.com/bribeluge/#download). The files here are the same ones, piece by piece.
 
-[`firmware/deluge-bribes-v1.71.bin`](firmware/deluge-bribes-v1.71.bin)
+[`firmware/deluge-bribes-v1.72.bin`](firmware/deluge-bribes-v1.72.bin)
 
-SHA-256: `037e496b5365618d6b78578df3be8ea7a3432bd4d30f6adaee5faf944ebd2744`
+SHA-256: `189254c8af54b086476fdeff61ea78227f8dc990635a8ebaf53bdb9ee360e5db`
 
 Presets (optional), copied to the same place on the SD card:
 
@@ -109,7 +109,7 @@ Presets (optional), copied to the same place on the SD card:
 
 ## Install
 
-1. Copy `deluge-bribes-v1.71.bin` to the top level of the Deluge's SD card. Remove any other `.bin` files from the top level.
+1. Copy `deluge-bribes-v1.72.bin` to the top level of the Deluge's SD card. Remove any other `.bin` files from the top level.
 2. Turn the Deluge off.
 3. Hold **SHIFT** and switch the Deluge on. Let go once it starts loading the new firmware.
 
@@ -1666,6 +1666,7 @@ At the bottom of the track and song views: the USB audio mode, whether the compu
 <details>
 <summary>Changelog</summary>
 
+- **v1.72:** *Fixed:* after dragging the [BRASH101](#44-brash101) ENV sliders or graph, the amp envelope stopped following the Deluge. The delay Time knobs on the 303, BRIBERSAW and CHIP panels now go up for a longer delay, like BRASH101's. Glass learns from the Deluge how it numbers its filter and oscillator lists, so older firmware gets the right filter when you pick one (on v1.65 and older it works this out by itself). The BRIBELUGE CONNECTED animation waits for Bribeluge to answer, so a Deluge on other firmware doesn't get it, and it's skipped when your device asks for reduced motion.
 - **v1.71:** *Fixed:* picking OLED in the top bar swapped the Deluge's own display type, so a 7SEG Deluge went dark. Now the 7SEG keeps running and the Deluge draws the OLED picture for Glass alone, popups included. Close Glass or pull the cable and the picture just stops, with nothing to undo. Glass remembers which view you picked; on firmware before v1.71 it stays on 7SEG.
 - **v1.68.1:** *Fixed:* the delay amount moved the feedback too on sounds saved before the delay had its own feedback, which includes most presets; it moves only the amount now, and Fdbk shows the feedback you hear. BRASH101 has a card in the synth and engine pickers.
 - **v1.67:** the [BRASH101](#44-brash101) panel, laid out as the SH-101 with levers you drag (they click into each position) or tap, and delay amount, time and feedback.
@@ -2087,7 +2088,7 @@ An audio clip can record or play the computer's audio: **AUDIO SOURCE > USB INPU
 - Bribeluge keeps its USB AUDIO settings in a different place in the Deluge's memory from the community firmware's, so they don't carry over if you go back and forth.
 - Kits are routed as a whole, not row by row.
 - **Windows:** since v1.56 MULTITRACK describes its channels the way Windows 11's built-in driver expects (eight out as 7.1, four in as quad); before, it could fail to load the device in that mode. The Windows side hasn't been confirmed on a Windows machine yet: reports welcome in [Issues](https://github.com/thisisbribery/deluge-bribes-v1/issues).
-- The full details, including sending a track out through an effect on the computer and back, are on the [USB audio page](https://github.com/thisisbribery/DelugeFirmware/blob/bribes-v1.71/website/src/content/docs/features/usb_audio.mdx) in the source.
+- The full details, including sending a track out through an effect on the computer and back, are on the [USB audio page](https://github.com/thisisbribery/DelugeFirmware/blob/bribes-v1.72/website/src/content/docs/features/usb_audio.mdx) in the source.
 
 USB audio is the community firmware's, by m-m-adams, merged after v1.3.0 and in Bribeluge ahead of a community release. The multitrack mode is sticknobills' [USB Multitrack Audio 2.0](https://github.com/sticknobills/DelugeFirmware/releases/tag/USB-Multitrack-Audio). See [Design and credit](#design-and-credit).
 
@@ -2567,6 +2568,7 @@ My approach to Bribeluge isn't to stack features on top of the Deluge's existing
 
 Newest first: what changed in each release, why, and what it taught me.
 
+- **v1.72: Weekend sweep.** A review of everything that shipped from v1.63 to v1.71, and a fix for each thing it found. *Fixed:* in [scenes](#42-scenes), holding AFFECT ENTIRE in song view and letting go inside a clip flipped that clip's AFFECT ENTIRE and left song view's stuck on, and a scene edited while the card was busy could miss its undo step. On a song saved before the delay had its own feedback, SHIFT + the delay amount knob started the feedback from almost nothing; it now starts from the amount, as the menu does. Moving the delay amount in [Glass](#27-bribeluge-glass) on a sound with a cable or automation on it no longer freezes the feedback. The [CHIP](#43-chip) filter's morph knob is called morph, not LPF drive. Scrolling a parked [mono line](#swapping-synths) back onto a mono preset no longer re-guesses the song's scale. Glass reads an oscillator set to INPUT R or INPUT STEREO correctly. The 303 no longer asks for memory while it plays, and the DX7 core gives back 4 KB of on-chip memory it no longer used. *Why:* a dozen releases in a weekend, so it was time to stop and read them all again before adding more. *Learned:* most of what the review found sat where two features meet (scenes and views, the old delay and Glass, scale mode and the mono sequencer), not inside any one of them. Every sound is the same as v1.71.
 - **v1.71: Glass's OLED view keeps the 7SEG on.** Picking OLED in [Glass](#27-bribeluge-glass) used to swap the Deluge's own display type, so a 7SEG Deluge went dark until you switched back, and stayed dark if the tablet dropped off first. Now the 7SEG keeps running and the Deluge draws the OLED picture for Glass alone, popups and scrolling names included. Close Glass or pull the cable and the picture just stops: there's nothing to undo. On an OLED Deluge the OLED button is the plain mirror, as before, and the 7SEG button no longer blanks the OLED. *Why:* the Deluge's own display should never switch off. *Learned:* the Deluge draws its OLED screen fresh from the song every time, so a second, hidden OLED can draw it too, as long as it only takes over for the length of one frame and hands straight back. BENCH2 played the same with Glass's OLED view on or off (load within 0.2%).
 - **v1.70: Keep the init, and SHIFT holds.** The [synth browser](#keeping-the-init-init)'s category lists now start with **INIT**: the sound each type plays while you scroll the types, kept on the track with SELECT and named after the type (**BRUNO106_1**, **BRUNO106_2**...). BRIBERSAW's and CHIP's init now have their presets' gold knobs (DETUNE and SHIFT on CUSTOM 3, glide and SHAPE on CUSTOM 2) instead of decimation and bitcrush. *Fixed:* on [BRIBERSAW](#41-bribersaw), SHIFT dropped in and out under load, worst on the LEAD presets, so turning it up didn't hold, though the knob and Glass showed the value. Every other note sounds exactly as in v1.69. *Why:* you could hear every engine's own sound while picking a type and then never find it again. *Learned:* that sound is built in code each time, not loaded from a file, so the browser had nothing to list. Only an empty folder let you keep it, and every type ships presets. SHIFT's fault was a CPU fallback that changed the sound itself: it switched SHIFT off whenever the load got high, and SHIFT is what pushed the load up, so the two chased each other. The fallback now decides once when each note starts and only thins the saws.
 - **v1.69: Swap the synth, keep the line.** A [mono sequencer](#swapping-synths) line now keeps its octaves, slides and accents when you swap its synth for another mono one: a 303 line plays straight on a BRASH101, BROOG or any MONO or LEGATO preset, or out to MIDI or CV. A poly preset parks the line and the next mono one brings it back, so you can turn SELECT through a folder of presets and hear the line on each. New steps on a mono clip now always come in plain: since v1.68, touching an accented step could make 127 the default, so every new step came in accented. *Why:* the point of a 303 line on the Deluge is hearing it on other synths, and swapping off the 303 dropped it out of the mono sequencer, so the line fell apart. *Learned:* the 303 made its clips mono without ever setting the clip's own Mono Seq switch, so the switch was off underneath every 303 line. Any swap took the 303 away and the line with it. And the accent default came from a stock habit: the Deluge takes the velocity of the last note you touched as the default for new ones, which is handy for a keyboard part and wrong for accents.

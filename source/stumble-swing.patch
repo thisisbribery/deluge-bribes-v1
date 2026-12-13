@@ -4017,7 +4017,7 @@ index 97fb5eeb2..540c8f691 100644
  		bool wrapped = (current_ == end_);
 diff --git a/src/deluge/dsp/drum_synth/brash101.cpp b/src/deluge/dsp/drum_synth/brash101.cpp
 new file mode 100644
-index 000000000..7e6f01d71
+index 000000000..7d6b9db78
 --- /dev/null
 +++ b/src/deluge/dsp/drum_synth/brash101.cpp
 @@ -0,0 +1,197 @@
@@ -4117,7 +4117,7 @@ index 000000000..7e6f01d71
 +	if (!v.started) {
 +		// A fresh voice: the VCO was running all along, somewhere in its cycle
 +		v.phase = static_cast<uint32_t>((rnd() + 1.f) * 2147483647.f);
-+		v.count = static_cast<uint32_t>(rnd() * 4.f) & 3u;
++		v.count = static_cast<uint32_t>((rnd() + 1.f) * 2.f) & 3u; // rnd() is -1..1: 0..3 evenly, never negative
 +		v.seed = seed | 1u;
 +	}
 +}
@@ -21038,10 +21038,10 @@ index 000000000..f04262041
 +    -402,   -201,
 +};
 diff --git a/src/deluge/dsp/dx/EngineMkI.cpp b/src/deluge/dsp/dx/EngineMkI.cpp
-index 02aad3a7f..cca83ce7b 100644
+index 02aad3a7f..8e348fe06 100644
 --- a/src/deluge/dsp/dx/EngineMkI.cpp
 +++ b/src/deluge/dsp/dx/EngineMkI.cpp
-@@ -31,8 +31,6 @@
+@@ -31,209 +31,206 @@
  using std::max;
  using std::min;
  
@@ -21050,31 +21050,63 @@ index 02aad3a7f..cca83ce7b 100644
  static const uint16_t NEGATIVE_BIT = 0x8000;
  static const uint16_t ENV_BITDEPTH = 14;
  
-@@ -75,6 +73,14 @@ EngineMkI::EngineMkI() {
- 		float x1 = (pow(2, float(i) / bitReso) - 1) * 4096;
- 		sinExpTable[i] = round(x1);
+ static const uint16_t SINLOG_BITDEPTH = 10;
+ static const uint16_t SINLOG_TABLESIZE = 1 << SINLOG_BITDEPTH;
+-static uint16_t sinLogTable[SINLOG_TABLESIZE];
+ 
+ static const uint16_t SINEXP_BITDEPTH = 10;
+ static const uint16_t SINEXP_TABLESIZE = 1 << SINEXP_BITDEPTH;
+-static uint16_t sinExpTable[SINEXP_TABLESIZE];
+ 
+ const uint16_t ENV_MAX = 1 << ENV_BITDEPTH;
+ 
+-static inline uint16_t sinLog(uint16_t phi) {
+-	const uint16_t SINLOG_TABLEFILTER = SINLOG_TABLESIZE - 1;
+-	const uint16_t index = (phi & SINLOG_TABLEFILTER);
+-
+-	switch ((phi & (SINLOG_TABLESIZE * 3))) {
+-	case 0:
+-		return sinLogTable[index];
+-	case SINLOG_TABLESIZE:
+-		return sinLogTable[index ^ SINLOG_TABLEFILTER];
+-	case SINLOG_TABLESIZE * 2:
+-		return sinLogTable[index] | NEGATIVE_BIT;
+-	default:
+-		return sinLogTable[index ^ SINLOG_TABLEFILTER] | NEGATIVE_BIT;
+-	}
+-}
+-
++// render()'s tables, made straight from the stock maths (the same expressions, types and rounding the stock quarter
++// wave tables sinLogTable and sinExpTable used), so the values are the same bit for bit without keeping those 4 KB of
++// statics in on-chip RAM for good. sinLogHalf[i] and sinLogHalf[2047 - i] are both the stock sinLogTable[i];
++// sinExpRev[1023 - i] is 4096 + the stock sinExpTable[i]. The one DxEngine holds the only copy.
+ EngineMkI::EngineMkI() {
+ 	float bitReso = SINLOG_TABLESIZE;
+-
+ 	for (int i = 0; i < SINLOG_TABLESIZE; i++) {
+ 		float x1 = sin(((0.5 + i) / bitReso) * M_PI / 2.0);
+-		sinLogTable[i] = round(-1024 * log2(x1));
++		const uint16_t value = round(-1024 * log2(x1));
++		tables_.sinLogHalf[i] = value;
++		tables_.sinLogHalf[(2 * SINLOG_TABLESIZE - 1) - i] = value;
  	}
-+
-+	for (int i = 0; i < 2048; i++) {
-+		const int index = (i & 1024) ? (i & 1023) ^ 1023 : (i & 1023);
-+		tables_.sinLogHalf[i] = sinLogTable[index];
-+	}
-+	for (int i = 0; i < 1024; i++) {
-+		tables_.sinExpRev[i] = 4096 + sinExpTable[i ^ 1023];
-+	}
+ 
+ 	bitReso = SINEXP_TABLESIZE;
+ 	for (int i = 0; i < SINEXP_TABLESIZE; i++) {
+ 		float x1 = (pow(2, float(i) / bitReso) - 1) * 4096;
+-		sinExpTable[i] = round(x1);
++		const uint16_t value = round(x1);
++		tables_.sinExpRev[(SINEXP_TABLESIZE - 1) - i] = 4096 + value;
+ 	}
  }
  
- inline int32_t mkiSin(int32_t phase, uint16_t env) {
-@@ -96,144 +102,174 @@ inline int32_t mkiSin(int32_t phase, uint16_t env) {
- 		return result << 13;
- }
- 
--void EngineMkI::compute(int32_t* output, int n, const int32_t* input, int32_t phase0, int32_t freq, int32_t gain1,
--                        int32_t gain2, int32_t dgain, bool add) {
--	int32_t gain = gain1;
--	int32_t phase = phase0;
--	const int32_t* adder = add ? output : zeros;
-+// The kernels render() uses. Same output as mkiSin() and v1.63's member computes, bit for bit, made cheaper for the
+-inline int32_t mkiSin(int32_t phase, uint16_t env) {
+-	uint16_t expVal = sinLog(phase >> (22 - SINLOG_BITDEPTH)) + (env);
+-	// int16_t expValShow = expVal;
+-
+-	const bool isSigned = expVal & NEGATIVE_BIT;
+-	expVal &= ~NEGATIVE_BIT;
++// The kernels render() uses. Same output as v1.63's mkiSin() and member computes, bit for bit, made cheaper for the
 +// A9 (about 12 instructions a sine instead of about 25, and no branches):
 +// - the sine is read from a half wave table, not a quarter wave picked by a switch (FM moves the quadrant every few
 +//   samples, so the compare chain kept mispredicting); the exp table is stored reversed with its 4096 added; the sign
@@ -21082,13 +21114,21 @@ index 02aad3a7f..cca83ce7b 100644
 +// - frequencies stay in registers (the output store made the compiler reload them every sample)
 +// - no zeros table: not adding skips the read
 +namespace {
-+
+ 
+-	const uint16_t SINEXP_FILTER = 0x3FF;
+-	uint16_t result = 4096 + sinExpTable[(expVal & SINEXP_FILTER) ^ SINEXP_FILTER];
 +using Tables = EngineMkI::Tables;
-+
+ 
+-	// uint16_t resultB4 = result;
+-	result >>= (expVal >> 10); // exp
 +[[gnu::always_inline]] inline uint16_t readTable(const uint16_t* table, uint32_t byteOffset) {
 +	return *reinterpret_cast<const uint16_t*>(reinterpret_cast<const uint8_t*>(table) + byteOffset);
 +}
-+
+ 
+-	if (isSigned)
+-		return (-result - 1) << 13;
+-	else
+-		return result << 13;
 +struct TablePointers {
 +	const uint16_t* log;
 +	const uint16_t* exp;
@@ -21100,8 +21140,13 @@ index 02aad3a7f..cca83ce7b 100644
 +	TablePointers p{t.sinLogHalf, t.sinExpRev};
 +	asm("" : "+r"(p.log), "+r"(p.exp));
 +	return p;
-+}
+ }
  
+-void EngineMkI::compute(int32_t* output, int n, const int32_t* input, int32_t phase0, int32_t freq, int32_t gain1,
+-                        int32_t gain2, int32_t dgain, bool add) {
+-	int32_t gain = gain1;
+-	int32_t phase = phase0;
+-	const int32_t* adder = add ? output : zeros;
 +[[gnu::always_inline]] inline int32_t mkiSinFast(TablePointers t, int32_t phase, int32_t env) {
 +	// sinLog(): phase bits 12-22 pick the half wave sample, bit 23 is the sign (table values are under 0x8000, so
 +	// OR-ing the sign in is adding it). Offsets are in bytes so each read is one ldrh
@@ -21113,7 +21158,7 @@ index 02aad3a7f..cca83ce7b 100644
 +	const uint32_t result = readTable(t.exp, (expVal << 1) & 0x7FE) >> ((expVal >> 10) & 31);
 +	return static_cast<int32_t>((result ^ signMask) << 13);
 +}
-+
+ 
 +template <bool kAdd>
 +[[gnu::always_inline]] inline void mkiComputeFast(const Tables& tables, int32_t* output, int n, const int32_t* input,
 +                                                  int32_t phase, const int32_t freq, int32_t gain,
@@ -21325,7 +21370,7 @@ index 02aad3a7f..cca83ce7b 100644
  void EngineMkI::render(int32_t* output, int n, FmOpParams* params, int algorithm, int32_t* fb_buf,
                         int32_t feedback_shift) {
  	const int kLevelThresh = ENV_MAX - 100;
-@@ -273,37 +309,47 @@ void EngineMkI::render(int32_t* output, int n, FmOpParams* params, int algorithm
+@@ -273,37 +270,47 @@ void EngineMkI::render(int32_t* output, int n, FmOpParams* params, int algorithm
  					switch (algorithm) {
  					// three operator feedback, process exception for ALGO 4
  					case 3:
@@ -51456,10 +51501,10 @@ index 86f92cc3f..74d54bc2e 100644
  
 diff --git a/src/deluge/gui/views/scenes.cpp b/src/deluge/gui/views/scenes.cpp
 new file mode 100644
-index 000000000..f323c9305
+index 000000000..08599391c
 --- /dev/null
 +++ b/src/deluge/gui/views/scenes.cpp
-@@ -0,0 +1,1852 @@
+@@ -0,0 +1,1912 @@
 +/*
 + * Copyright © 2026 thisisbribery and the Deluge community.
 + *
@@ -51482,6 +51527,7 @@ index 000000000..f323c9305
 +#include "gui/ui/sound_editor.h"
 +#include "gui/ui/ui.h"
 +#include "gui/views/affect_all.h"
++#include "gui/views/arranger_view.h"
 +#include "gui/views/automation_view.h"
 +#include "gui/views/session_view.h"
 +#include "gui/views/view.h"
@@ -51748,7 +51794,9 @@ index 000000000..f323c9305
 +template <typename F>
 +void Scenes::forEachKeptList(F&& f) {
 +	f(undo_);
-+	f(pendingBefore_);
++	for (deluge::vector<Lock>& before : pendingBefore_) {
++		f(before);
++	}
 +	for (ConsequenceSceneLocks* c = ConsequenceSceneLocks::first; c != nullptr; c = c->nextLive) {
 +		f(c->locks[BEFORE]);
 +		f(c->locks[AFTER]);
@@ -51756,50 +51804,72 @@ index 000000000..f323c9305
 +}
 +
 +void Scenes::beginEdit(int32_t scene) {
-+	if (currentSong == nullptr || scene < 0 || scene >= kNumScenes || pendingScene_ == scene) {
++	if (currentSong == nullptr || scene < 0 || scene >= kNumScenes) {
 +		return;
 +	}
-+	commitEdit();
-+	if (pendingScene_ != kNoScene) {
-+		return; // The last one couldn't be stored just now (card busy): it takes this in with it
++	uint8_t bit = static_cast<uint8_t>(1u << scene);
++	if ((pendingScenes_ & bit) != 0) {
++		return; // Its before is already kept
 +	}
-+	pendingScene_ = static_cast<int8_t>(scene);
-+	pendingBefore_ = currentSong->scenes.locks[scene];
++	// Another scene's edit is its own step. If the card is busy that one waits, and this one's before is kept beside
++	// it: both go in as one step from routine()
++	commitEdit();
++	pendingScenes_ |= bit;
++	pendingBefore_[scene] = currentSong->scenes.locks[scene];
 +}
 +
 +void Scenes::commitEdit() {
-+	if (pendingScene_ == kNoScene) {
++	if (pendingScenes_ == 0) {
 +		return;
 +	}
 +	if (sdRoutineLock) {
-+		return; // routine() stores it once the card is done
++		return; // routine() stores it once the card is done: the action log must not be touched in the card routine
 +	}
-+	int32_t scene = pendingScene_;
-+	pendingScene_ = kNoScene;
-+	if (currentSong == nullptr || sameLocks(pendingBefore_, currentSong->scenes.locks[scene])) {
-+		pendingBefore_.clear();
-+		return;
++	uint8_t pending = pendingScenes_;
++	pendingScenes_ = 0;
++	// Always its own step, and allowed from a menu too: a hold can turn SELECT. Scenes held back while the card was
++	// busy go into the same step
++	Action* action = nullptr;
++	bool failed = (currentSong == nullptr);
++	for (int32_t scene = 0; scene < kNumScenes; scene++) {
++		if ((pending & (1u << scene)) == 0) {
++			continue;
++		}
++		deluge::vector<Lock>& before = pendingBefore_[scene];
++		if (failed || sameLocks(before, currentSong->scenes.locks[scene])) {
++			before.clear();
++			continue;
++		}
++		if (action == nullptr) {
++			action = actionLogger.getNewAction(ActionType::SCENE_LOCKS, ActionAddition::NOT_ALLOWED);
++			if (action == nullptr) {
++				failed = true;
++				before.clear();
++				continue;
++			}
++		}
++		void* memory = GeneralMemoryAllocator::get().allocLowSpeed(sizeof(ConsequenceSceneLocks));
++		if (memory == nullptr) {
++			before.clear();
++			continue;
++		}
++		action->addConsequence(new (memory) ConsequenceSceneLocks(static_cast<int8_t>(scene), std::move(before),
++		                                                          currentSong->scenes.locks[scene]));
++		before = {};
 +	}
-+	// Always its own step, and allowed from a menu too: a hold can turn SELECT
-+	Action* action = actionLogger.getNewAction(ActionType::SCENE_LOCKS, ActionAddition::NOT_ALLOWED);
-+	void* memory =
-+	    (action != nullptr) ? GeneralMemoryAllocator::get().allocLowSpeed(sizeof(ConsequenceSceneLocks)) : nullptr;
-+	if (memory == nullptr) {
-+		pendingBefore_.clear();
-+		return;
++	if (action != nullptr) {
++		actionLogger.closeAction(ActionType::SCENE_LOCKS);
 +	}
-+	action->addConsequence(new (memory) ConsequenceSceneLocks(static_cast<int8_t>(scene), std::move(pendingBefore_),
-+	                                                          currentSong->scenes.locks[scene]));
-+	pendingBefore_ = {};
-+	actionLogger.closeAction(ActionType::SCENE_LOCKS);
 +}
 +
 +void Scenes::undoneOrRedone(Song* song) {
 +	if (song != currentSong) {
 +		return;
 +	}
-+	pendingScene_ = kNoScene;
-+	pendingBefore_.clear();
++	pendingScenes_ = 0;
++	for (deluge::vector<Lock>& before : pendingBefore_) {
++		before.clear();
++	}
 +	dirty_ = true; // The held table catches up from routine()
 +	redraw();      // Undo shows its own message
 +}
@@ -52068,8 +52138,13 @@ index 000000000..f323c9305
 +		padUp();
 +		redraw();
 +	}
++	// Song view's AFFECT ENTIRE hold with song view gone from under it: its release won't reach song view. The hold
++	// itself goes on in a clip if AFFECT ENTIRE is still down, and is stored as its undo step on the release
++	if (songHoldKnown_ && getRootUI() != &sessionView) {
++		endSongHold();
++	}
 +	// An edit whose hold ended without the release reaching us (a view change) still becomes its undo step
-+	if (pendingScene_ != kNoScene && heldPad_ < 0 && !Buttons::isButtonPressed(deluge::hid::button::AFFECT_ENTIRE)) {
++	if (pendingScenes_ != 0 && heldPad_ < 0 && !Buttons::isButtonPressed(deluge::hid::button::AFFECT_ENTIRE)) {
 +		commitEdit();
 +	}
 +	pulseLed();
@@ -52953,6 +53028,10 @@ index 000000000..f323c9305
 +}
 +
 +bool Scenes::affectEntireInClip(bool on) {
++	// A press or release here of a hold that began in song view (before routine() has caught up): not a tap here
++	if (songHoldKnown_ && getRootUI() != &sessionView) {
++		endSongHold();
++	}
 +	if (on) {
 +		affectEntireUsed_ = false;
 +		affectEntireArmed_ = true;
@@ -52978,9 +53057,12 @@ index 000000000..f323c9305
 +		return false;
 +	}
 +	if (on) {
-+		// The knobs only reach the song's master FX with song view's AFFECT ENTIRE on: on while held
++		// The knobs only reach the song's master FX with song view's AFFECT ENTIRE on: on while held. A hold whose
++		// release never came back keeps its own before, not the value it forced on
++		if (!songHoldKnown_) {
++			songHoldBefore_ = currentSong->affectEntire;
++		}
 +		songHoldKnown_ = true;
-+		songHoldBefore_ = currentSong->affectEntire;
 +		if (!currentSong->affectEntire) {
 +			currentSong->affectEntire = true;
 +			view.setActiveModControllableTimelineCounter(currentSong);
@@ -53002,6 +53084,23 @@ index 000000000..f323c9305
 +		}
 +	}
 +	return tap;
++}
++
++void Scenes::endSongHold() {
++	if (!songHoldKnown_) {
++		return;
++	}
++	songHoldKnown_ = false;
++	affectEntireArmed_ = false; // Its release, wherever it lands, is not a tap
++	if (currentSong == nullptr || currentSong->affectEntire == songHoldBefore_) {
++		return;
++	}
++	currentSong->affectEntire = songHoldBefore_;
++	// The arranger shares the song's AFFECT ENTIRE: its knobs and LED catch up as its own toggle does. Song view
++	// catches up when it comes back
++	if (getRootUI() == &arrangerView && getCurrentUI() == getRootUI() && currentUIMode == UI_MODE_NONE) {
++		view.setActiveModControllableTimelineCounter(currentSong);
++	}
 +}
 +
 +// ---------------------------------------------------------------------------------------------------------------
@@ -53079,9 +53178,12 @@ index 000000000..f323c9305
 +		heldPad_ = -1;
 +		songAffectEntireForced_ = false;
 +		fileOpen_ = false;
-+		pendingScene_ = kNoScene;
-+		pendingBefore_.clear();
++		pendingScenes_ = 0;
++		for (deluge::vector<Lock>& before : pendingBefore_) {
++			before.clear();
++		}
 +		songHoldKnown_ = false;
++		affectEntireArmed_ = false;
 +	}
 +}
 +
@@ -53095,9 +53197,12 @@ index 000000000..f323c9305
 +	fileOpen_ = false;
 +	clipCount_ = -1;
 +	dirty_ = true;
-+	pendingScene_ = kNoScene;
-+	pendingBefore_.clear();
++	pendingScenes_ = 0;
++	for (deluge::vector<Lock>& before : pendingBefore_) {
++		before.clear();
++	}
 +	songHoldKnown_ = false;
++	affectEntireArmed_ = false; // An AFFECT ENTIRE held through the load: its release is not a tap in this song
 +}
 +
 +// ---------------------------------------------------------------------------------------------------------------
@@ -53314,10 +53419,10 @@ index 000000000..f323c9305
 +} // namespace deluge::scenes
 diff --git a/src/deluge/gui/views/scenes.h b/src/deluge/gui/views/scenes.h
 new file mode 100644
-index 000000000..1017ff900
+index 000000000..803a77343
 --- /dev/null
 +++ b/src/deluge/gui/views/scenes.h
-@@ -0,0 +1,324 @@
+@@ -0,0 +1,330 @@
 +/*
 + * Copyright © 2026 thisisbribery and the Deluge community.
 + *
@@ -53343,6 +53448,7 @@ index 000000000..1017ff900
 +#include "modulation/params/param.h"
 +#include "util/containers.h"
 +#include <algorithm>
++#include <array>
 +#include <cstdint>
 +
 +class AutoParam;
@@ -53610,6 +53716,9 @@ index 000000000..1017ff900
 +	void beginEdit(int32_t scene);
 +	/// Undo: the hold is over. If the scene changed, it goes into the undo history as one step
 +	void commitEdit();
++	/// Song view's AFFECT ENTIRE hold, its release not coming back to song view (a clip, the arranger, Glass, an undo
++	/// changed the view): the song's AFFECT ENTIRE goes back to how it was, and the release elsewhere is not a tap
++	void endSongHold();
 +	/// Every list of locks kept outside the song (clear's own undo, the undo history), for tracks that go or change
 +	template <typename F>
 +	void forEachKeptList(F&& f);
@@ -53631,11 +53740,13 @@ index 000000000..1017ff900
 +	bool busy_ = false;
 +	bool fileOpen_ = false;
 +	bool tookEdit_ = false;
-+	bool ledOpposite_ = false;           ///< SONG's LED is in the short half of its pulse, the other way from usual
-+	bool songHoldKnown_ = false;         ///< Song view: an AFFECT ENTIRE hold is under way
-+	bool songHoldBefore_ = false;        ///< Song view's AFFECT ENTIRE before that hold
-+	int8_t pendingScene_ = kNoScene;     ///< Undo: the scene this hold is changing
-+	deluge::vector<Lock> pendingBefore_; ///< Undo: its locks before the hold
++	bool ledOpposite_ = false;    ///< SONG's LED is in the short half of its pulse, the other way from usual
++	bool songHoldKnown_ = false;  ///< Song view: an AFFECT ENTIRE hold is under way
++	bool songHoldBefore_ = false; ///< Song view's AFFECT ENTIRE before that hold
++	uint8_t pendingScenes_ = 0;   ///< Undo: one bit per scene changed and not yet stored as a step
++	/// Undo: each pending scene's locks before its hold. One per scene, so a step held back while the card is busy
++	/// doesn't lose the next scene's before
++	std::array<deluge::vector<Lock>, kNumScenes> pendingBefore_;
 +	int32_t clipCount_ = 0;
 +};
 +
@@ -54017,7 +54128,7 @@ index bec64c015..ca12760e8 100644
  	uint32_t getMaxLength() override;
  	bool setupScroll(uint32_t oldScroll) override;
 diff --git a/src/deluge/gui/views/view.cpp b/src/deluge/gui/views/view.cpp
-index 1a20da07c..6677ab3b1 100644
+index 1a20da07c..a6663a5c9 100644
 --- a/src/deluge/gui/views/view.cpp
 +++ b/src/deluge/gui/views/view.cpp
 @@ -29,15 +29,20 @@
@@ -54041,15 +54152,25 @@ index 1a20da07c..6677ab3b1 100644
  #include "gui/views/session_view.h"
  #include "hid/buttons.h"
  #include "hid/display/display.h"
-@@ -76,6 +81,7 @@
+@@ -66,6 +71,7 @@
+ #include "model/instrument/kit.h"
+ #include "model/instrument/melodic_instrument.h"
+ #include "model/instrument/midi_instrument.h"
++#include "model/mod_controllable/mod_controllable_audio.h"
+ #include "model/model_stack.h"
+ #include "model/note/note_row.h"
+ #include "model/settings/runtime_feature_settings.h"
+@@ -75,7 +81,9 @@
+ #include "modulation/automation/auto_param.h"
  #include "modulation/params/param.h"
  #include "modulation/params/param_collection.h"
++#include "modulation/params/param_manager.h"
  #include "modulation/params/param_set.h"
 +#include "playback/autofill.h"
  #include "playback/mode/arrangement.h"
  #include "playback/mode/session.h"
  #include "processing/audio_output.h"
-@@ -162,12 +168,19 @@ doEndMidiLearnPressSession:
+@@ -162,12 +170,19 @@ doEndMidiLearnPressSession:
  				endMidiLearnPressSession();
  			}
  		}
@@ -54069,7 +54190,7 @@ index 1a20da07c..6677ab3b1 100644
  				// Otherwise, normal - tap tempo, but not during record count in
  				else if (currentUIMode == UI_MODE_NONE) {
  					bool useNormalTapTempoBehaviour =
-@@ -328,8 +341,17 @@ doEndMidiLearnPressSession:
+@@ -328,8 +343,17 @@ doEndMidiLearnPressSession:
  		}
  	}
  
@@ -54088,7 +54209,7 @@ index 1a20da07c..6677ab3b1 100644
  		if ((runtimeFeatureSettings.get(RuntimeFeatureSettingType::SyncScalingAction)
  		     == RuntimeFeatureStateSyncScalingAction::Fill)) {
  			// If currently in the sound editor note editor / note row editor, keep this button as the global
-@@ -499,6 +521,17 @@ void View::endMIDILearn() {
+@@ -499,6 +523,17 @@ void View::endMIDILearn() {
  }
  
  void View::setTimeBaseScaleLedState() {
@@ -54106,7 +54227,7 @@ index 1a20da07c..6677ab3b1 100644
  	// If this Clip is the inputTickScaleClip, flash the LED
  	if (getCurrentUI()->toClipMinder() && getCurrentClip() == currentSong->getSyncScalingClip()) {
  		indicator_leds::blinkLed(IndicatorLED::SYNC_SCALING);
-@@ -730,6 +763,10 @@ isMPEZone:
+@@ -730,6 +765,10 @@ isMPEZone:
  			learnedThing->cable = &cable;
  			learnedThing->noteOrCC = note;                    // used for low note in kits
  			instrumentPressedForMIDILearn->beenEdited(false); // Why again?
@@ -54117,7 +54238,7 @@ index 1a20da07c..6677ab3b1 100644
  
  			if (instrumentPressedForMIDILearn->type == OutputType::SYNTH) {
  				currentSong->grabVelocityToLevelFromMIDICableAndSetupPatchingForAllParamManagersForInstrument(
-@@ -771,13 +808,14 @@ void View::ccReceivedForMIDILearn(MIDICable& cable, int32_t channel, int32_t cc,
+@@ -771,13 +810,14 @@ void View::ccReceivedForMIDILearn(MIDICable& cable, int32_t channel, int32_t cc,
  		if (thingPressedForMidiLearn == MidiLearn::INSTRUMENT_INPUT) {
  
  			// Special case for MIDIInstruments - CCs can learn the input MIDI channel
@@ -54134,7 +54255,7 @@ index 1a20da07c..6677ab3b1 100644
  				}
  			}
  		}
-@@ -820,6 +858,11 @@ void View::modEncoderAction(int32_t whichModEncoder, int32_t offset) {
+@@ -820,6 +860,11 @@ void View::modEncoderAction(int32_t whichModEncoder, int32_t offset) {
  	//  	return;
  	//  }
  
@@ -54146,7 +54267,7 @@ index 1a20da07c..6677ab3b1 100644
  	if (activeModControllableModelStack.modControllable) {
  
  		bool noteTailsAllowedBefore;
-@@ -847,10 +890,33 @@ void View::modEncoderAction_nonExistentParam(int32_t whichModEncoder, int32_t of
+@@ -847,10 +892,33 @@ void View::modEncoderAction_nonExistentParam(int32_t whichModEncoder, int32_t of
  	if (result == ActionResult::ACTIONED_AND_CAUSED_CHANGE) {
  		setKnobIndicatorLevel(whichModEncoder);
  	}
@@ -54180,7 +54301,25 @@ index 1a20da07c..6677ab3b1 100644
  	char modelStackTempMemory[MODEL_STACK_MAX_SIZE];
  	copyModelStack(modelStackTempMemory, modelStackWithParam, sizeof(ModelStackWithThreeMainThings));
  	ModelStackWithThreeMainThings* tempModelStack = (ModelStackWithThreeMainThings*)modelStackTempMemory;
-@@ -910,7 +976,7 @@ void View::modEncoderAction_existentParam(int32_t whichModEncoder, int32_t offse
+@@ -858,6 +926,17 @@ void View::modEncoderAction_existentParam(int32_t whichModEncoder, int32_t offse
+ 	params::Kind kind = modelStackWithParam->paramCollection->getParamKind();
+ 
+ 	int32_t value = modelStackWithParam->autoParam->getValuePossiblyAtPos(modPos, modelStackWithParam);
++	// SHIFT + delay amount on an older song, whose feedback still follows its amount: the turn carries on from the
++	// amount, as the feedback menu does, not from the marker value just above the minimum (which dropped the feedback
++	// to almost nothing on the first click)
++	if (modelStackWithParam->paramId == params::UNPATCHED_DELAY_FEEDBACK
++	    && (kind == params::Kind::UNPATCHED_SOUND || kind == params::Kind::UNPATCHED_GLOBAL)
++	    && value == ModControllableAudio::kDelayFeedbackFollowsAmount) {
++		ParamManager* paramManager = modelStackWithParam->paramManager;
++		value = (kind == params::Kind::UNPATCHED_SOUND)
++		            ? paramManager->getPatchedParamSet()->getValue(params::GLOBAL_DELAY_FEEDBACK)
++		            : paramManager->getUnpatchedParamSet()->getValue(params::UNPATCHED_DELAY_AMOUNT);
++	}
+ 	int32_t knobPos = modelStackWithParam->paramCollection->paramValueToKnobPos(value, modelStackWithParam);
+ 	int32_t newKnobPos = calculateKnobPosForModEncoderTurn(kind, knobPos, offset);
+ 
+@@ -910,7 +989,7 @@ void View::modEncoderAction_existentParam(int32_t whichModEncoder, int32_t offse
  
  	// Hack to make it so stutter can't be automated
  	if (modelStackWithParam->timelineCounterIsSet()
@@ -54189,7 +54328,7 @@ index 1a20da07c..6677ab3b1 100644
  		copyModelStack(newModelStackMemory, modelStackWithParam, sizeof(ModelStackWithAutoParam));
  		modelStackWithParam = (ModelStackWithAutoParam*)newModelStackMemory;
  		modelStackWithParam->setTimelineCounter(nullptr);
-@@ -1007,6 +1073,20 @@ ModelStackWithAutoParam* View::getModelStackWithParam(int32_t whichModEncoder, b
+@@ -1007,6 +1086,20 @@ ModelStackWithAutoParam* View::getModelStackWithParam(int32_t whichModEncoder, b
  	return modelStackWithParam;
  }
  
@@ -54210,7 +54349,7 @@ index 1a20da07c..6677ab3b1 100644
  // used to get name of parameter assigned to mod encoder
  void View::getParameterNameFromModEncoder(int32_t whichModEncoder, char* parameterName) {
  	bool noteTailsAllowedBefore;
-@@ -1118,6 +1198,13 @@ void View::displayModEncoderValuePopup(params::Kind kind, int32_t paramID, int32
+@@ -1118,6 +1211,13 @@ void View::displayModEncoderValuePopup(params::Kind kind, int32_t paramID, int32
  
  	// On OLED, display the name of the parameter on the first line of the popup
  	if (display->haveOLED()) {
@@ -54224,7 +54363,7 @@ index 1a20da07c..6677ab3b1 100644
  		if (kind == params::Kind::PATCH_CABLE) {
  			parameter_name.append(sourceToStringShort(source1));
  			parameter_name.append("->");
-@@ -1128,8 +1215,9 @@ void View::displayModEncoderValuePopup(params::Kind kind, int32_t paramID, int32
+@@ -1128,8 +1228,9 @@ void View::displayModEncoderValuePopup(params::Kind kind, int32_t paramID, int32
  			parameter_name.append(modulation::params::getPatchedParamShortName(
  			    paramID, (ModControllableAudio*)view.activeModControllableModelStack.modControllable));
  		}
@@ -54236,7 +54375,7 @@ index 1a20da07c..6677ab3b1 100644
  			if (kind == params::Kind::EXPRESSION) {
  				if (paramID == X_PITCH_BEND) {
  					parameter_name.append(deluge::l10n::get(deluge::l10n::String::STRING_FOR_PITCH_BEND));
-@@ -1205,7 +1293,26 @@ void View::displayModEncoderValuePopup(params::Kind kind, int32_t paramID, int32
+@@ -1205,7 +1306,26 @@ void View::displayModEncoderValuePopup(params::Kind kind, int32_t paramID, int32
  	}
  	else {
  		current_display_value = calculateKnobPosForDisplay(kind, paramID, newKnobPos + kKnobPosOffset);
@@ -54264,7 +54403,7 @@ index 1a20da07c..6677ab3b1 100644
  	}
  
  	// Check if we need to update the notification (avoid excessive updates)
-@@ -1332,7 +1439,7 @@ int32_t View::calculateKnobPosForDisplay(params::Kind kind, int32_t paramID, int
+@@ -1332,7 +1452,7 @@ int32_t View::calculateKnobPosForDisplay(params::Kind kind, int32_t paramID, int
  	valueForDisplayFloat = (knobPosFloat / maxKnobPosFloat) * maxMenuValueFloat;
  
  	// check if parameter is pan or pitch, in which case, further adjust range from 0 - 50 to -25 to +25
@@ -54273,7 +54412,7 @@ index 1a20da07c..6677ab3b1 100644
  		valueForDisplayFloat = valueForDisplayFloat - maxMenuRelativeValueFloat;
  	}
  
-@@ -1350,15 +1457,18 @@ void View::modEncoderButtonAction(uint8_t whichModEncoder, bool on) {
+@@ -1350,15 +1470,18 @@ void View::modEncoderButtonAction(uint8_t whichModEncoder, bool on) {
  
  	// If the learn button is pressed, user is trying to copy or paste, and the fact that we've ended up here means they
  	// can't
@@ -54296,7 +54435,7 @@ index 1a20da07c..6677ab3b1 100644
  	if (activeModControllableModelStack.modControllable) {
  
  		if (Buttons::isShiftButtonPressed() && on) {
-@@ -1420,9 +1530,23 @@ void View::setKnobIndicatorLevels() {
+@@ -1420,9 +1543,23 @@ void View::setKnobIndicatorLevels() {
  	else {
  		indicator_leds::clearKnobIndicatorLevels();
  	}
@@ -54320,7 +54459,7 @@ index 1a20da07c..6677ab3b1 100644
  	// timelineCounter and paramManager could be NULL - if the user is holding down an audition pad in Arranger,
  	// and that Output has no Clips. Especially if it's a MIDIInstrument (no ParamManager).
  	ModelStackWithAutoParam* modelStackWithParam =
-@@ -1434,6 +1558,10 @@ void View::setKnobIndicatorLevel(uint8_t whichModEncoder) {
+@@ -1434,6 +1571,10 @@ void View::setKnobIndicatorLevel(uint8_t whichModEncoder) {
  
  	if (modelStackWithParam->autoParam) {
  		int32_t value = modelStackWithParam->autoParam->getValuePossiblyAtPos(modPos, modelStackWithParam);
@@ -54331,7 +54470,7 @@ index 1a20da07c..6677ab3b1 100644
  		ParamCollection* paramCollection = modelStackWithParam->paramCollection;
  		params::Kind kind = paramCollection->getParamKind();
  		isBipolar = isParamBipolar(kind, modelStackWithParam->paramId);
-@@ -1474,8 +1602,15 @@ void View::setKnobIndicatorLevel(uint8_t whichModEncoder) {
+@@ -1474,8 +1615,15 @@ void View::setKnobIndicatorLevel(uint8_t whichModEncoder) {
  	}
  	else {
  		if (modelStackWithParam->paramId == 255) {
@@ -54349,7 +54488,7 @@ index 1a20da07c..6677ab3b1 100644
  			knobPos += kKnobPosOffset;
  		}
  		// is it not just a param? then its a patch cable
-@@ -1558,6 +1693,7 @@ void View::modButtonAction(uint8_t whichButton, bool on) {
+@@ -1558,6 +1706,7 @@ void View::modButtonAction(uint8_t whichButton, bool on) {
  
  				setKnobIndicatorLevels();
  				setModLedStates();
@@ -54357,7 +54496,7 @@ index 1a20da07c..6677ab3b1 100644
  			}
  		}
  		else {
-@@ -1565,6 +1701,118 @@ void View::modButtonAction(uint8_t whichButton, bool on) {
+@@ -1565,6 +1714,118 @@ void View::modButtonAction(uint8_t whichButton, bool on) {
  			    whichButton, false, (ParamManagerForTimeline*)activeModControllableModelStack.paramManager);
  		}
  	}
@@ -54476,7 +54615,7 @@ index 1a20da07c..6677ab3b1 100644
  }
  
  void View::setModLedStates() {
-@@ -1595,6 +1843,8 @@ void View::setModLedStates() {
+@@ -1595,6 +1856,8 @@ void View::setModLedStates() {
  		affectEntire = (uiContextType == UIType::INSTRUMENT_CLIP) ? ((InstrumentClip*)clip)->affectEntire : true;
  	}
  	indicator_leds::setLedState(IndicatorLED::AFFECT_ENTIRE, affectEntire);
@@ -54485,7 +54624,7 @@ index 1a20da07c..6677ab3b1 100644
  
  	bool onAutomationClipView = false;
  
-@@ -2297,7 +2547,7 @@ void View::navigateThroughAudioOutputsForAudioClip(int32_t offset, AudioClip* cl
+@@ -2297,7 +2560,7 @@ void View::navigateThroughAudioOutputsForAudioClip(int32_t offset, AudioClip* cl
  }
  
  void View::navigateThroughPresetsForInstrumentClip(int32_t offset, ModelStackWithTimelineCounter* modelStack,
@@ -54494,7 +54633,7 @@ index 1a20da07c..6677ab3b1 100644
  
  	AudioEngine::logAction("navigateThroughPresets");
  
-@@ -2521,7 +2771,7 @@ gotAnInstrument:
+@@ -2521,7 +2784,7 @@ gotAnInstrument:
  			}
  		}
  
@@ -54503,7 +54642,7 @@ index 1a20da07c..6677ab3b1 100644
  
  		// Special case: when it is a saved MIDI preset (with a name), then we need to show the channel in a popup, as
  		// the name will print over the midi channel and we can't see it while changing it
-@@ -2543,8 +2793,8 @@ gotAnInstrument:
+@@ -2543,8 +2806,8 @@ gotAnInstrument:
  	// Or if we're on a Kit or Synth...
  	else {
  
@@ -55309,7 +55448,7 @@ index 8ba4446a9..b40f41e82 100644
  	NumericLayer* topLayer = nullptr;
  	int8_t nextTransitionDirection = 0;
 diff --git a/src/deluge/hid/hid_sysex.cpp b/src/deluge/hid/hid_sysex.cpp
-index 51a40bfd2..a90fdeeea 100644
+index 51a40bfd2..63c6e964f 100644
 --- a/src/deluge/hid/hid_sysex.cpp
 +++ b/src/deluge/hid/hid_sysex.cpp
 @@ -1,15 +1,83 @@
@@ -55396,7 +55535,7 @@ index 51a40bfd2..a90fdeeea 100644
  #include <cstring>
  
  MIDICable* midiDisplayCable = nullptr;
-@@ -17,6 +85,6442 @@ int32_t midiDisplayUntil = 0;
+@@ -17,6 +85,6474 @@ int32_t midiDisplayUntil = 0;
  uint8_t* oledDeltaImage = nullptr;
  bool oledDeltaForce = true;
  
@@ -55461,6 +55600,16 @@ index 51a40bfd2..a90fdeeea 100644
 +constexpr uint8_t kBrowserSelHeader[7] = {0xF0, 0x00, 0x21, 0x7B, 0x01, 0x02, 0x47};
 +constexpr int32_t kBrowserWindow = 48; ///< Items sent around the selected one
 +constexpr int32_t kBrowserNameMax = 24;
++
++/// FEATURES (0x5D), once per subscription: version, then the feature level, so Glass knows how this firmware numbers
++/// its lists (Glass reads the LPF mode and osc type by number, and new ones went in the middle). A page from before
++/// it ignores it; a firmware from before it sends none, and Glass works the layout out from what it sees.
++/// Level 1 (the first build that sends it): LPF modes 12DB 24DB DRIVE BROPHET BRUNO106 BROOG CHIP BRASH101 SVF-B
++/// SVF-N (then OFF); osc types up to BRIBERSAW, CHIP, then SAMPLE DX7 DRUM_SYNTH INPUT_L INPUT_R INPUT_STEREO.
++/// Raise it when a list Glass numbers changes order.
++constexpr uint8_t kFeaturesHeader[7] = {0xF0, 0x00, 0x21, 0x7B, 0x01, 0x02, 0x5D};
++constexpr uint8_t kFeatureLevel = 1;
++bool featuresSent = false;
 +
 +// Engine codes: a drum_synth::Engine number (0 up, append-only, saved with sounds), or one of these
 +constexpr uint8_t kCodeTb303 = 0x7A;
@@ -57214,9 +57363,19 @@ index 51a40bfd2..a90fdeeea 100644
 +/// value as its own: nothing changes in what you hear, and from then on the amount moves only the amount
 +/// Each get...AutoParamFromId builds on the same model stack memory, so the amount's value is read before the
 +/// feedback is fetched: holding both at once leaves both pointing at the last one
++/// A following feedback takes the amount after its cables and automation (Sound::render), so an amount with either
++/// is never split: the knob's value alone would freeze the feedback where the modulation was. It keeps following.
 +void splitDelayFeedback(ModelStackWithThreeMainThings* modelStack) {
++	PatchCableSet* cables = modelStack->paramManager->getPatchCableSetAllowJibberish();
++	if (cables != nullptr) {
++		ParamDescriptor amountDestination;
++		amountDestination.setToHaveParamOnly(P::GLOBAL_DELAY_FEEDBACK);
++		if (cables->doesDestinationDescriptorHaveAnyCables(amountDestination)) {
++			return;
++		}
++	}
 +	ModelStackWithAutoParam* amount = modelStack->getPatchedAutoParamFromId(P::GLOBAL_DELAY_FEEDBACK);
-+	if (amount == nullptr || amount->autoParam == nullptr) {
++	if (amount == nullptr || amount->autoParam == nullptr || amount->autoParam->isAutomated()) {
 +		return;
 +	}
 +	const int32_t amountValue = amount->autoParam->getCurrentValue();
@@ -57815,6 +57974,9 @@ index 51a40bfd2..a90fdeeea 100644
 +/// every new panel kind
 +constexpr uint8_t kLastTablePanel = 19;
 +constexpr int32_t kDrumTranspose = 48;
++/// The panels' osc Type knobs read up to SAMPLE (the page's list ends there: an input on osc 2 shows as SAMPLE). Named,
++/// not a number, so a type put in before SAMPLE (CHIP was) can't clamp SAMPLE onto it
++constexpr uint8_t kLastPanelOscType = util::to_underlying(OscType::SAMPLE);
 +using PC = DrumPanelControl;
 +// The row's own settings, at the end of most drum panels
 +#define DRUM_PANEL_ROW                                                                                                 \
@@ -58044,11 +58206,11 @@ index 51a40bfd2..a90fdeeea 100644
 +		DKind::STANDARD, P::LOCAL_ENV_##e##_RELEASE                                                                    \
 +	}
 +constexpr DrumPanelControl kSubtractivePanel[kNumSubtractivePanel] = {
-+    {DKind::OSC_TYPE, 0, 8},
++    {DKind::OSC_TYPE, 0, kLastPanelOscType},
 +    {DKind::TRANSPOSE, 0},
 +    {DKind::STANDARD, P::LOCAL_OSC_A_PHASE_WIDTH},
 +    {DKind::STANDARD, P::LOCAL_OSC_A_VOLUME},
-+    {DKind::OSC_TYPE, 1, 8},
++    {DKind::OSC_TYPE, 1, kLastPanelOscType},
 +    {DKind::TRANSPOSE, 1},
 +    {DKind::STANDARD, P::LOCAL_OSC_B_PHASE_WIDTH},
 +    {DKind::STANDARD, P::LOCAL_OSC_B_VOLUME},
@@ -58108,10 +58270,10 @@ index 51a40bfd2..a90fdeeea 100644
 +    {DKind::UNPATCHED, P::UNPATCHED_PORTAMENTO},
 +};
 +constexpr DrumPanelControl kRingmodPanel[kNumRingmodPanel] = {
-+    {DKind::OSC_TYPE, 0, 8},
++    {DKind::OSC_TYPE, 0, kLastPanelOscType},
 +    {DKind::TRANSPOSE, 0},
 +    {DKind::STANDARD, P::LOCAL_OSC_A_PHASE_WIDTH},
-+    {DKind::OSC_TYPE, 1, 8},
++    {DKind::OSC_TYPE, 1, kLastPanelOscType},
 +    {DKind::TRANSPOSE, 1},
 +    {DKind::STANDARD, P::LOCAL_OSC_B_PHASE_WIDTH},
 +    {DKind::SYNC},
@@ -59797,14 +59959,14 @@ index 51a40bfd2..a90fdeeea 100644
 +	}
 +PLACE_SDRAM_RODATA constexpr SoundControl kSoundTable[] = {
 +    // 0 OSC 1: type, level, transpose, PW, wave position, carrier feedback
-+    {{DKind::OSC_TYPE, 0, 12}, S_OSC1, 4},
++    {{DKind::OSC_TYPE, 0, util::to_underlying(OscType::INPUT_STEREO)}, S_OSC1, 4},
 +    {{DKind::STANDARD, P::LOCAL_OSC_A_VOLUME}, S_OSC1},
 +    {{DKind::TRANSPOSE, 0}, S_OSC1},
 +    {{DKind::STANDARD, P::LOCAL_OSC_A_PHASE_WIDTH}, S_OSC1, 1},
 +    {{DKind::STANDARD, P::LOCAL_OSC_A_WAVE_INDEX}, S_OSC1, 2},
 +    {{DKind::STANDARD, P::LOCAL_CARRIER_0_FEEDBACK}, S_OSC1, 3},
 +    // 6 OSC 2
-+    {{DKind::OSC_TYPE, 1, 12}, S_OSC2, 4},
++    {{DKind::OSC_TYPE, 1, util::to_underlying(OscType::INPUT_STEREO)}, S_OSC2, 4},
 +    {{DKind::STANDARD, P::LOCAL_OSC_B_VOLUME}, S_OSC2},
 +    {{DKind::TRANSPOSE, 1}, S_OSC2},
 +    {{DKind::STANDARD, P::LOCAL_OSC_B_PHASE_WIDTH}, S_OSC2, 1},
@@ -61632,6 +61794,9 @@ index 51a40bfd2..a90fdeeea 100644
 +	refreshPanels = true;
 +	midiStateCable = &cable;
 +	midiStateUntil = AudioEngine::audioSampleTimer + 2 * kSampleRate;
++	if (data[2] == 0 || !wasActive) {
++		featuresSent = false; // A new page (or a reload) learns the feature level again
++	}
 +	// Mode 0, or a keepalive that starts a new subscription, sends everything
 +	sendStateIfChanged(data[2] == 0 || !wasActive);
 +}
@@ -61694,6 +61859,12 @@ index 51a40bfd2..a90fdeeea 100644
 +			memcpy(lastState, body, len);
 +			lastStateLen = len;
 +		}
++	}
++
++	// The feature level: once per subscription (requestState clears it), and again next time round if there wasn't room
++	if (!featuresSent) {
++		const uint8_t features[2] = {kStateVersion, kFeatureLevel};
++		featuresSent = sendFramed(*midiStateCable, kFeaturesHeader, false, features, 2);
 +	}
 +
 +	uint8_t rows[kStateMaxRows + 2];
@@ -61839,7 +62010,7 @@ index 51a40bfd2..a90fdeeea 100644
  void HIDSysex::sysexReceived(MIDICable& cable, uint8_t* data, int32_t len) {
  	if (len < 3) {
  		return;
-@@ -35,6 +6539,10 @@ void HIDSysex::sysexReceived(MIDICable& cable, uint8_t* data, int32_t len) {
+@@ -35,6 +6571,10 @@ void HIDSysex::sysexReceived(MIDICable& cable, uint8_t* data, int32_t len) {
  		readBlock(cable);
  		break;
  
@@ -61850,7 +62021,7 @@ index 51a40bfd2..a90fdeeea 100644
  	default:
  		break;
  	}
-@@ -50,6 +6558,8 @@ void HIDSysex::requestOLEDDisplay(MIDICable& cable, uint8_t* data, int32_t len)
+@@ -50,6 +6590,8 @@ void HIDSysex::requestOLEDDisplay(MIDICable& cable, uint8_t* data, int32_t len)
  	else if (data[2] == 2 || data[2] == 3) {
  		// bool force = (data[4] == 3);
  		bool force = (data[2] == 3);
@@ -61859,7 +62030,7 @@ index 51a40bfd2..a90fdeeea 100644
  		midiDisplayCable = &cable;
  		// two seconds
  		midiDisplayUntil = AudioEngine::audioSampleTimer + 2 * kSampleRate;
-@@ -68,6 +6578,30 @@ void HIDSysex::requestOLEDDisplay(MIDICable& cable, uint8_t* data, int32_t len)
+@@ -68,6 +6610,30 @@ void HIDSysex::requestOLEDDisplay(MIDICable& cable, uint8_t* data, int32_t len)
  			send7SegData(cable);
  		}
  	}
@@ -61890,7 +62061,7 @@ index 51a40bfd2..a90fdeeea 100644
  	// else if (data[4] == 4) { // SWAP
  	else if (data[2] == 4) { // SWAP
  		deluge::hid::display::swapDisplayType();
-@@ -79,6 +6613,12 @@ void HIDSysex::sendDisplayIfChanged() {
+@@ -79,6 +6645,12 @@ void HIDSysex::sendDisplayIfChanged() {
  	// NB: timer is only used for throttling, under good conditions sending
  	// is driven by the display subsystem only
  	uiTimerManager.unsetTimer(TimerName::SYSEX_DISPLAY);
@@ -61903,7 +62074,7 @@ index 51a40bfd2..a90fdeeea 100644
  	if (midiDisplayCable == nullptr || AudioEngine::audioSampleTimer > midiDisplayUntil) {
  		return;
  	}
-@@ -89,10 +6629,12 @@ void HIDSysex::sendDisplayIfChanged() {
+@@ -89,10 +6661,12 @@ void HIDSysex::sendDisplayIfChanged() {
  		return;
  	}
  
@@ -61918,7 +62089,7 @@ index 51a40bfd2..a90fdeeea 100644
  		send7SegData(*midiDisplayCable);
  	}
  }
-@@ -236,3 +6778,514 @@ void HIDSysex::readBlock(MIDICable& cable) {
+@@ -236,3 +6810,514 @@ void HIDSysex::readBlock(MIDICable& cable) {
  	                                     // 		device->sendSysex(reply, packed + 7); //
  	cable.sendSysex(reply, packed + 10); //
  }
@@ -62434,7 +62605,7 @@ index 51a40bfd2..a90fdeeea 100644
 +	pendingPick = -1;
 +}
 diff --git a/src/deluge/hid/hid_sysex.h b/src/deluge/hid/hid_sysex.h
-index 1bb0b8a2b..2d42bc16b 100644
+index 1bb0b8a2b..eeaee1443 100644
 --- a/src/deluge/hid/hid_sysex.h
 +++ b/src/deluge/hid/hid_sysex.h
 @@ -1,5 +1,6 @@
@@ -62444,7 +62615,7 @@ index 1bb0b8a2b..2d42bc16b 100644
  
  namespace HIDSysex {
  void requestOLEDDisplay(MIDICable& cable, uint8_t* data, int32_t len);
-@@ -10,4 +11,22 @@ void sendOLEDDataDelta(MIDICable& cable, bool force);
+@@ -10,4 +11,23 @@ void sendOLEDDataDelta(MIDICable& cable, bool force);
  void send7SegData(MIDICable& cable);
  void sendDisplayIfChanged();
  void readBlock(MIDICable& cable);
@@ -62453,6 +62624,7 @@ index 1bb0b8a2b..2d42bc16b 100644
 +/// (repeat about once a second; sending stops 2 s after the last one), mode 2 <n> = choose picker option n,
 +/// mode 3 <hi> <lo> = move the preset browser to that item, mode 4 = press SELECT, mode 5 = press BACK.
 +/// Replies: 0x42 STATE, 0x43 KIT_ROWS, 0x44 TEXT, 0x45 PICKER (any open context menu), 0x46 BROWSER, 0x47 BROWSER_SEL.
++/// And 0x5D FEATURES once per subscription: version 0, feature level (1 = the first build that sends it).
 +void requestState(MIDICable& cable, uint8_t* data, int32_t len);
 +void sendStateIfChanged(bool force = false);
 +/// Just the engine panel (BRUNO106 / BROPHET), from the COMPANION_PANEL UI timer while one is showing
@@ -63546,7 +63718,7 @@ index 753db1c3a..3f9ea5992 100644
  /***********************************************************************************************************************
  Private global variables and functions
 diff --git a/src/deluge/memory/general_memory_allocator.cpp b/src/deluge/memory/general_memory_allocator.cpp
-index 6f96bee9f..5b3267f31 100644
+index 6f96bee9f..20dca6294 100644
 --- a/src/deluge/memory/general_memory_allocator.cpp
 +++ b/src/deluge/memory/general_memory_allocator.cpp
 @@ -19,6 +19,7 @@
@@ -63557,12 +63729,13 @@ index 6f96bee9f..5b3267f31 100644
  #include "memory/stealable.h"
  #include "processing/engines/audio_engine.h"
  
-@@ -106,6 +107,10 @@ void GeneralMemoryAllocator::checkStack(char const* caller) {
+@@ -106,6 +107,11 @@ void GeneralMemoryAllocator::checkStack(char const* caller) {
  uint32_t totalMallocTime = 0;
  int32_t numMallocTimes = 0;
  #endif
 +namespace deluge::memory {
 +PLACE_SDRAM_BSS alignas(8) uint8_t slowBlockSpare[kSlowBlockSpareSize];
++PLACE_SDRAM_BSS void const* slowBlockSpareOwner; // zero: the section is cleared before constructors
 +} // namespace deluge::memory
 +
  extern "C" void* delugeAlloc(unsigned int requiredSize, bool mayUseOnChipRam) {
@@ -63678,10 +63851,10 @@ index a3eb6d175..81487ffc4 100644
  			obj = objects_.top();
 diff --git a/src/deluge/memory/slow_block.h b/src/deluge/memory/slow_block.h
 new file mode 100644
-index 000000000..6d4b39a0b
+index 000000000..5983dbe05
 --- /dev/null
 +++ b/src/deluge/memory/slow_block.h
-@@ -0,0 +1,72 @@
+@@ -0,0 +1,111 @@
 +/*
 + * Copyright © 2026 thisisbribery
 + *
@@ -63705,16 +63878,22 @@ index 000000000..6d4b39a0b
 +#include <cstddef>
 +#include <cstdint>
 +#include <new>
++#include <type_traits>
 +
 +namespace deluge::memory {
 +
 +constexpr size_t kSlowBlockSpareSize = 512;
 +/// SlowBlock's last-resort storage, in SDRAM (general_memory_allocator.cpp)
 +extern uint8_t slowBlockSpare[kSlowBlockSpareSize];
++/// The SlowBlock whose state the spare holds now; nullptr for none (general_memory_allocator.cpp)
++extern void const* slowBlockSpareOwner;
 +
 +/// A T owned by pointer and kept on the slow (SDRAM) heap, made along with its owner. For state that only loading,
 +/// saving and editing touch: keeping it out of the object keeps the owner (and its allocation size class) small in fast
-+/// RAM. Always valid: if SDRAM can't be had it falls back to fast RAM, and only if that fails too to a shared spare.
++/// RAM. Always valid: if SDRAM can't be had it falls back to fast RAM. If that fails too (no memory, or the allocator
++/// busy) it tries again at each later access, and meanwhile lends out one spare: it holds one owner's state at a time,
++/// so another owner touching it starts from fresh defaults and never sees (or changes) the first one's settings. Only
++/// for code outside the audio render, as an access can allocate.
 +template <typename T>
 +class SlowBlock {
 +public:
@@ -63723,34 +63902,67 @@ index 000000000..6d4b39a0b
 +	SlowBlock(const SlowBlock&) = delete;
 +	SlowBlock& operator=(const SlowBlock&) = delete;
 +
-+	[[nodiscard]] T* get() const { return block_; }
-+	T* operator->() const { return block_; }
-+	T& operator*() const { return *block_; }
++	[[nodiscard]] T* get() const {
++		if (block_ == nullptr) [[unlikely]] {
++			return makeOrLendSpare();
++		}
++		return block_;
++	}
++	T* operator->() const { return get(); }
++	T& operator*() const { return *get(); }
 +
 +private:
-+	[[gnu::noinline, gnu::cold]] void make() {
++	static_assert(sizeof(T) <= kSlowBlockSpareSize && alignof(T) <= 8, "SlowBlock spare too small for this type");
++	static_assert(std::is_trivially_destructible_v<T>, "the spare is handed over without destroying what it held");
++
++	[[gnu::noinline, gnu::cold]] static void* allocate() {
 +		void* address = GeneralMemoryAllocator::get().allocLowSpeed(sizeof(T));
 +		if (address == nullptr) [[unlikely]] {
 +			address = GeneralMemoryAllocator::get().allocMaxSpeed(sizeof(T));
 +		}
-+		block_ = (address != nullptr) ? new (address) T() : new (&spare()) T();
++		return address;
++	}
++
++	[[gnu::noinline, gnu::cold]] void make() {
++		void* address = allocate();
++		if (address != nullptr) {
++			block_ = new (address) T();
++		}
++	}
++
++	/// No block yet: try to make one again. Failing that, the spare, emptied back to defaults first unless it already
++	/// holds this owner's state. A block made while the spare holds this owner's state takes that state with it.
++	[[gnu::noinline, gnu::cold]] T* makeOrLendSpare() const {
++		T* spareBlock = reinterpret_cast<T*>(slowBlockSpare);
++		const bool spareIsMine = (slowBlockSpareOwner == this);
++		void* address = allocate();
++		if (address != nullptr) {
++			block_ = spareIsMine ? new (address) T(*spareBlock) : new (address) T();
++			if (spareIsMine) {
++				slowBlockSpareOwner = nullptr;
++			}
++			return block_;
++		}
++		if (!spareIsMine) {
++			new (spareBlock) T();
++			slowBlockSpareOwner = this;
++		}
++		return spareBlock;
 +	}
 +
 +	[[gnu::noinline, gnu::cold]] void free() {
-+		if (block_ != &spare()) {
++		if (block_ != nullptr) {
 +			block_->~T();
 +			GeneralMemoryAllocator::get().dealloc(block_);
++			block_ = nullptr;
 +		}
-+		block_ = nullptr;
++		if (slowBlockSpareOwner == this) {
++			slowBlockSpareOwner = nullptr;
++		}
 +	}
 +
-+	/// Last resort if there's no memory at all: one spare block shared by everything, so the owner still works
-+	static T& spare() {
-+		static_assert(sizeof(T) <= kSlowBlockSpareSize && alignof(T) <= 8, "SlowBlock spare too small for this type");
-+		return *reinterpret_cast<T*>(slowBlockSpare);
-+	}
-+
-+	T* block_ = nullptr;
++	/// nullptr only while no memory could be had for it (get() then lends the spare)
++	mutable T* block_ = nullptr;
 +};
 +
 +} // namespace deluge::memory
@@ -63980,7 +64192,7 @@ index 0a87d46cb..24470a160 100644
  }
  
 diff --git a/src/deluge/model/clip/instrument_clip.cpp b/src/deluge/model/clip/instrument_clip.cpp
-index babfd8541..1037e15ef 100644
+index babfd8541..2d882f001 100644
 --- a/src/deluge/model/clip/instrument_clip.cpp
 +++ b/src/deluge/model/clip/instrument_clip.cpp
 @@ -27,13 +27,16 @@
@@ -64078,9 +64290,9 @@ index babfd8541..1037e15ef 100644
 -		               pendingNoteOn->ticksLate);
 +		    ->sendNote(modelStackWithThreeMainThings, true, noteCode, mpeValues, MIDI_CHANNEL_NONE,
 +		               pendingNoteOn->velocity, pendingNoteOn->sampleSyncLength, pendingNoteOn->ticksLate);
- 	}
- }
- 
++	}
++}
++
 +void InstrumentClip::playAutofillHit(ModelStackWithTimelineCounter* modelStack, int32_t noteRowId, int32_t velocity,
 +                                     int32_t semitones) {
 +	NoteRow* noteRow = noteRows.getElement(noteRowId);
@@ -64110,9 +64322,9 @@ index babfd8541..1037e15ef 100644
 +	sendPendingNoteOn(modelStack, &pendingNoteOn);
 +	if (soundDrum) {
 +		soundDrum->transpose = oldTranspose;
-+	}
-+}
-+
+ 	}
+ }
+ 
 +void InstrumentClip::stopAutofillHit(ModelStackWithTimelineCounter* modelStack, int32_t noteRowId) {
 +	NoteRow* noteRow = noteRows.getElement(noteRowId);
 +	if (output->type != OutputType::KIT || !noteRow->drum) {
@@ -64284,7 +64496,7 @@ index babfd8541..1037e15ef 100644
  				}
  
  				// Add the Instrument to the Song
-@@ -3663,6 +3810,197 @@ void InstrumentClip::ensureScrollWithinKitBounds() {
+@@ -3663,6 +3810,207 @@ void InstrumentClip::ensureScrollWithinKitBounds() {
  }
  
  // Make sure not a Kit before calling this
@@ -64324,8 +64536,18 @@ index babfd8541..1037e15ef 100644
 +		monoMode = true;
 +		monoParked = false;
 +		if (!wasMono) {
-+			// Back from parked: set up as the Mono Seq menu does
-+			ensureMonoScaleMode(song);
++			// Back from parked: the mono grid needs scale mode, as the Mono Seq menu sets up. But this happens while
++			// the user only scrolls presets, so take the song's key as it is: ensureMonoScaleMode() calls
++			// song->setRootNote(), which re-guesses the song-wide scale from this clip's notes (out-of-scale notes
++			// added while parked with scale mode off) and moves every other scale-mode clip's grid. Out-of-scale
++			// notes still play their own pitch but have no row on the grid, as in any scale-mode clip. Doing it here
++			// also stops the clip view's render from making the same re-guess, as the clip is in scale mode by then.
++			if (!inScaleMode
++			    && !(output->type == OutputType::MIDI_OUT
++			         && MIDITranspose::controlMethod == MIDITransposeControlMethod::CHROMATIC
++			         && static_cast<NonAudioInstrument*>(output)->getChannel() == MIDI_CHANNEL_TRANSPOSE)) {
++				inScaleMode = true;
++			}
 +			yScroll = getMonoYScroll(song);
 +		}
 +	}
@@ -64482,7 +64704,7 @@ index babfd8541..1037e15ef 100644
  bool InstrumentClip::isScrollWithinRange(int32_t scrollAmount, int32_t newYNote) {
  
  	if (output->type == OutputType::SYNTH) {
-@@ -3776,48 +4114,54 @@ Instrument* InstrumentClip::changeOutputType(ModelStackWithTimelineCounter* mode
+@@ -3776,48 +4124,54 @@ Instrument* InstrumentClip::changeOutputType(ModelStackWithTimelineCounter* mode
  
  	// Synth / Kit
  	else {
@@ -71904,7 +72126,7 @@ index 26764d8bc..fd06b307c 100644
  	static int32_t autoparamValueToCC(int32_t newValue);
  
 diff --git a/src/deluge/modulation/params/param.cpp b/src/deluge/modulation/params/param.cpp
-index 6d45cbe3c..ec16417c3 100644
+index 6d45cbe3c..0a868e77f 100644
 --- a/src/deluge/modulation/params/param.cpp
 +++ b/src/deluge/modulation/params/param.cpp
 @@ -28,8 +28,15 @@
@@ -71939,7 +72161,27 @@ index 6d45cbe3c..ec16417c3 100644
  	    [LOCAL_LPF_FREQ]                 = "LPf freq",
  	    [LOCAL_PITCH_ADJUST]             = "Pitch",
  	    [LOCAL_OSC_A_PITCH_ADJUST]       = "Osc1 pitch",
-@@ -221,11 +231,14 @@ char const* getPatchedParamDisplayName(int32_t p) {
+@@ -180,12 +190,16 @@ char const* getPatchedParamShortName(ParamType type) {
+ 	}
+ }
+ 
++// True when this LPF mode's morph knob is drive, going by the same names as the filter menu (getMorphName): every
++// ladder but CHIP, whose morph sweeps its mode (LP > BP > HP > notch) and so keeps the plain morph name.
++static bool lpfMorphIsDrive(FilterMode lpfMode) {
++	return dsp::filter::SpecificFilter(lpfMode).getMorphName() == l10n::String::STRING_FOR_DRIVE;
++}
++
+ char const* getPatchedParamShortName(ParamType type, ModControllableAudio* modControllable) {
+ 	if (modControllable != nullptr) {
+ 		// See getParamDisplayName: the ladder filters rename morph after what it actually does.
+-		if (type == LOCAL_LPF_MORPH
+-		    && dsp::filter::SpecificFilter(modControllable->lpfMode).getFamily()
+-		           == dsp::filter::FilterFamily::LP_LADDER) {
++		if (type == LOCAL_LPF_MORPH && lpfMorphIsDrive(modControllable->lpfMode)) {
+ 			return "LPF Drive";
+ 		}
+ 		if (type == LOCAL_HPF_MORPH
+@@ -221,11 +235,14 @@ char const* getPatchedParamDisplayName(int32_t p) {
  	    [LOCAL_ENV_3_SUSTAIN] = STRING_FOR_PARAM_LOCAL_ENV_3_SUSTAIN,
  	    [LOCAL_LPF_MORPH] = STRING_FOR_PARAM_LOCAL_LPF_MORPH,
  	    [LOCAL_HPF_MORPH] = STRING_FOR_PARAM_LOCAL_HPF_MORPH,
@@ -71954,7 +72196,7 @@ index 6d45cbe3c..ec16417c3 100644
  	    [LOCAL_LPF_FREQ] = STRING_FOR_PARAM_LOCAL_LPF_FREQ,
  	    [LOCAL_PITCH_ADJUST] = STRING_FOR_PARAM_LOCAL_PITCH_ADJUST,
  	    [LOCAL_OSC_A_PITCH_ADJUST] = STRING_FOR_PARAM_LOCAL_OSC_A_PITCH_ADJUST,
-@@ -287,6 +300,9 @@ char const* getParamDisplayName(Kind kind, int32_t p) {
+@@ -287,6 +304,9 @@ char const* getParamDisplayName(Kind kind, int32_t p) {
  		    [UNPATCHED_MOD_FX_FEEDBACK] = STRING_FOR_MODFX_FEEDBACK,
  		    [UNPATCHED_SIDECHAIN_SHAPE] = STRING_FOR_SIDECHAIN_SHAPE,
  		    [UNPATCHED_COMPRESSOR_THRESHOLD] = STRING_FOR_THRESHOLD,
@@ -71964,7 +72206,7 @@ index 6d45cbe3c..ec16417c3 100644
  		    [UNPATCHED_ARP_GATE] = STRING_FOR_ARP_GATE_MENU_TITLE,
  		    [UNPATCHED_ARP_RHYTHM] = STRING_FOR_ARP_RHYTHM_MENU_TITLE,
  		    [UNPATCHED_ARP_SEQUENCE_LENGTH] = STRING_FOR_ARP_SEQUENCE_LENGTH_MENU_TITLE,
-@@ -356,7 +372,47 @@ char const* getParamDisplayName(Kind kind, int32_t p) {
+@@ -356,17 +376,57 @@ char const* getParamDisplayName(Kind kind, int32_t p) {
  char const* getParamDisplayName(Kind kind, int32_t p, ModControllableAudio* modControllable) {
  	using enum l10n::String;
  
@@ -72012,7 +72254,20 @@ index 6d45cbe3c..ec16417c3 100644
  		bool isLPFMorph = (kind == Kind::PATCHED && p == LOCAL_LPF_MORPH)
  		                  || (kind == Kind::UNPATCHED_GLOBAL && p == UnpatchedGlobal::UNPATCHED_LPF_MORPH);
  		bool isHPFMorph = (kind == Kind::PATCHED && p == LOCAL_HPF_MORPH)
-@@ -522,6 +578,15 @@ constexpr char const* paramNameForFileConst(Kind const kind, ParamType const par
+ 		                  || (kind == Kind::UNPATCHED_GLOBAL && p == UnpatchedGlobal::UNPATCHED_HPF_MORPH);
+ 
+ 		// The ladder filters repurpose morph, so they name it after what it actually does. The SVF modes really do
+-		// morph, and a filter which is off has no morph param at all, so both keep the default name.
++		// morph, and a filter which is off has no morph param at all, so both keep the default name. So does CHIP,
++		// whose morph sweeps its filter mode.
+ 		if (isLPFMorph) {
+-			if (dsp::filter::SpecificFilter(modControllable->lpfMode).getFamily()
+-			    == dsp::filter::FilterFamily::LP_LADDER) {
++			if (lpfMorphIsDrive(modControllable->lpfMode)) {
+ 				return l10n::get(STRING_FOR_LPF_DRIVE);
+ 			}
+ 		}
+@@ -522,6 +582,15 @@ constexpr char const* paramNameForFileConst(Kind const kind, ParamType const par
  		case UNPATCHED_COMPRESSOR_THRESHOLD:
  			return "compressorThreshold";
  
@@ -72028,7 +72283,7 @@ index 6d45cbe3c..ec16417c3 100644
  		case UNPATCHED_ARP_GATE:
  			return "arpGate";
  
-@@ -647,6 +712,12 @@ constexpr char const* paramNameForFileConst(Kind const kind, ParamType const par
+@@ -647,6 +716,12 @@ constexpr char const* paramNameForFileConst(Kind const kind, ParamType const par
  		case LOCAL_PAN:
  			return "pan";
  
@@ -72041,7 +72296,7 @@ index 6d45cbe3c..ec16417c3 100644
  		case LOCAL_MODULATOR_0_VOLUME:
  			return "modulator1Volume";
  
-@@ -737,6 +808,9 @@ constexpr char const* paramNameForFileConst(Kind const kind, ParamType const par
+@@ -737,6 +812,9 @@ constexpr char const* paramNameForFileConst(Kind const kind, ParamType const par
  		case LOCAL_FOLD:
  			return "waveFold";
  
@@ -74841,7 +75096,7 @@ index 000000000..5f60c27db
 +
 +} // namespace deluge::dsp::drum_synth
 diff --git a/src/deluge/processing/sound/sound.cpp b/src/deluge/processing/sound/sound.cpp
-index 5f4a82450..28cf81f60 100644
+index 5f4a82450..67bbcbe5d 100644
 --- a/src/deluge/processing/sound/sound.cpp
 +++ b/src/deluge/processing/sound/sound.cpp
 @@ -18,9 +18,11 @@
@@ -75959,7 +76214,7 @@ index 5f4a82450..28cf81f60 100644
  	// Change mod knob functions over. Switching *to* FM...
  	if (synthMode == SynthMode::FM && oldSynthMode != SynthMode::FM) {
  		for (int32_t f = 0; f < kNumModButtons; f++) {
-@@ -3099,6 +3849,181 @@ void Sound::setSynthMode(SynthMode value, Song* song) {
+@@ -3099,6 +3849,187 @@ void Sound::setSynthMode(SynthMode value, Song* song) {
  	setupPatchingForAllParamManagers(song);
  }
  
@@ -75972,6 +76227,11 @@ index 5f4a82450..28cf81f60 100644
 +			return false;
 +		}
 +	}
++	// The 303's knob mapping cache and saturation state, made here (menu, picker, song or preset load: every way a
++	// Sound becomes a 303 comes through this) so renderTb303 never calls the allocator from the audio render. If it
++	// can't be made the 303 still plays: the mapping is worked out every buffer and the saturation is skipped, as
++	// before when there was no memory.
++	(void)engineFx_.getOrMake();
 +	return true;
 +}
 +
@@ -76044,8 +76304,9 @@ index 5f4a82450..28cf81f60 100644
 +	deluge::dsp::tb303::Controls controls;
 +
 +	// The knobs with libm in their mapping, worked out again only when their values move: a still knob gives the same
-+	// answer it did last time. Kept in the engine state block; without one (no memory), worked out every time.
-+	EngineFxState* engineFx = engineFx_.getOrMake();
++	// answer it did last time. Kept in the engine state block (made by ensureTb303, never here: no allocator in
++	// render); without one (no memory), worked out every time.
++	EngineFxState* engineFx = engineFx_.get();
 +	EngineFxState::Tb303Mapping scratch;
 +	EngineFxState::Tb303Mapping& map = engineFx ? engineFx->tb303Mapping : scratch;
 +	const int32_t cutoffValue = patchedParams->getValue(params::LOCAL_LPF_FREQ);
@@ -76124,7 +76385,7 @@ index 5f4a82450..28cf81f60 100644
 +	tb303_->render(buffer, kOutputGain);
 +
 +	// The sound's saturation, at the same point and level the voices get it
-+	EngineFxState* fx = saturation.drive ? engineFx_.getOrMake() : nullptr;
++	EngineFxState* fx = saturation.drive ? engineFx : nullptr;
 +	if (fx != nullptr) {
 +		if (saturation.type != deluge::dsp::SaturationType::CLASSIC) {
 +			getSaturator(deluge::dsp::Saturator::kVoiceUnit).process(buffer.data(), buffer.size(), fx->tb303Saturation);
@@ -76141,7 +76402,7 @@ index 5f4a82450..28cf81f60 100644
  void Sound::setModulatorTranspose(int32_t m, int32_t value, ModelStackWithSoundFlags* modelStack) {
  	modulatorTranspose[m] = value;
  	recalculateAllVoicePhaseIncrements(modelStack);
-@@ -3212,7 +4137,7 @@ bool Sound::anyNoteIsOn() {
+@@ -3212,7 +4143,7 @@ bool Sound::anyNoteIsOn() {
  		return (getArp()->hasAnyInputNotesActive());
  	}
  
@@ -76150,7 +76411,7 @@ index 5f4a82450..28cf81f60 100644
  }
  
  bool Sound::hasFilters() {
-@@ -3401,6 +4326,7 @@ Error Sound::readSourceFromFile(Deserializer& reader, int32_t s, ParamManagerFor
+@@ -3401,6 +4332,7 @@ Error Sound::readSourceFromFile(Deserializer& reader, int32_t s, ParamManagerFor
  				return Error::INSUFFICIENT_RAM;
  			}
  			int len = reader.readTagOrAttributeValueHexBytes(patch->params, 156);
@@ -76158,7 +76419,7 @@ index 5f4a82450..28cf81f60 100644
  			reader.exitTag("dx7patch");
  		}
  		else if (!strcmp(tagName, "dx7randomdetune")) {
-@@ -3411,6 +4337,21 @@ Error Sound::readSourceFromFile(Deserializer& reader, int32_t s, ParamManagerFor
+@@ -3411,6 +4343,21 @@ Error Sound::readSourceFromFile(Deserializer& reader, int32_t s, ParamManagerFor
  			patch->random_detune = reader.readTagOrAttributeValueInt();
  			reader.exitTag("dx7randomdetune");
  		}
@@ -76180,7 +76441,7 @@ index 5f4a82450..28cf81f60 100644
  		else if (!strcmp(tagName, "dx7enginemode")) {
  			DxPatch* patch = source->ensureDxPatch();
  			if (patch == nullptr) {
-@@ -3433,6 +4374,45 @@ Error Sound::readSourceFromFile(Deserializer& reader, int32_t s, ParamManagerFor
+@@ -3433,6 +4380,45 @@ Error Sound::readSourceFromFile(Deserializer& reader, int32_t s, ParamManagerFor
  			source->timeStretchAmount = reader.readTagOrAttributeValueInt();
  			reader.exitTag("timeStretchAmount");
  		}
@@ -76226,7 +76487,7 @@ index 5f4a82450..28cf81f60 100644
  		else if (!strcmp(tagName, "linearInterpolation")) {
  			if (reader.readTagOrAttributeValueInt()) {
  				source->sampleControls.interpolationMode = InterpolationMode::LINEAR;
-@@ -3634,6 +4614,33 @@ void Sound::writeSourceToFile(Serializer& writer, int32_t s, char const* tagName
+@@ -3634,6 +4620,33 @@ void Sound::writeSourceToFile(Serializer& writer, int32_t s, char const* tagName
  
  	if (synthMode != SynthMode::FM) {
  		writer.writeAttribute("type", oscTypeToString(source->oscType));
@@ -76260,7 +76521,7 @@ index 5f4a82450..28cf81f60 100644
  	}
  
  	// If (multi)sample...
-@@ -3643,6 +4650,9 @@ void Sound::writeSourceToFile(Serializer& writer, int32_t s, char const* tagName
+@@ -3643,6 +4656,9 @@ void Sound::writeSourceToFile(Serializer& writer, int32_t s, char const* tagName
  		writer.writeAttribute("reversed", source->sampleControls.reversed);
  		writer.writeAttribute("timeStretchEnable", source->sampleControls.pitchAndSpeedAreIndependent);
  		writer.writeAttribute("timeStretchAmount", source->timeStretchAmount);
@@ -76270,7 +76531,7 @@ index 5f4a82450..28cf81f60 100644
  		if (source->sampleControls.interpolationMode == InterpolationMode::LINEAR) {
  			writer.writeAttribute("linearInterpolation", 1);
  		}
-@@ -3767,6 +4777,11 @@ void Sound::writeSourceToFile(Serializer& writer, int32_t s, char const* tagName
+@@ -3767,6 +4783,11 @@ void Sound::writeSourceToFile(Serializer& writer, int32_t s, char const* tagName
  			}
  			goto justCloseTag;
  		}
@@ -76282,7 +76543,7 @@ index 5f4a82450..28cf81f60 100644
  		else {
  justCloseTag:
  			writer.closeTag();
-@@ -3856,6 +4871,18 @@ bool Sound::readParamTagFromFile(Deserializer& reader, char const* tagName, Para
+@@ -3856,6 +4877,18 @@ bool Sound::readParamTagFromFile(Deserializer& reader, char const* tagName, Para
  		patchedParams->readParam(reader, patchedParamsSummary, params::LOCAL_FOLD, readAutomationUpToPos);
  		reader.exitTag("waveFold");
  	}
@@ -76301,7 +76562,7 @@ index 5f4a82450..28cf81f60 100644
  
  	else if (!strcmp(tagName, "envelope1")) {
  		reader.match('{');
-@@ -4038,9 +5065,20 @@ bool Sound::readParamTagFromFile(Deserializer& reader, char const* tagName, Para
+@@ -4038,9 +5071,20 @@ bool Sound::readParamTagFromFile(Deserializer& reader, char const* tagName, Para
  		reader.exitTag("delayRate");
  	}
  	else if (!strcmp(tagName, "delayFeedback")) {
@@ -76322,7 +76583,7 @@ index 5f4a82450..28cf81f60 100644
  	else if (!strcmp(tagName, "reverbAmount")) {
  		patchedParams->readParam(reader, patchedParamsSummary, params::GLOBAL_REVERB_AMOUNT, readAutomationUpToPos);
  		reader.exitTag("reverbAmount");
-@@ -4120,6 +5158,11 @@ void Sound::writeParamsToFile(Serializer& writer, ParamManager* paramManager, bo
+@@ -4120,6 +5164,11 @@ void Sound::writeParamsToFile(Serializer& writer, ParamManager* paramManager, bo
  
  	patchedParams->writeParamAsAttribute(writer, "delayRate", params::GLOBAL_DELAY_RATE, writeAutomation);
  	patchedParams->writeParamAsAttribute(writer, "delayFeedback", params::GLOBAL_DELAY_FEEDBACK, writeAutomation);
@@ -76334,7 +76595,7 @@ index 5f4a82450..28cf81f60 100644
  
  	patchedParams->writeParamAsAttribute(writer, "reverbAmount", params::GLOBAL_REVERB_AMOUNT, writeAutomation);
  
-@@ -4133,6 +5176,10 @@ void Sound::writeParamsToFile(Serializer& writer, ParamManager* paramManager, bo
+@@ -4133,6 +5182,10 @@ void Sound::writeParamsToFile(Serializer& writer, ParamManager* paramManager, bo
  	patchedParams->writeParamAsAttribute(writer, "hpfMorph", params::LOCAL_HPF_MORPH, writeAutomation);
  
  	patchedParams->writeParamAsAttribute(writer, "waveFold", params::LOCAL_FOLD, writeAutomation);
@@ -76345,7 +76606,7 @@ index 5f4a82450..28cf81f60 100644
  
  	writer.writeOpeningTagEnd();
  
-@@ -4182,6 +5229,16 @@ void Sound::writeToFile(Serializer& writer, bool savingSong, ParamManager* param
+@@ -4182,6 +5235,16 @@ void Sound::writeToFile(Serializer& writer, bool savingSong, ParamManager* param
  	}
  
  	writer.writeAttribute("mode", (char*)synthModeToString(synthMode));
@@ -76362,7 +76623,7 @@ index 5f4a82450..28cf81f60 100644
  
  	if (transpose != 0) {
  		writer.writeAttribute("transpose", transpose);
-@@ -4255,6 +5312,14 @@ void Sound::writeToFile(Serializer& writer, bool savingSong, ParamManager* param
+@@ -4255,6 +5318,14 @@ void Sound::writeToFile(Serializer& writer, bool savingSong, ParamManager* param
  	writer.writeAttribute("spread", unisonStereoSpread, false);
  	writer.closeTag();
  
@@ -76377,7 +76638,7 @@ index 5f4a82450..28cf81f60 100644
  	if (paramManager) {
  		writer.writeOpeningTagBeginning("defaultParams", true);
  		Sound::writeParamsToFile(writer, paramManager, false);
-@@ -4441,6 +5506,22 @@ ModelStackWithAutoParam* Sound::getParamFromModEncoder(int32_t whichModEncoder,
+@@ -4441,6 +5512,22 @@ ModelStackWithAutoParam* Sound::getParamFromModEncoder(int32_t whichModEncoder,
  	if (isUIModeActive(UI_MODE_MACRO_SETTING_UP)) {
  		return modelStack->addParam(nullptr, nullptr, 0, nullptr); // "none"
  	}
@@ -76400,7 +76661,7 @@ index 5f4a82450..28cf81f60 100644
  	return getParamFromModEncoderDeeper(whichModEncoder, modelStack, allowCreation);
  }
  
-@@ -4818,10 +5899,25 @@ bool Sound::renderingVoicesInStereo(ModelStackWithSoundFlags* modelStack) {
+@@ -4818,10 +5905,25 @@ bool Sound::renderingVoicesInStereo(ModelStackWithSoundFlags* modelStack) {
  		return true;
  	}
  
@@ -76426,7 +76687,7 @@ index 5f4a82450..28cf81f60 100644
  	uint32_t mustExamineSourceInEachVoice = 0;
  
  	// Have a look at what samples, if any, are in each Source
-@@ -4948,6 +6044,9 @@ void Sound::killAllVoices() {
+@@ -4948,6 +6050,9 @@ void Sound::killAllVoices() {
  		voice->setAsUnassigned(nullptr);
  	}
  	voices_.clear();
@@ -79003,10 +79264,10 @@ index 714e25fcf..29f445f43 100644
  - `Launch Event Playhead (PLAY)` <Badge text="c1.2" variant="tip" />
 diff --git a/website/src/content/docs/features/drum_synth.mdx b/website/src/content/docs/features/drum_synth.mdx
 new file mode 100644
-index 000000000..8a6c4c2a0
+index 000000000..848c16ec8
 --- /dev/null
 +++ b/website/src/content/docs/features/drum_synth.mdx
-@@ -0,0 +1,657 @@
+@@ -0,0 +1,659 @@
 +---
 +title: Drum Synth
 +---
@@ -79589,6 +79850,8 @@ index 000000000..8a6c4c2a0
 +WAVE INDEX is its **WAVE**, PULSE WIDTH its **DUTY** and FEEDBACK its **SYNC**. Its own settings sit in the oscillator menu: **MODEL**, **MACRO** (frame-rate arps OCT, 5TH, POW, MAJ, MIN, SUS, MAJ7, MIN7, DIM and drum macros KICK, SNAR, ZAP, as a tracker plays them), **SPEED** (the frame rate, 6 to 400 Hz; slow is an arp, fast a buzzing chord) and **VOL STEPS** (the level moves once a frame in 1.5 dB steps).
 +
 +**CHIP filter.** LPF MODE **CHIP** is a 12 dB state-variable filter after the SID's: **MORPH** sweeps its mode from low pass to band pass, high pass, then low + high (a notch), each fading into the next. Resonance runs from flat to a squeal, the cutoff stops near 12 kHz, and loud input or a hot ring goes gritty as its op-amps saturate. It works on any synth, not only CHIP.
++
++**Snapshots, scenes and LINK.** WAVE, DUTY and SYNC are knobs, so snapshots, scenes, LINK, automation and undo take them in. MODEL, MACRO, SPEED and VOL STEPS are settings of the oscillator, like OSC TYPE: they save with the sound, but snapshots, scenes and LINK leave them as they are.
 +
 +**Pad Guides.** Hold SHIFT in a CHIP synth clip: its oscillator columns, its MODEL, MACRO, SPEED and VOL STEPS pads and the filter pads light in synth purple.
 +
