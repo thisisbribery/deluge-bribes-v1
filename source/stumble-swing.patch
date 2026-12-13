@@ -33822,7 +33822,7 @@ index 000000000..2ddbac357
 +extern SynthCategoryMenu synthCategoryMenu;
 +} // namespace deluge::gui::context_menu
 diff --git a/src/deluge/gui/l10n/english.json b/src/deluge/gui/l10n/english.json
-index 683a26648..a50dbd061 100644
+index 683a26648..13f7f18c9 100644
 --- a/src/deluge/gui/l10n/english.json
 +++ b/src/deluge/gui/l10n/english.json
 @@ -47,6 +47,8 @@
@@ -34143,7 +34143,7 @@ index 683a26648..a50dbd061 100644
      "STRING_FOR_DEFAULT_SWING": "Default swing",
      "STRING_FOR_KEY": "Key",
      "STRING_FOR_DEFAULT_KEY": "Default key",
-@@ -849,6 +1104,55 @@
+@@ -849,6 +1104,57 @@
      "STRING_FOR_SUBTRACTIVE": "Subtractive",
      "STRING_FOR_FM": "Fm",
      "STRING_FOR_RINGMOD": "Ringmod",
@@ -34154,6 +34154,8 @@ index 683a26648..a50dbd061 100644
 +    "STRING_FOR_TB303_ENV_MOD": "Env mod",
 +    "STRING_FOR_TB303_DECAY": "Decay",
 +    "STRING_FOR_TB303_ACCENT": "Accent",
++    "STRING_FOR_MONO_ACCENT_ON": "Accent on",
++    "STRING_FOR_MONO_ACCENT_OFF": "Accent off",
 +    "STRING_FOR_TB303_WAVEFORM": "Saw-square",
 +    "STRING_FOR_TB303_SLIDE": "Slide time",
 +    "STRING_FOR_TB303_FILTER": "Filter",
@@ -34199,7 +34201,7 @@ index 683a26648..a50dbd061 100644
      "STRING_FOR_NOTE_RANGE": "Note range",
      "STRING_FOR_HPF_TO_LPF": "Hpf > Lpf",
      "STRING_FOR_LPF_TO_HPF": "Lpf > Hpf",
-@@ -878,6 +1182,7 @@
+@@ -878,6 +1184,7 @@
      "STRING_FOR_LOOP_TOO_LONG": "Loop too long",
      "STRING_FOR_LOOP_DOUBLED": "Loop doubled",
      "STRING_FOR_WAVEFOLD": "Wavefold",
@@ -34207,7 +34209,7 @@ index 683a26648..a50dbd061 100644
      "STRING_FOR_MOD_MATRIX": "Mod matrix",
      "STRING_FOR_CHECKSUM_FAIL": "Checksum fail",
      "STRING_FOR_WRONG_SIZE": "Wrong size?",
-@@ -997,9 +1302,231 @@
+@@ -997,9 +1304,231 @@
      "STRING_FOR_DEFAULT_CLIP_TYPE": "Clip Type",
      "STRING_FOR_DEFAULT_NEW_CLIP_TYPE": "New Clip Type",
      "STRING_FOR_DEFAULT_USE_LAST_CLIP_TYPE": "Use Last Clip Type",
@@ -34504,7 +34506,7 @@ index 000000000..87187d520
 +
 +} // namespace deluge::l10n
 diff --git a/src/deluge/gui/l10n/g_english.cpp b/src/deluge/gui/l10n/g_english.cpp
-index 0032e81ac..cb7b3134d 100644
+index 0032e81ac..354665837 100644
 --- a/src/deluge/gui/l10n/g_english.cpp
 +++ b/src/deluge/gui/l10n/g_english.cpp
 @@ -60,6 +60,8 @@ PLACE_SDRAM_DATA Language english{
@@ -34825,7 +34827,7 @@ index 0032e81ac..cb7b3134d 100644
          {STRING_FOR_DEFAULT_SWING, "Default swing"},
          {STRING_FOR_KEY, "Key"},
          {STRING_FOR_DEFAULT_KEY, "Default key"},
-@@ -862,6 +1117,55 @@ PLACE_SDRAM_DATA Language english{
+@@ -862,6 +1117,57 @@ PLACE_SDRAM_DATA Language english{
          {STRING_FOR_SUBTRACTIVE, "Subtractive"},
          {STRING_FOR_FM, "Fm"},
          {STRING_FOR_RINGMOD, "Ringmod"},
@@ -34836,6 +34838,8 @@ index 0032e81ac..cb7b3134d 100644
 +        {STRING_FOR_TB303_ENV_MOD, "Env mod"},
 +        {STRING_FOR_TB303_DECAY, "Decay"},
 +        {STRING_FOR_TB303_ACCENT, "Accent"},
++        {STRING_FOR_MONO_ACCENT_ON, "Accent on"},
++        {STRING_FOR_MONO_ACCENT_OFF, "Accent off"},
 +        {STRING_FOR_TB303_WAVEFORM, "Saw-square"},
 +        {STRING_FOR_TB303_SLIDE, "Slide time"},
 +        {STRING_FOR_TB303_FILTER, "Filter"},
@@ -34881,7 +34885,7 @@ index 0032e81ac..cb7b3134d 100644
          {STRING_FOR_NOTE_RANGE, "Note range"},
          {STRING_FOR_HPF_TO_LPF, "Hpf > Lpf"},
          {STRING_FOR_LPF_TO_HPF, "Lpf > Hpf"},
-@@ -891,6 +1195,7 @@ PLACE_SDRAM_DATA Language english{
+@@ -891,6 +1197,7 @@ PLACE_SDRAM_DATA Language english{
          {STRING_FOR_LOOP_TOO_LONG, "Loop too long"},
          {STRING_FOR_LOOP_DOUBLED, "Loop doubled"},
          {STRING_FOR_WAVEFOLD, "Wavefold"},
@@ -34889,7 +34893,7 @@ index 0032e81ac..cb7b3134d 100644
          {STRING_FOR_MOD_MATRIX, "Mod matrix"},
          {STRING_FOR_CHECKSUM_FAIL, "Checksum fail"},
          {STRING_FOR_WRONG_SIZE, "Wrong size?"},
-@@ -1010,10 +1315,232 @@ PLACE_SDRAM_DATA Language english{
+@@ -1010,10 +1317,232 @@ PLACE_SDRAM_DATA Language english{
          {STRING_FOR_DEFAULT_CLIP_TYPE, "Clip Type"},
          {STRING_FOR_DEFAULT_NEW_CLIP_TYPE, "New Clip Type"},
          {STRING_FOR_DEFAULT_USE_LAST_CLIP_TYPE, "Use Last Clip Type"},
@@ -35123,7 +35127,7 @@ index 0032e81ac..cb7b3134d 100644
  };
  } // namespace deluge::l10n::built_in
 diff --git a/src/deluge/gui/l10n/g_seven_segment.cpp b/src/deluge/gui/l10n/g_seven_segment.cpp
-index 2024bd2f7..b13a805a4 100644
+index 2024bd2f7..eec07173a 100644
 --- a/src/deluge/gui/l10n/g_seven_segment.cpp
 +++ b/src/deluge/gui/l10n/g_seven_segment.cpp
 @@ -67,6 +67,30 @@ PLACE_SDRAM_DATA Language seven_segment{
@@ -35214,7 +35218,7 @@ index 2024bd2f7..b13a805a4 100644
          {STRING_FOR_CONDITIONAL, "COND"},
          {STRING_FOR_LOWER_ZONE, "LOWE"},
          {STRING_FOR_UPPER_ZONE, "UPPE"},
-@@ -323,6 +390,63 @@ PLACE_SDRAM_DATA Language seven_segment{
+@@ -323,6 +390,65 @@ PLACE_SDRAM_DATA Language seven_segment{
          {STRING_FOR_PLAY_DIRECTION, "DIRECTION"},
          {STRING_FOR_SWING_AMOUNT, "SWIA"},
          {STRING_FOR_SWING_INTERVAL, "SWII"},
@@ -35233,6 +35237,8 @@ index 2024bd2f7..b13a805a4 100644
 +        {STRING_FOR_TB303_ENV_MOD, "ENV"},
 +        {STRING_FOR_TB303_DECAY, "DCAY"},
 +        {STRING_FOR_TB303_ACCENT, "ACC"},
++        {STRING_FOR_MONO_ACCENT_ON, "ACC"},
++        {STRING_FOR_MONO_ACCENT_OFF, "OFF"},
 +        {STRING_FOR_TB303_WAVEFORM, "WAVE"},
 +        {STRING_FOR_TB303_SLIDE, "SLID"},
 +        {STRING_FOR_TB303_FILTER, "FILT"},
@@ -35278,7 +35284,7 @@ index 2024bd2f7..b13a805a4 100644
          {STRING_FOR_SHORTCUTS_VERSION, "SHOR"},
          {STRING_FOR_KEYBOARD_FOR_TEXT, "KEYB"},
          {STRING_FOR_LOOP_MARGINS, "MARGINS"},
-@@ -442,6 +566,9 @@ PLACE_SDRAM_DATA Language seven_segment{
+@@ -442,6 +568,9 @@ PLACE_SDRAM_DATA Language seven_segment{
          {STRING_FOR_COMMUNITY_FEATURE_ALTERNATIVE_PLAYBACK_START_BEHAVIOUR, "STAR"},
          {STRING_FOR_COMMUNITY_FEATURE_GRID_VIEW_LOOP_PADS, "LOOP"},
          {STRING_FOR_COMMUNITY_FEATURE_ALTERNATIVE_TAP_TEMPO_BEHAVIOUR, "TAPT"},
@@ -35288,7 +35294,7 @@ index 2024bd2f7..b13a805a4 100644
          {STRING_FOR_COMMUNITY_FEATURE_TRIM_FROM_START_OF_AUDIO_CLIP, "TRIM"},
          {STRING_FOR_COMMUNITY_FEATURE_SHOW_BATTERY_LEVEL, "BATT"},
          {STRING_FOR_COMMUNITY_FEATURE_SHORTCUT_OVERLAY, "OVER"},
-@@ -452,6 +579,167 @@ PLACE_SDRAM_DATA Language seven_segment{
+@@ -452,6 +581,167 @@ PLACE_SDRAM_DATA Language seven_segment{
          {STRING_FOR_CANT_DELETE_FINAL_CLIP, "CANT"},
          {STRING_FOR_NEW_SYNTH_CREATED, "NEW"},
          {STRING_FOR_NEW_FM_SYNTH_CREATED, "NEWX"},
@@ -35456,7 +35462,7 @@ index 2024bd2f7..b13a805a4 100644
          {STRING_FOR_NEW_KIT_CREATED, "NEW"},
          {STRING_FOR_CAN_ONLY_IMPORT_WHOLE_FOLDER_INTO_BRAND_NEW_KIT, "CANT"},
          {STRING_FOR_CANT_IMPORT_WHOLE_FOLDER_INTO_AUDIO_CLIP, "CANT"},
-@@ -461,6 +749,20 @@ PLACE_SDRAM_DATA Language seven_segment{
+@@ -461,6 +751,20 @@ PLACE_SDRAM_DATA Language seven_segment{
          {STRING_FOR_CANT_CONVERT_TYPE, "CANT"},
          {STRING_FOR_TARGET_FULL, "FULL"},
          {STRING_FOR_WAVEFOLD, "FOLD"},
@@ -35477,7 +35483,7 @@ index 2024bd2f7..b13a805a4 100644
          {STRING_FOR_LOOP_TOO_SHORT, "CANT"},
          {STRING_FOR_LOOP_HALVED, "HALF"},
          {STRING_FOR_LOOP_TOO_LONG, "CANT"},
-@@ -563,8 +865,233 @@ PLACE_SDRAM_DATA Language seven_segment{
+@@ -563,8 +867,233 @@ PLACE_SDRAM_DATA Language seven_segment{
          {STRING_FOR_NOTE_ROW_EDITOR_FILL, "FILL"},
          {STRING_FOR_DEFAULT_NEW_CLIP_TYPE, "TYPE"},
          {STRING_FOR_DEFAULT_USE_LAST_CLIP_TYPE, "LAST"},
@@ -35807,7 +35813,7 @@ index 63586cdc2..9963afd88 100644
 +int32_t recentLookupByContent(std::string_view text, size_t depth = 16);
  } // namespace deluge::l10n
 diff --git a/src/deluge/gui/l10n/seven_segment.json b/src/deluge/gui/l10n/seven_segment.json
-index bc5dd6c8c..43e3adad3 100644
+index bc5dd6c8c..e3047b281 100644
 --- a/src/deluge/gui/l10n/seven_segment.json
 +++ b/src/deluge/gui/l10n/seven_segment.json
 @@ -59,6 +59,30 @@
@@ -35898,7 +35904,7 @@ index bc5dd6c8c..43e3adad3 100644
  
          "STRING_FOR_CONDITIONAL": "COND",
          "STRING_FOR_LOWER_ZONE": "LOWE",
-@@ -334,6 +401,63 @@
+@@ -334,6 +401,65 @@
          "STRING_FOR_PLAY_DIRECTION": "DIRECTION",
          "STRING_FOR_SWING_AMOUNT": "SWIA",
          "STRING_FOR_SWING_INTERVAL": "SWII",
@@ -35917,6 +35923,8 @@ index bc5dd6c8c..43e3adad3 100644
 +        "STRING_FOR_TB303_ENV_MOD": "ENV",
 +        "STRING_FOR_TB303_DECAY": "DCAY",
 +        "STRING_FOR_TB303_ACCENT": "ACC",
++        "STRING_FOR_MONO_ACCENT_ON": "ACC",
++        "STRING_FOR_MONO_ACCENT_OFF": "OFF",
 +        "STRING_FOR_TB303_WAVEFORM": "WAVE",
 +        "STRING_FOR_TB303_SLIDE": "SLID",
 +        "STRING_FOR_TB303_FILTER": "FILT",
@@ -35962,7 +35970,7 @@ index bc5dd6c8c..43e3adad3 100644
          "STRING_FOR_SHORTCUTS_VERSION": "SHOR",
          "STRING_FOR_KEYBOARD_FOR_TEXT": "KEYB",
          "STRING_FOR_LOOP_MARGINS": "MARGINS",
-@@ -457,6 +581,9 @@
+@@ -457,6 +583,9 @@
          "STRING_FOR_COMMUNITY_FEATURE_ALTERNATIVE_PLAYBACK_START_BEHAVIOUR": "STAR",
          "STRING_FOR_COMMUNITY_FEATURE_GRID_VIEW_LOOP_PADS": "LOOP",
          "STRING_FOR_COMMUNITY_FEATURE_ALTERNATIVE_TAP_TEMPO_BEHAVIOUR": "TAPT",
@@ -35972,7 +35980,7 @@ index bc5dd6c8c..43e3adad3 100644
          "STRING_FOR_COMMUNITY_FEATURE_TRIM_FROM_START_OF_AUDIO_CLIP": "TRIM",
          "STRING_FOR_COMMUNITY_FEATURE_SHOW_BATTERY_LEVEL": "BATT",
          "STRING_FOR_COMMUNITY_FEATURE_SHORTCUT_OVERLAY": "OVER",
-@@ -468,6 +595,167 @@
+@@ -468,6 +597,167 @@
          "STRING_FOR_CANT_DELETE_FINAL_CLIP": "CANT",
          "STRING_FOR_NEW_SYNTH_CREATED": "NEW",
          "STRING_FOR_NEW_FM_SYNTH_CREATED": "NEWX",
@@ -36140,7 +36148,7 @@ index bc5dd6c8c..43e3adad3 100644
          "STRING_FOR_NEW_KIT_CREATED": "NEW",
  
          "STRING_FOR_CAN_ONLY_IMPORT_WHOLE_FOLDER_INTO_BRAND_NEW_KIT": "CANT",
-@@ -480,6 +768,33 @@
+@@ -480,6 +770,33 @@
          "STRING_FOR_TARGET_FULL": "FULL",
  
          "STRING_FOR_WAVEFOLD": "FOLD",
@@ -36174,7 +36182,7 @@ index bc5dd6c8c..43e3adad3 100644
  
          "STRING_FOR_LOOP_TOO_SHORT": "CANT",
          "STRING_FOR_LOOP_HALVED": "HALF",
-@@ -605,9 +920,234 @@
+@@ -605,9 +922,234 @@
  
          "STRING_FOR_DEFAULT_NEW_CLIP_TYPE": "TYPE",
          "STRING_FOR_DEFAULT_USE_LAST_CLIP_TYPE": "LAST",
@@ -36411,7 +36419,7 @@ index bc5dd6c8c..43e3adad3 100644
      }
  }
 diff --git a/src/deluge/gui/l10n/strings.h b/src/deluge/gui/l10n/strings.h
-index 2039f041f..ebaa7b386 100644
+index 2039f041f..b228a193a 100644
 --- a/src/deluge/gui/l10n/strings.h
 +++ b/src/deluge/gui/l10n/strings.h
 @@ -64,6 +64,8 @@ enum class String : size_t {
@@ -36732,7 +36740,7 @@ index 2039f041f..ebaa7b386 100644
  	STRING_FOR_DEFAULT_SWING,
  	STRING_FOR_KEY,
  	STRING_FOR_DEFAULT_KEY,
-@@ -925,6 +1180,55 @@ enum class String : size_t {
+@@ -925,6 +1180,57 @@ enum class String : size_t {
  	STRING_FOR_SUBTRACTIVE,
  	STRING_FOR_FM,
  	STRING_FOR_RINGMOD,
@@ -36760,6 +36768,8 @@ index 2039f041f..ebaa7b386 100644
 +	STRING_FOR_TB303_SWEEP,
 +	STRING_FOR_TB303_SWEEP_NORMAL,
 +	STRING_FOR_TB303_ACCENT_SWEEP,
++	STRING_FOR_MONO_ACCENT_ON,
++	STRING_FOR_MONO_ACCENT_OFF,
 +	STRING_FOR_TB303_HI_RESO,
 +	STRING_FOR_TB303_RANGE,
 +	STRING_FOR_TB303_SHIKAKA_PIRANHA,
@@ -36788,7 +36798,7 @@ index 2039f041f..ebaa7b386 100644
  	STRING_FOR_NOTE_RANGE,
  	STRING_FOR_LPF_TO_HPF,
  	STRING_FOR_HPF_TO_LPF,
-@@ -961,6 +1265,7 @@ enum class String : size_t {
+@@ -961,6 +1267,7 @@ enum class String : size_t {
  	STRING_FOR_LOOP_DOUBLED,
  
  	STRING_FOR_WAVEFOLD,
@@ -36796,7 +36806,7 @@ index 2039f041f..ebaa7b386 100644
  	STRING_FOR_MOD_MATRIX,
  
  	STRING_FOR_CHECKSUM_FAIL,
-@@ -1135,6 +1440,8 @@ enum class String : size_t {
+@@ -1135,6 +1442,8 @@ enum class String : size_t {
  	STRING_FOR_DEFAULT_CLIP_TYPE,
  	STRING_FOR_DEFAULT_NEW_CLIP_TYPE,
  	STRING_FOR_DEFAULT_USE_LAST_CLIP_TYPE,
@@ -36805,7 +36815,7 @@ index 2039f041f..ebaa7b386 100644
  
  	// string for favourites feature
  	STRING_FOR_FAVOURITES_EMPTY,
-@@ -1145,6 +1452,229 @@ enum class String : size_t {
+@@ -1145,6 +1454,229 @@ enum class String : size_t {
  
  	STRING_FOR_CHORD_KEYBOARD_MODE_ROW,
  	STRING_FOR_CHORD_KEYBOARD_MODE_COLUMN,
@@ -48157,7 +48167,7 @@ index 663b5da50..8b06dfd4d 100644
  	                                          int32_t numParams);
  	void getLastSelectedNonGlobalParamArrayPosition(Clip* clip);
 diff --git a/src/deluge/gui/views/instrument_clip_view.cpp b/src/deluge/gui/views/instrument_clip_view.cpp
-index 75e1a7340..a0c2f8f87 100644
+index 75e1a7340..c6a2ec725 100644
 --- a/src/deluge/gui/views/instrument_clip_view.cpp
 +++ b/src/deluge/gui/views/instrument_clip_view.cpp
 @@ -17,15 +17,22 @@
@@ -48369,7 +48379,27 @@ index 75e1a7340..a0c2f8f87 100644
  						// If the row has not notes and is not the last one
  						clip->deleteNoteRow(modelStack, i);
  					}
-@@ -784,12 +852,19 @@ doCancelPopup:
+@@ -759,8 +827,19 @@ ActionResult InstrumentClipView::buttonAction(deluge::hid::Button b, bool on, bo
+ 
+ 		// Otherwise...
+ 		else {
++			// Mono: a click without a turn toggles accent, as the vertical one does slide. A turn while pressed is
++			// still nudge. Released here rather than passed on, so the parent's release doesn't cancel the popup.
++			if (!on && monoAccentClickPending) {
++				monoAccentClickPending = false;
++				exitUIMode(UI_MODE_HOLDING_HORIZONTAL_ENCODER_BUTTON);
++				if (isUIModeActive(UI_MODE_NOTES_PRESSED)) {
++					toggleMonoAccent();
++				}
++				return ActionResult::DEALT_WITH;
++			}
+ 			if (isUIModeActiveExclusively(UI_MODE_NOTES_PRESSED)) {
+ 				if (on) {
++					monoAccentClickPending = getCurrentInstrumentClip()->isMono() && !Buttons::isShiftButtonPressed();
+ 					nudgeNotes(0);
+ 				}
+ 				else {
+@@ -784,12 +863,19 @@ doCancelPopup:
  		// If holding notes down...
  		if (isUIModeActiveExclusively(UI_MODE_NOTES_PRESSED)) {
  			if (on) {
@@ -48389,7 +48419,7 @@ index 75e1a7340..a0c2f8f87 100644
  				goto doCancelPopup;
  			}
  		}
-@@ -838,6 +913,14 @@ doCancelPopup:
+@@ -838,6 +924,14 @@ doCancelPopup:
  
  	else if (b == SELECT_ENC) {
  		if (on) {
@@ -48404,7 +48434,7 @@ index 75e1a7340..a0c2f8f87 100644
  			if (currentUIMode == UI_MODE_NOTES_PRESSED) {
  				if (enterNoteEditor()) {
  					return ActionResult::DEALT_WITH;
-@@ -925,9 +1008,7 @@ ActionResult InstrumentClipView::handleScaleButtonAction(bool on, bool inCardRou
+@@ -925,9 +1019,7 @@ ActionResult InstrumentClipView::handleScaleButtonAction(bool on, bool inCardRou
  	}
  	else {
  		// Button release
@@ -48415,7 +48445,7 @@ index 75e1a7340..a0c2f8f87 100644
  		if (toggleScaleModeOnButtonRelease && isShortPress(scaleButtonPressTime)) {
  			toggleScaleModeOnButtonRelease = false;
  			if (inScaleMode) {
-@@ -955,6 +1036,31 @@ bool InstrumentClipView::handleInstrumentChange(OutputType outputType) {
+@@ -955,6 +1047,31 @@ bool InstrumentClipView::handleInstrumentChange(OutputType outputType) {
  		            == RuntimeFeatureStateToggle::On);
  	}
  
@@ -48447,7 +48477,7 @@ index 75e1a7340..a0c2f8f87 100644
  	if (!isMIDIorCV && (is_fm || Buttons::isShiftButtonPressed())) {
  		return createNewInstrument(outputType, is_fm);
  	}
-@@ -1059,15 +1165,13 @@ ramError:
+@@ -1059,15 +1176,13 @@ ramError:
  
  void InstrumentClipView::modEncoderButtonAction(uint8_t whichModEncoder, bool on) {
  
@@ -48470,7 +48500,7 @@ index 75e1a7340..a0c2f8f87 100644
  		}
  	}
  	else {
-@@ -1114,7 +1218,7 @@ void InstrumentClipView::copyAutomation(int32_t whichModEncoder, int32_t navSysI
+@@ -1114,7 +1229,7 @@ void InstrumentClipView::copyAutomation(int32_t whichModEncoder, int32_t navSysI
  	display->displayPopup(deluge::l10n::get(deluge::l10n::String::STRING_FOR_NO_AUTOMATION_TO_COPY));
  }
  
@@ -48479,7 +48509,7 @@ index 75e1a7340..a0c2f8f87 100644
  
  	bool copyToFile = false;
  	if (writer) {
-@@ -1125,8 +1229,8 @@ void InstrumentClipView::copyNotes(Serializer* writer, bool selectedDrumOnly) {
+@@ -1125,8 +1240,8 @@ void InstrumentClipView::copyNotes(Serializer* writer, bool selectedDrumOnly) {
  	// Clear out previously copied stuff
  	deleteCopiedNoteRows();
  
@@ -48490,7 +48520,7 @@ index 75e1a7340..a0c2f8f87 100644
  
  	copiedScreenWidth = endPos - startPos;
  	if (copiedScreenWidth == 0) {
-@@ -1297,8 +1401,8 @@ ramError:
+@@ -1297,8 +1412,8 @@ ramError:
  	}
  }
  
@@ -48501,7 +48531,7 @@ index 75e1a7340..a0c2f8f87 100644
  }
  
  void InstrumentClipView::deleteCopiedNoteRows() {
-@@ -1711,11 +1815,107 @@ getOut: {}
+@@ -1711,11 +1826,107 @@ getOut: {}
  	}
  
  	// Pasting notes to the View
@@ -48610,20 +48640,10 @@ index 75e1a7340..a0c2f8f87 100644
  void InstrumentClipView::doubleClipLengthAction() {
  
  	// If too big...
-@@ -1768,13 +1968,482 @@ bool InstrumentClipView::createNewInstrument(OutputType newOutputType, bool is_d
+@@ -1777,6 +1988,475 @@ bool InstrumentClipView::createNewInstrument(OutputType newOutputType, bool is_d
+ 	return false;
+ }
  
- 			ModelStackWithNoteRow* modelStackWithNoteRow = modelStack->addNoteRow(0, noteRow);
- 
--			enterDrumCreator(modelStackWithNoteRow);
-+			enterDrumCreator(modelStackWithNoteRow);
-+		}
-+
-+		return true;
-+	}
-+
-+	return false;
-+}
-+
 +void InstrumentClipView::addRowToPresetKit(ModelStackWithTimelineCounter* modelStack, Kit* kit) {
 +	using deluge::dsp::drum_synth::PresetKit;
 +	const PresetKit type = deluge::preset_kit::typeOf(kit);
@@ -49081,12 +49101,9 @@ index 75e1a7340..a0c2f8f87 100644
 +
 +		if (firstDrum == nullptr) {
 +			firstDrum = newDrum;
- 		}
--
--		return true;
- 	}
- 
--	return false;
++		}
++	}
++
 +	kit->beenEdited();
 +	if (firstDrum != nullptr) {
 +		setSelectedDrum(firstDrum, true);
@@ -49094,10 +49111,12 @@ index 75e1a7340..a0c2f8f87 100644
 +	display->consoleText(deluge::l10n::get(deluge::l10n::String::STRING_FOR_NEW_MIDI_KIT_CREATED));
 +	uiNeedsRendering(this);
 +	return true;
- }
- 
++}
++
  bool InstrumentClipView::changeOutputType(OutputType newOutputType) {
-@@ -1784,6 +2453,11 @@ bool InstrumentClipView::changeOutputType(OutputType newOutputType) {
+ 
+ 	if (getCurrentOutputType() == newOutputType) {
+@@ -1784,6 +2464,11 @@ bool InstrumentClipView::changeOutputType(OutputType newOutputType) {
  	}
  
  	if (InstrumentClipMinder::changeOutputType(newOutputType)) {
@@ -49109,7 +49128,7 @@ index 75e1a7340..a0c2f8f87 100644
  		recalculateColours();
  		uiNeedsRendering(getRootUI());
  		return true;
-@@ -1796,6 +2470,21 @@ void InstrumentClipView::selectEncoderAction(int8_t offset) {
+@@ -1796,6 +2481,21 @@ void InstrumentClipView::selectEncoderAction(int8_t offset) {
  
  	exitedShortcutOverview = true;
  	uiNeedsRendering(this);
@@ -49131,7 +49150,7 @@ index 75e1a7340..a0c2f8f87 100644
  	// User may be trying to edit noteCode...
  	if (currentUIMode == UI_MODE_AUDITIONING) {
  		if (Buttons::isButtonPressed(deluge::hid::button::SELECT_ENC)) {
-@@ -1883,6 +2572,9 @@ const uint32_t auditionPadActionUIModes[] = {UI_MODE_AUDITIONING,
+@@ -1883,6 +2583,9 @@ const uint32_t auditionPadActionUIModes[] = {UI_MODE_AUDITIONING,
                                               UI_MODE_HOLDING_LOAD_BUTTON,
                                               0};
  
@@ -49141,7 +49160,7 @@ index 75e1a7340..a0c2f8f87 100644
  ActionResult InstrumentClipView::padAction(int32_t x, int32_t y, int32_t velocity) {
  
  	// Drum Randomizer
-@@ -1900,6 +2592,22 @@ ActionResult InstrumentClipView::padAction(int32_t x, int32_t y, int32_t velocit
+@@ -1900,6 +2603,22 @@ ActionResult InstrumentClipView::padAction(int32_t x, int32_t y, int32_t velocit
  		}
  	}
  
@@ -49164,7 +49183,7 @@ index 75e1a7340..a0c2f8f87 100644
  	// Edit pad action...
  	if (x < kDisplayWidth) {
  		if (sdRoutineLock) {
-@@ -2132,19 +2840,24 @@ ActionResult InstrumentClipView::potentiallyRandomizeDrumSample(Kit* kit, Drum*
+@@ -2132,19 +2851,24 @@ ActionResult InstrumentClipView::potentiallyRandomizeDrumSample(Kit* kit, Drum*
  	if (path == &nothing) {
  		return ActionResult::NOT_DEALT_WITH;
  	}
@@ -49194,7 +49213,7 @@ index 75e1a7340..a0c2f8f87 100644
  
  	// Select random audio file from directory
  	int32_t fileCount = 0;
-@@ -2164,10 +2877,7 @@ ActionResult InstrumentClipView::potentiallyRandomizeDrumSample(Kit* kit, Drum*
+@@ -2164,10 +2888,7 @@ ActionResult InstrumentClipView::potentiallyRandomizeDrumSample(Kit* kit, Drum*
  		soundDrum->killAllVoices();
  
  		afh->setAudioFile(nullptr);
@@ -49206,7 +49225,7 @@ index 75e1a7340..a0c2f8f87 100644
  		afh->filePath.concatenate("/");
  		afh->filePath.concatenate(chosenFilename);
  		afh->loadFile(false, true, true, 1, nullptr, false);
-@@ -2179,7 +2889,6 @@ ActionResult InstrumentClipView::potentiallyRandomizeDrumSample(Kit* kit, Drum*
+@@ -2179,7 +2900,6 @@ ActionResult InstrumentClipView::potentiallyRandomizeDrumSample(Kit* kit, Drum*
  		}
  		soundDrum->drumName = chosenFilename;
  		kit->beenEdited();
@@ -49214,7 +49233,7 @@ index 75e1a7340..a0c2f8f87 100644
  
  		// we've randomized a drum sample
  		return ActionResult::ACTIONED_AND_CAUSED_CHANGE;
-@@ -2607,9 +3316,21 @@ void InstrumentClipView::editPadAction(bool state, uint8_t yDisplay, uint8_t xDi
+@@ -2607,9 +3327,21 @@ void InstrumentClipView::editPadAction(bool state, uint8_t yDisplay, uint8_t xDi
  					numEditPadPressesPerNoteRowOnScreen[yDisplay]++;
  					enterUIMode(UI_MODE_NOTES_PRESSED);
  
@@ -49236,7 +49255,7 @@ index 75e1a7340..a0c2f8f87 100644
  						// If we're cross-screen-editing, create other corresponding notes too
  						if (clip->wrapEditing) {
  							Error error = noteRow->addCorrespondingNotes(
-@@ -2631,10 +3352,10 @@ void InstrumentClipView::editPadAction(bool state, uint8_t yDisplay, uint8_t xDi
+@@ -2631,10 +3363,10 @@ void InstrumentClipView::editPadAction(bool state, uint8_t yDisplay, uint8_t xDi
  
  					// Can only set the mod region after setting the selected drum! Otherwise the params' currentValues
  					// don't end up right
@@ -49251,7 +49270,7 @@ index 75e1a7340..a0c2f8f87 100644
  
  					// Now that we're holding a note down, get set up for if the user wants to edit its MPE values.
  					for (int32_t t = 0; t < MPE_RECORD_LENGTH_FOR_NOTE_EDITING; t++) {
-@@ -2700,8 +3421,27 @@ void InstrumentClipView::editPadAction(bool state, uint8_t yDisplay, uint8_t xDi
+@@ -2700,8 +3432,27 @@ void InstrumentClipView::editPadAction(bool state, uint8_t yDisplay, uint8_t xDi
  
  				int32_t wrapEditLevel = clip->getWrapEditLevel();
  
@@ -49281,7 +49300,7 @@ index 75e1a7340..a0c2f8f87 100644
  
  				noteRow->clearMPEUpUntilNextNote(modelStackWithNoteRow, squareStart, wrapEditLevel, true);
  
-@@ -2775,6 +3515,10 @@ void InstrumentClipView::endAllEditPadPresses() {
+@@ -2775,6 +3526,10 @@ void InstrumentClipView::endAllEditPadPresses() {
  
  void InstrumentClipView::checkIfAllEditPadPressesEnded(bool mayRenderSidebar) {
  	if (numEditPadPresses == 0) {
@@ -49292,7 +49311,7 @@ index 75e1a7340..a0c2f8f87 100644
  		view.setModRegion();
  		exitUIMode(UI_MODE_NOTES_PRESSED);
  		actionLogger.closeAction(ActionType::NOTE_EDIT);
-@@ -3704,6 +4448,10 @@ ModelStackWithNoteRow* InstrumentClipView::get_note_edit_row(ModelStackWithTimel
+@@ -3704,6 +4459,10 @@ ModelStackWithNoteRow* InstrumentClipView::get_note_edit_row(ModelStackWithTimel
  }
  
  bool InstrumentClipView::enterNoteEditor() {
@@ -49303,7 +49322,7 @@ index 75e1a7340..a0c2f8f87 100644
  	// check if you're holding one or more notes and we have a valid left-most note pressed
  	if (numEditPadPresses > 0 && getLeftMostNotePressed()) {
  		dontDeleteNotesOnDepress();
-@@ -3872,6 +4620,10 @@ ActionResult InstrumentClipView::handleNoteEditorButtonAction(deluge::hid::Butto
+@@ -3872,6 +4631,10 @@ ActionResult InstrumentClipView::handleNoteEditorButtonAction(deluge::hid::Butto
  
  // if you've selected a single note row and pressed the select encoder, you can enter the note row editor menu
  bool InstrumentClipView::enterNoteRowEditor() {
@@ -49314,7 +49333,7 @@ index 75e1a7340..a0c2f8f87 100644
  	if (getNumNoteRowsAuditioning() == 1) {
  		InstrumentClip* clip = getCurrentInstrumentClip();
  
-@@ -4957,6 +5709,25 @@ void InstrumentClipView::sendAuditionNote(bool on, uint8_t yDisplay, uint8_t vel
+@@ -4957,6 +5720,25 @@ void InstrumentClipView::sendAuditionNote(bool on, uint8_t yDisplay, uint8_t vel
  	else {
  		int32_t yNote = getCurrentInstrumentClip()->getYNoteFromYDisplay(yDisplay, currentSong);
  
@@ -49340,7 +49359,7 @@ index 75e1a7340..a0c2f8f87 100644
  		if (on) {
  			((MelodicInstrument*)instrument)
  			    ->beginAuditioningForNote(modelStack, yNote, velocity, zeroMPEValues, MIDI_CHANNEL_NONE,
-@@ -5198,6 +5969,12 @@ void InstrumentClipView::setSelectedDrum(Drum* drum, bool shouldRedrawStuff, Kit
+@@ -5198,6 +5980,12 @@ void InstrumentClipView::setSelectedDrum(Drum* drum, bool shouldRedrawStuff, Kit
  		}
  	}
  
@@ -49353,7 +49372,7 @@ index 75e1a7340..a0c2f8f87 100644
  	if (shouldRedrawStuff) {
  		// make sure the clip we're displaying actually belongs to this kit
  		// if you selected a clip and then sent a midi note to a kit that is part of a different clip, well
-@@ -5420,6 +6197,11 @@ Drum* InstrumentClipView::getAuditionedDrum(int32_t velocity, int32_t yDisplay,
+@@ -5420,6 +6208,11 @@ Drum* InstrumentClipView::getAuditionedDrum(int32_t velocity, int32_t yDisplay,
  						AudioEngine::mustUpdateReverbParamsBeforeNextRender = true;
  					}
  				}
@@ -49365,7 +49384,7 @@ index 75e1a7340..a0c2f8f87 100644
  				if (display->haveOLED()) {
  					deluge::hid::display::OLED::removePopup();
  				}
-@@ -5642,7 +6424,7 @@ void InstrumentClipView::potentiallyRefreshNoteRowMenu() {
+@@ -5642,7 +6435,7 @@ void InstrumentClipView::potentiallyRefreshNoteRowMenu() {
  // sub-function of AuditionPadAction
  // pad is released, end previous audition pad press
  void InstrumentClipView::finishAuditioningRow(int32_t yDisplay, ModelStackWithNoteRow* modelStack,
@@ -49374,7 +49393,7 @@ index 75e1a7340..a0c2f8f87 100644
  	if (auditionPadIsPressed[yDisplay]) {
  		bool auditionNoteWasSounding = lastAuditionedVelocityOnScreen[yDisplay] != 255;
  		auditionPadIsPressed[yDisplay] = 0;
-@@ -5657,8 +6439,8 @@ void InstrumentClipView::finishAuditioningRow(int32_t yDisplay, ModelStackWithNo
+@@ -5657,8 +6450,8 @@ void InstrumentClipView::finishAuditioningRow(int32_t yDisplay, ModelStackWithNo
  			sendAuditionNote(false, yDisplay, 64, 0);
  		}
  	}
@@ -49385,7 +49404,7 @@ index 75e1a7340..a0c2f8f87 100644
  	actionLogger.closeAction(ActionType::EUCLIDEAN_NUM_EVENTS_EDIT);
  	actionLogger.closeAction(ActionType::NOTEROW_ROTATE);
  }
-@@ -6312,6 +7094,11 @@ drawNormally:
+@@ -6312,6 +7105,11 @@ drawNormally:
  			}
  
  			NoteRow* noteRow = getCurrentInstrumentClip()->getNoteRowOnScreen(yDisplay, currentSong);
@@ -49397,7 +49416,7 @@ index 75e1a7340..a0c2f8f87 100644
  			if (noteRow != nullptr && noteRow->drum != nullptr && noteRow->drum == getCurrentKit()->selectedDrum) {
  
  				int32_t totalColour =
-@@ -6415,13 +7202,17 @@ ActionResult InstrumentClipView::verticalEncoderAction(int32_t offset, bool inCa
+@@ -6415,13 +7213,17 @@ ActionResult InstrumentClipView::verticalEncoderAction(int32_t offset, bool inCa
  	// If encoder button pressed
  	else if (Buttons::isButtonPressed(deluge::hid::button::Y_ENC)) {
  		// User may be trying to move a noteCode...
@@ -49416,7 +49435,7 @@ index 75e1a7340..a0c2f8f87 100644
  			editNoteRepeat(offset);
  		}
  
-@@ -6437,6 +7228,13 @@ ActionResult InstrumentClipView::verticalEncoderAction(int32_t offset, bool inCa
+@@ -6437,6 +7239,13 @@ ActionResult InstrumentClipView::verticalEncoderAction(int32_t offset, bool inCa
  		commandShiftColour(offset);
  	}
  
@@ -49430,7 +49449,7 @@ index 75e1a7340..a0c2f8f87 100644
  	// If neither button is pressed, we'll do vertical scrolling
  	else {
  		if (isUIModeWithinRange(verticalScrollUIModes)) {
-@@ -6462,6 +7260,15 @@ ActionResult InstrumentClipView::commandTransposeKey(int32_t offset, bool inCard
+@@ -6462,6 +7271,15 @@ ActionResult InstrumentClipView::commandTransposeKey(int32_t offset, bool inCard
  	InstrumentClip* clip = getCurrentInstrumentClip();
  	auto nudgeType = Buttons::isShiftButtonPressed() ? VerticalNudgeType::ROW : VerticalNudgeType::OCTAVE;
  	if (!clip->nudgeNotesVertically(offset, nudgeType, modelStack)) {
@@ -49446,7 +49465,7 @@ index 75e1a7340..a0c2f8f87 100644
  		// Out of range, so nothing changed - leave the undo history alone.
  		return ActionResult::DEALT_WITH;
  	}
-@@ -6720,6 +7527,11 @@ shiftAllColour:
+@@ -6720,6 +7538,11 @@ shiftAllColour:
  static const uint32_t noteNudgeUIModes[] = {UI_MODE_NOTES_PRESSED, UI_MODE_HOLDING_HORIZONTAL_ENCODER_BUTTON, 0};
  
  ActionResult InstrumentClipView::horizontalEncoderAction(int32_t offset) {
@@ -49458,7 +49477,15 @@ index 75e1a7340..a0c2f8f87 100644
  	exitedShortcutOverview = true;
  	uiNeedsRendering(this);
  	if (sdRoutineLock) {
-@@ -6849,8 +7661,8 @@ void InstrumentClipView::commandStartQuantize(int8_t offset, NudgeMode mode) {
+@@ -6728,6 +7551,7 @@ ActionResult InstrumentClipView::horizontalEncoderAction(int32_t offset) {
+ 
+ 	// If holding down notes
+ 	if (isUIModeActive(UI_MODE_NOTES_PRESSED)) {
++		monoAccentClickPending = false; // Turned, so not a click
+ 
+ 		if (!Buttons::isShiftButtonPressed()) {
+ 
+@@ -6849,8 +7673,8 @@ void InstrumentClipView::commandStartQuantize(int8_t offset, NudgeMode mode) {
  
  ActionResult InstrumentClipView::commandStopQuantize(int32_t y) {
  	ActionResult res;
@@ -49469,7 +49496,7 @@ index 75e1a7340..a0c2f8f87 100644
  		InstrumentClip* clip = getCurrentInstrumentClip();
  		Output* output = clip->output;
  		OutputType outputType = output->type;
-@@ -7383,7 +8195,7 @@ abandonModRegion:
+@@ -7383,7 +8207,7 @@ abandonModRegion:
  		// view.setModRegion(newPos, max((uint32_t)distanceToNextNote + lastNote->pos - firstNote->pos,
  		// squareWidth));
  		// // This is what happens with initial press, kinda different...
@@ -49478,7 +49505,7 @@ index 75e1a7340..a0c2f8f87 100644
  	}
  
  	uiNeedsRendering(this, 0xFFFFFFFF, 0);
-@@ -7408,13 +8220,20 @@ void InstrumentClipView::graphicsRoutine() {
+@@ -7408,13 +8232,20 @@ void InstrumentClipView::graphicsRoutine() {
  		return;
  	}
  
@@ -49500,7 +49527,7 @@ index 75e1a7340..a0c2f8f87 100644
  	                           || currentUIMode == UI_MODE_EXPLODE_ANIMATION
  	                           || currentUIMode == UI_MODE_IMPLODE_ANIMATION || playbackHandler.ticksLeftInCountIn);
  
-@@ -7587,6 +8406,21 @@ void InstrumentClipView::notifyPlaybackBegun() {
+@@ -7587,6 +8418,21 @@ void InstrumentClipView::notifyPlaybackBegun() {
  bool InstrumentClipView::renderMainPads(uint32_t whichRows, RGB image[][kDisplayWidth + kSideBarWidth],
                                          uint8_t occupancyMask[][kDisplayWidth + kSideBarWidth],
                                          bool drawUndefinedArea) {
@@ -49522,7 +49549,7 @@ index 75e1a7340..a0c2f8f87 100644
  	if (!image) {
  		return true;
  	}
-@@ -7596,14 +8430,23 @@ bool InstrumentClipView::renderMainPads(uint32_t whichRows, RGB image[][kDisplay
+@@ -7596,14 +8442,23 @@ bool InstrumentClipView::renderMainPads(uint32_t whichRows, RGB image[][kDisplay
  	}
  
  	if (maybeRenderShortcutsOverview(whichRows, image, occupancyMask, drawUndefinedArea)) {
@@ -49546,7 +49573,7 @@ index 75e1a7340..a0c2f8f87 100644
  	PadLEDs::renderingLock = false;
  
  	return true;
-@@ -7646,6 +8489,9 @@ void InstrumentClipView::performActualRender(uint32_t whichRows, RGB* image,
+@@ -7646,6 +8501,9 @@ void InstrumentClipView::performActualRender(uint32_t whichRows, RGB* image,
  				                   occupancyMaskOfRow, true, modelStackWithNoteRow->getLoopLength(),
  				                   clip->allowNoteTails(modelStackWithNoteRow), renderWidth, xScroll, xZoom, 0,
  				                   renderWidth, false);
@@ -49556,7 +49583,7 @@ index 75e1a7340..a0c2f8f87 100644
  			}
  
  			if (drawUndefinedArea) {
-@@ -7694,6 +8540,12 @@ void InstrumentClipView::modEncoderAction(int32_t whichModEncoder, int32_t offse
+@@ -7694,6 +8552,12 @@ void InstrumentClipView::modEncoderAction(int32_t whichModEncoder, int32_t offse
  
  	InstrumentClip* clip = getCurrentInstrumentClip();
  
@@ -49569,7 +49596,7 @@ index 75e1a7340..a0c2f8f87 100644
  	char modelStackMemory[MODEL_STACK_MAX_SIZE];
  	ModelStack* modelStack = setupModelStackWithSong(modelStackMemory, currentSong);
  
-@@ -8415,3 +9267,380 @@ void InstrumentClipView::blinkSelectedNoteRow(int32_t whichMainRows) {
+@@ -8415,3 +9279,447 @@ void InstrumentClipView::blinkSelectedNoteRow(int32_t whichMainRows) {
  	uiNeedsRendering(getRootUI(), whichMainRows, 0xFFFFFFFF);
  	uiTimerManager.setTimer(TimerName::NOTE_ROW_BLINK, 180);
  }
@@ -49674,6 +49701,66 @@ index 75e1a7340..a0c2f8f87 100644
 +	uiNeedsRendering(this, 0xFFFFFFFF, 0);
 +}
 +
++void InstrumentClipView::toggleMonoAccent() {
++	auto edit_targets = get_note_edit_targets();
++	char modelStackMemory[MODEL_STACK_MAX_SIZE];
++	ModelStackWithTimelineCounter* modelStack = currentSong->setupModelStackWithCurrentClip(modelStackMemory);
++
++	// Accent on for all the held notes, unless they all accent already
++	bool anyNotes = false;
++	bool accent = false;
++	for (int32_t i = 0; i < edit_targets.size() && !accent; i++) {
++		if (!edit_targets[i].isActive) {
++			continue;
++		}
++		NoteRow* noteRow = get_note_edit_row(modelStack, edit_targets[i])->getNoteRow();
++		int32_t noteI = noteRow->notes.search(edit_targets[i].intendedPos, GREATER_OR_EQUAL);
++		Note* note = noteRow->notes.getElement(noteI);
++		while (note && note->pos - edit_targets[i].intendedPos < edit_targets[i].intendedLength) {
++			anyNotes = true;
++			if (note->getVelocity() < InstrumentClip::kMonoAccentVelocity) {
++				accent = true;
++				break;
++			}
++			note = noteRow->notes.getElement(++noteI);
++		}
++	}
++	if (!anyNotes) {
++		return;
++	}
++
++	// Off goes back to the default velocity, but never one that would still accent
++	const int32_t velocity =
++	    accent ? InstrumentClip::kMonoAccentOnVelocity
++	           : std::min<int32_t>(getCurrentInstrument()->defaultVelocity, InstrumentClip::kMonoAccentVelocity - 1);
++
++	Action* action = actionLogger.getNewAction(ActionType::NOTE_EDIT, ActionAddition::ALLOWED);
++	if (!action) {
++		return;
++	}
++	for (int32_t i = 0; i < edit_targets.size(); i++) {
++		if (!edit_targets[i].isActive) {
++			continue;
++		}
++		edit_targets[i].deleteOnDepress = false;
++		ModelStackWithNoteRow* modelStackWithNoteRow = get_note_edit_row(modelStack, edit_targets[i]);
++		NoteRow* noteRow = modelStackWithNoteRow->getNoteRow();
++
++		// Every note in the square, so ratchets accent together
++		int32_t noteI = noteRow->notes.search(edit_targets[i].intendedPos, GREATER_OR_EQUAL);
++		Note* note = noteRow->notes.getElement(noteI);
++		while (note && note->pos - edit_targets[i].intendedPos < edit_targets[i].intendedLength) {
++			noteRow->changeNotesAcrossAllScreens(note->pos, modelStackWithNoteRow, action,
++			                                     CORRESPONDING_NOTES_SET_VELOCITY, velocity);
++			note = noteRow->notes.getElement(++noteI);
++		}
++	}
++
++	display->displayPopup(deluge::l10n::get(accent ? deluge::l10n::String::STRING_FOR_MONO_ACCENT_ON
++	                                               : deluge::l10n::String::STRING_FOR_MONO_ACCENT_OFF));
++	uiNeedsRendering(this, 0xFFFFFFFF, 0);
++}
++
 +int32_t InstrumentClipView::getHeldMonoOctave(uint8_t yDisplay) {
 +	InstrumentClip* clip = getCurrentInstrumentClip();
 +	for (int32_t i = 0; i < kEditPadPressBufferSize; i++) {
@@ -49745,6 +49832,7 @@ index 75e1a7340..a0c2f8f87 100644
 +	    {110, 140, 255}, {60, 90, 255}, {20, 40, 230}, {0, 0, 170}};
 +	static constexpr RGB kOrange{255, 120, 0};
 +	static constexpr RGB kSlideGreen{0, 230, 90};
++	static constexpr RGB kAccentYellow{255, 200, 0};
 +	if (loopLength <= 0) {
 +		return;
 +	}
@@ -49792,6 +49880,12 @@ index 75e1a7340..a0c2f8f87 100644
 +			colour = RGB{(uint8_t)((colour.r * 2 + kSlideGreen.r * 3) / 5),
 +			             (uint8_t)((colour.g * 2 + kSlideGreen.g * 3) / 5),
 +			             (uint8_t)((colour.b * 2 + kSlideGreen.b * 3) / 5)};
++		}
++		// Accented notes lean yellow, tails and all
++		if (first->getVelocity() >= InstrumentClip::kMonoAccentVelocity) {
++			colour = RGB{(uint8_t)((colour.r * 2 + kAccentYellow.r * 3) / 5),
++			             (uint8_t)((colour.g * 2 + kAccentYellow.g * 3) / 5),
++			             (uint8_t)((colour.b * 2 + kAccentYellow.b * 3) / 5)};
 +		}
 +		if (!head) {
 +			colour = RGB{(uint8_t)(colour.r / 4), (uint8_t)(colour.g / 4), (uint8_t)(colour.b / 4)};
@@ -49951,7 +50045,7 @@ index 75e1a7340..a0c2f8f87 100644
 +	}
 +}
 diff --git a/src/deluge/gui/views/instrument_clip_view.h b/src/deluge/gui/views/instrument_clip_view.h
-index 091c51b57..1bf013e3d 100644
+index 091c51b57..bb3177688 100644
 --- a/src/deluge/gui/views/instrument_clip_view.h
 +++ b/src/deluge/gui/views/instrument_clip_view.h
 @@ -17,7 +17,10 @@
@@ -50022,7 +50116,7 @@ index 091c51b57..1bf013e3d 100644
  	Error pasteNotesFromFile(Deserializer& reader, bool overwriteExisting, bool noScaling, bool previewOnly,
  	                         bool selectedDrumOnly);
  	void patternPreview();
-@@ -351,7 +386,35 @@ public:
+@@ -351,7 +386,39 @@ public:
  
  	ModControllableAudio* getModControllableAudioOrNone() override;
  
@@ -50045,6 +50139,10 @@ index 091c51b57..1bf013e3d 100644
 +	/// Turns slide on for the held notes, or off if they all slide already
 +	void toggleMonoSlide();
 +	bool monoSlideClickPending{}; // Vertical encoder pressed on held mono notes, not turned yet
++	/// Accents the held notes (velocity 127), or puts them back to the default velocity (99 at most) if they all
++	/// accent already
++	void toggleMonoAccent();
++	bool monoAccentClickPending{}; // Horizontal encoder pressed on held mono notes, not turned yet
 +	void clearOtherMonoRows(NoteRow* keep, int32_t start, int32_t width, Action* action);
 +	void renderMonoRow(NoteRow* noteRow, int32_t loopLength, RGB* image, int32_t renderWidth, int32_t xScroll,
 +	                   uint32_t xZoom);
@@ -50058,7 +50156,7 @@ index 091c51b57..1bf013e3d 100644
  	bool doneAnyNudgingSinceFirstEditPadPress{};
  	bool offsettingNudgeNumberDisplay{};
  
-@@ -395,11 +458,13 @@ private:
+@@ -395,11 +462,13 @@ private:
  	bool updating_note_pulse_directly = false;
  
  	// note row functions
@@ -63953,7 +64051,7 @@ index babfd8541..8e1a4995e 100644
  
  		display->displayLoadingAnimationText("Loading");
 diff --git a/src/deluge/model/clip/instrument_clip.h b/src/deluge/model/clip/instrument_clip.h
-index b6e15e334..9ce685523 100644
+index b6e15e334..b4d286fb7 100644
 --- a/src/deluge/model/clip/instrument_clip.h
 +++ b/src/deluge/model/clip/instrument_clip.h
 @@ -47,6 +47,12 @@ enum class VerticalNudgeType { ROW, OCTAVE };
@@ -63969,7 +64067,7 @@ index b6e15e334..9ce685523 100644
  	explicit InstrumentClip(Song* song = nullptr);
  	~InstrumentClip() override;
  	void increaseLengthWithRepeats(ModelStackWithTimelineCounter* modelStack, int32_t newLength,
-@@ -122,6 +128,54 @@ public:
+@@ -122,6 +128,58 @@ public:
  	bool wrapEditing;
  	uint32_t wrapEditLevel{};
  
@@ -64004,6 +64102,10 @@ index b6e15e334..9ce685523 100644
 +		return kDefaultLiftValue + octave + (slide ? kMonoSlideLift : 0);
 +	}
 +	static constexpr int32_t kMonoSlideLift = 32;
++	/// A mono note at this velocity or more is accented: the 303 accents it (Open303::noteOn), the pads show it
++	static constexpr int32_t kMonoAccentVelocity = 100;
++	/// The velocity the accent toggle gives a note
++	static constexpr int32_t kMonoAccentOnVelocity = 127;
 +	/// How long a note sounds, after the mono gate %. A slide note sounds for all of its length.
 +	int32_t getGateLength(Note* note) const;
 +
@@ -78323,10 +78425,10 @@ index 714e25fcf..e4ebd54bb 100644
  In the main menu of the Deluge (accessed by pressing both "SHIFT" + the "SELECT" encoder) there is
 diff --git a/website/src/content/docs/features/drum_synth.mdx b/website/src/content/docs/features/drum_synth.mdx
 new file mode 100644
-index 000000000..add8aada6
+index 000000000..f124a6804
 --- /dev/null
 +++ b/website/src/content/docs/features/drum_synth.mdx
-@@ -0,0 +1,651 @@
+@@ -0,0 +1,653 @@
 +---
 +title: Drum Synth
 +---
@@ -78600,6 +78702,8 @@ index 000000000..add8aada6
 +**303 filter (new in v1.22).** On a 303 the LPF MODE pad and menu pick the 303's own filter instead of the Deluge's: **303** (Open303's model of the TB-303 ladder), **LP18** (Open303's plainer 18 dB lowpass) or **DIRT**. DIRT is the 303 ladder with a soft clipper where the note meets the resonance, so high resonance squashes and growls instead of ringing clean, with a little lopsided grit. A new 303 starts on DIRT, and from v1.22.1 so does every 303 saved before v1.22.
 +
 +**Drive (changed in v1.22.1)** is an overdrive after the filter, on all three filters, like a pedal after a 303. It runs oversampled so it doesn't alias. The lows are cut going into the clipper and put back after it, so the bass stays full without turning to mush. The clip is soft and a little lopsided, accents bite first, and a tone lowpass closes from 12 kHz to 4 kHz as it goes up to keep the fizz down. Up to 30 dB goes in, and the level comes out about 3 dB louder at the top, with the resonance's squelch kept. 0 is clean. In v1.22 Drive pushed DIRT's own clipper, which squashed the resonance and got much louder; DIRT's grit now stays at its drive-0 amount.
++
++**Accent steps (v1.68).** The 303 accents any note with velocity 100 or more. In the mono sequencer, hold a step and click the left/right knob (press and let go without turning) to accent it: its notes go to velocity 127 and the pad leans yellow. Click again to put them back to the default velocity (99 at most, so they always go plain). The display shows **ACC** or **OFF**. Holding several steps sets them all, a ratchet's notes change together, and press and turn still nudges. On other synths an accent plays louder; over MIDI it sends 127.
 +
 +**Shikaka Piranha (new in v1.51).** Nine more controls for the 303, after the classic TB-303 mods, in **303 SETTINGS > SHIKAKA PIRANHA** (7SEG **SHIK**), on the OSC2 column's pads and on the Companion's 303 panel. Every one starts at the stock 303, so songs saved before v1.51 sound the same.
 +

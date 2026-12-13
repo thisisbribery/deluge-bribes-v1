@@ -1,6 +1,6 @@
 <a id="readme-top"></a>
 
-# BRIBELUGE: Deluge Bribes FW v1.67
+# BRIBELUGE: Deluge Bribes FW v1.68
 
 > **Contributing and beta testing:** anyone is welcome to contribute and beta test. Please send bug reports and feature requests through the [Issues](https://github.com/thisisbribery/deluge-bribes-v1/issues) tab, and code changes through [Pull requests](https://github.com/thisisbribery/deluge-bribes-v1/pulls). Fair warning: I'm not overly responsive, and this won't turn into a wild free-for-all feature set. It's designed to be a contained set of instruments. Open to input though! This repo is for Bribeluge only: to contribute to the Deluge firmware itself, go to the [community firmware](https://github.com/SynthstromAudible/DelugeFirmware) ([delugecommunity.com](https://delugecommunity.com/)).
 
@@ -10,14 +10,14 @@ I build Bribeluge for those who want more wonk, more destruction options, more s
 
 **Built on the community firmware:** Bribeluge is a set of additions. The firmware underneath is the work of Rohan Hill and Synthstrom Audible, who made the Deluge and open sourced its firmware, and of the volunteers who have built the [Deluge Community Firmware](https://delugecommunity.com/) since. Anything Bribeluge does that isn't in the numbered list below is theirs, not mine: see the community firmware's own [feature list](https://github.com/SynthstromAudible/DelugeFirmware/blob/v1.3.0/docs/community_features.md). More in [Design and credit](#design-and-credit).
 
-**Source code (GPL-3.0):** the complete source, with the community firmware's full history and contributors, is at [thisisbribery/DelugeFirmware](https://github.com/thisisbribery/DelugeFirmware), a fork of the community firmware. This release is tag [`bribes-v1.67`](https://github.com/thisisbribery/DelugeFirmware/tree/bribes-v1.67), the exact commit the bin was built from, and a full source download on the [v1.67 release](https://github.com/thisisbribery/deluge-bribes-v1/releases/tag/v1.67). See [Source code](#source-code).
+**Source code (GPL-3.0):** the complete source, with the community firmware's full history and contributors, is at [thisisbribery/DelugeFirmware](https://github.com/thisisbribery/DelugeFirmware), a fork of the community firmware. This release is tag [`bribes-v1.68`](https://github.com/thisisbribery/DelugeFirmware/tree/bribes-v1.68), the exact commit the bin was built from, and a full source download on the [v1.68 release](https://github.com/thisisbribery/deluge-bribes-v1/releases/tag/v1.68). See [Source code](#source-code).
 
 What Bribeluge adds:
 
 1. **[Stumble swing](#1-stumble-swing):** Four extra swing styles (HOPP, DEEP, SQEZ, FOLD), seven levels each, on SHIFT + TEMPO. New songs start on Stumble SQEZ.
 2. **[Kit pattern mode](#2-kit-pattern-mode):** 24 saved patterns for each of a kit's bottom six rows. Step a row through them or load a whole bank.
 3. **[Autofill](#3-autofill):** TAP plays a fill to the end of the bar: Ghost, Drive, Build, Climb or Stutter.
-4. **[Mono sequencer](#4-mono-sequencer):** A bassline step sequencer for synth, MIDI and CV tracks: octave per note, slide steps, gate control and a voltage per row on CV.
+4. **[Mono sequencer](#4-mono-sequencer):** A bassline step sequencer for synth, MIDI and CV tracks: octave per note, slide and accent steps, gate control and a voltage per row on CV.
 5. **[Endless Record](#5-endless-record):** RECORD while playing keeps recording past the end of the loop. RECORD again stops at the next bar.
 6. **[Drum synth](#6-drum-synth):** Synthesised drums on any kit row: LXR voices, DXIA, DIIA, eight Cyc engines, GIN, the ULTRAKIK kick and TRIBE. One pad layout, Cycles-style gold knobs, eight-row preset kits on SHIFT + KIT that swap for each other in place and keep any rows you add above or below, and ULTRAKIK or XIA onto a single row from the same menu.
 7. **[Saturation](#7-saturation):** A one-knob drive that gets louder and denser all the way to a hard clip, with five curves. Learnable to a gold knob.
@@ -71,9 +71,9 @@ Names in **bold capitals** in brackets are what the 7-segment display shows.
 
 **Everything in one zip:** the firmware, every preset below and the steps for putting them on the SD card download together from [thisisbribery.com/bribeluge](https://www.thisisbribery.com/bribeluge/#download). The files here are the same ones, piece by piece.
 
-[`firmware/deluge-bribes-v1.67.bin`](firmware/deluge-bribes-v1.67.bin)
+[`firmware/deluge-bribes-v1.68.bin`](firmware/deluge-bribes-v1.68.bin)
 
-SHA-256: `55350eaac401fa7caeab001107586a5c35ec24a1dc99f83662eb774808fea0c3`
+SHA-256: `8f5d59bbb459b5162e08aae5319f45e238fab4dbc549f58f687c380635a5c25a`
 
 Presets (optional), copied to the same place on the SD card:
 
@@ -109,7 +109,7 @@ Presets (optional), copied to the same place on the SD card:
 
 ## Install
 
-1. Copy `deluge-bribes-v1.67.bin` to the top level of the Deluge's SD card. Remove any other `.bin` files from the top level.
+1. Copy `deluge-bribes-v1.68.bin` to the top level of the Deluge's SD card. Remove any other `.bin` files from the top level.
 2. Turn the Deluge off.
 3. Hold **SHIFT** and switch the Deluge on. Let go once it starts loading the new firmware.
 
@@ -285,6 +285,16 @@ Mono is a setting on the clip, so it carries over if you switch the track betwee
 - Sliding into the same note ties it: the note carries on without retriggering. Sliding into a rest plays a normal note, as on a 303.
 - Octaves and slides are kept together, so you can shift a slide step's octave and it stays a slide.
 
+### Accent
+
+- **Hold a note and click the left/right knob** (press and let go without turning) to accent that step. The display shows **ACC**; click again for **OFF**. Holding several notes sets them all, and a ratchet's notes change together.
+- An accent is just velocity: accented notes go to 127, and **OFF** puts them back to the track's default velocity (never above 99, so they always go plain). Holding a note and turning the left/right knob still sets any velocity, and the step turns yellow from 100 up.
+- **On the 303** any note at velocity 100 or more is accented, as on a real TB-303: louder, the filter opening further and decaying faster (see [303 synth](#9-303-synth)).
+- **On other Deluge synths** an accent plays louder, wherever velocity is patched (to level, by default).
+- **Over MIDI** accented notes go out at velocity 127.
+- **On CV** set CV2 to velocity to send accents as a voltage.
+- Press and turn the left/right knob still nudges the note, as before.
+
 ### Colours
 
 | Pad | Means |
@@ -294,6 +304,7 @@ Mono is a setting on the clip, so it carries over if you switch the track betwee
 | Blue, deeper per octave | Shifted down 1 to 4 octaves |
 | Orange tint | Edited: nudged, ratcheted, or given a probability, iterance or fill |
 | Green tint | A slide step |
+| Yellow tint | An accented step (velocity 100 or more) |
 | Dim | The note's tail |
 
 ### CUSTOM voltages (CV only)
@@ -313,6 +324,7 @@ Set **Mono Scale** (**MSCL**) to **CUSTOM** and each of the 8 rows sends its own
 <details>
 <summary>Changelog</summary>
 
+- **v1.68:** accent steps.
 - **v1.54.1:** *fixed:* on a clip with no notes, pressing and turning the up/down knob didn't change octave (since v1.23), so you had to place notes first.
 - **v1.23:** *fixed:* loading a song with a mono clip lost the rest of that clip (notes included) and every clip after it, and a kit or synth left with no clip was thrown away (**E044** on test builds). The files were never damaged.
 - **v1.16.2:** *fixed:* a new synth clip, or SHIFT + SYNTH's first preset, could come up as an old unsaved 303 left in memory, bringing the mono sequencer and scale lock with it.
@@ -763,7 +775,7 @@ The four knobs are Deluge parameters, so they can be parameter locked and automa
 
 ### Accent and slide
 
-- **Accent:** any note with velocity 100 or more is accented. It opens the filter further, with the **Acc decay** time (half the Decay knob's at the centre, 200 ms at the default, as on a 303), and hits harder. Set a note's velocity as normal on the Deluge.
+- **Accent:** any note with velocity 100 or more is accented. It opens the filter further, with the **Acc decay** time (half the Decay knob's at the centre, 200 ms at the default, as on a 303), and hits harder. Set a note's velocity as normal on the Deluge, or hold a step and click the left/right knob to accent it (see [Accent](#accent)).
 - **Slide:** hold a step and click the up/down knob (see the mono sequencer). Played live, notes slide when they overlap, as on Open303.
 
 ### Good to know
@@ -2055,7 +2067,7 @@ An audio clip can record or play the computer's audio: **AUDIO SOURCE > USB INPU
 - Bribeluge keeps its USB AUDIO settings in a different place in the Deluge's memory from the community firmware's, so they don't carry over if you go back and forth.
 - Kits are routed as a whole, not row by row.
 - **Windows:** since v1.56 MULTITRACK describes its channels the way Windows 11's built-in driver expects (eight out as 7.1, four in as quad); before, it could fail to load the device in that mode. The Windows side hasn't been confirmed on a Windows machine yet: reports welcome in [Issues](https://github.com/thisisbribery/deluge-bribes-v1/issues).
-- The full details, including sending a track out through an effect on the computer and back, are on the [USB audio page](https://github.com/thisisbribery/DelugeFirmware/blob/bribes-v1.67/website/src/content/docs/features/usb_audio.mdx) in the source.
+- The full details, including sending a track out through an effect on the computer and back, are on the [USB audio page](https://github.com/thisisbribery/DelugeFirmware/blob/bribes-v1.68/website/src/content/docs/features/usb_audio.mdx) in the source.
 
 USB audio is the community firmware's, by m-m-adams, merged after v1.3.0 and in Bribeluge ahead of a community release. The multitrack mode is sticknobills' [USB Multitrack Audio 2.0](https://github.com/sticknobills/DelugeFirmware/releases/tag/USB-Multitrack-Audio). See [Design and credit](#design-and-credit).
 
@@ -2427,6 +2439,7 @@ Glass sets the cables and envelopes for you; on the Deluge they're the usual pat
 | **Hold a note + turn the up/down knob** | Shift the note's octave, up to 4 either way (Mono sequencer) |
 | **Hold a note + press and turn the up/down knob** | Ratchet the note (note repeat), as normal (Mono sequencer) |
 | **Hold a note + click the up/down knob** | Slide on or off for that step (Mono sequencer) |
+| **Hold a note + click the left/right knob** | Accent on or off for that step (Mono sequencer) |
 | **Hold a row's audition pad + turn the lower gold knob** | Set that row's voltage (Mono sequencer, CV CUSTOM) |
 | **RECORD while playing** | Start recording an empty playing clip with no loop limit (Endless Record on) |
 | **RECORD again** | Stop recording at the next bar. RECORD blinks until then; press it again to keep going (Endless Record on) |
@@ -2533,6 +2546,7 @@ My approach to Bribeluge isn't to stack features on top of the Deluge's existing
 
 Newest first: what changed in each release, why, and what it taught me.
 
+- **v1.68: Accent steps.** In the [mono sequencer](#accent), hold a step and click the left/right knob to accent it, the partner of slide on the up/down knob. The step goes to velocity 127 and turns yellow, and the [303](#9-303-synth) hits it as an accented note: louder, brighter and snappier. Click again and it goes back to plain. Other synths play an accent louder, and MIDI sends it at 127, so a 303 line carries its accents to whatever plays it. *Why:* the 303 has always accented notes at velocity 100 and up, but on the Deluge that meant setting each step's velocity by hand, which nobody does while writing a line. An acid line without accents is half a line. *Learned:* an accent didn't need anything new stored in the song. It's velocity, so old songs, copy and paste, undo, MIDI out and every synth already understand it, and the toggle only has to jump over the line the 303 draws at 100.
 - **v1.67: BRASH101.** A one oscillator monosynth after the SH-101: [BRASH101](#44-brash101) is a source mixer of pulse, saw, a sub locked to it and noise, into LPF MODE **BRASH101**, the BRUNO106 filter with the SH-101's resonance loop, which sings over the note as the resonance comes up. 24 presets, and a Glass panel laid out as the instrument with levers that drag into place, with delay amount, time and feedback. About 4% of the CPU per track. *Why:* the 101 is a bass and acid workhorse, and almost all of it was already in the Deluge: the LFO, the envelopes, glide and mono. Only the sub oscillator and the filter's resonance needed new code; the panel and the presets make the rest feel like a 101. *Learned:* the first build gave the new filter voicing its own copy of the filter loops, and it took 12 KB of the Deluge's fastest memory. A single number in the filter's settings does the same job for under 4 KB, with BRUNO106 unchanged bit for bit. And switches you can only tap feel broken on a touch screen: they have to slide.
 - **LXR kits, levels fixed (presets update, 2026-12-13, firmware still v1.66.1).** Every [LXR kit](#6-drum-synth) row can now be heard: re-copy [`presets/KITS/LXR`](presets/KITS/LXR) to `KITS/LXR` on the card. Hats and cymbals in many kits were near silent and some rows sat 20 to 30 dB under the kick; now every row is between 15 dB under its kit's kick and the kick. Only row volumes and high pass cutoffs change. Songs you already saved keep their old values, so load the kits fresh. Thanks to thejesiah on Reddit for the report. *Why:* a kit where you can't hear the hats looks broken, and turning the row up didn't bring them back. *Learned:* the converter that made the kits from LXR-02 files guessed two of the Deluge's curves and got both wrong. The Deluge squares its volume setting, so every level gap in a source kit doubled. And its high pass filter shuts completely from 40 up, where the converter thought 50 was 20 kHz, so hats meant to be filtered at 5 to 9 kHz were set to 42 to 45: shut. I measured the real filter by running the firmware's own code on the Mac. A preset kit now gets every row rendered and checked before it ships.
 - **v1.66.1: CHIP's Glass panel works.** Turning a knob on the [CHIP](#43-chip) panel in Glass (Hollow Tracker) now changes the sound and stays put. In v1.66 the panel showed the move, but the Deluge ignored it, so the knob jumped back about two seconds later; touching a control didn't light its gold knob pair either. Thanks to bushradio for the report. *Why:* a panel you can't turn is just a picture. *Learned:* the Deluge only accepted Glass moves for panels up to the one before CHIP. Each new panel has to be let through, and that was missed for CHIP, so the firmware now refuses to build if a new panel isn't.
