@@ -34817,7 +34817,7 @@ index 000000000..23a20b20d
 +extern SynthCategoryMenu synthCategoryMenu;
 +} // namespace deluge::gui::context_menu
 diff --git a/src/deluge/gui/l10n/english.json b/src/deluge/gui/l10n/english.json
-index 683a26648..80377af6b 100644
+index 683a26648..f189e1406 100644
 --- a/src/deluge/gui/l10n/english.json
 +++ b/src/deluge/gui/l10n/english.json
 @@ -47,6 +47,8 @@
@@ -35096,16 +35096,17 @@ index 683a26648..80377af6b 100644
      "STRING_FOR_NEW_KIT_CREATED": "New kit created",
      "STRING_FOR_CAN_ONLY_IMPORT_WHOLE_FOLDER_INTO_BRAND_NEW_KIT": "Can only import whole folder into brand-new kit",
      "STRING_FOR_CANT_IMPORT_WHOLE_FOLDER_INTO_AUDIO_CLIP": "Can't import whole folder into audio clip",
-@@ -570,6 +804,8 @@
+@@ -570,6 +804,9 @@
      "STRING_FOR_START_POINT": "Start-point",
      "STRING_FOR_START_POINT_SHORT": "STRT",
      "STRING_FOR_END_POINT": "End-point",
 +    "STRING_FOR_START_OFFSET": "Start offset",
 +    "STRING_FOR_OFFSET_WRAP": "Offset wrap",
++    "STRING_FOR_SLICES": "Slices",
      "STRING_FOR_SPEED": "Speed",
      "STRING_FOR_SPEED_SHORT": "SPD",
      "STRING_FOR_INTERPOLATION": "Interpolation",
-@@ -626,6 +862,21 @@
+@@ -626,6 +863,21 @@
      "STRING_FOR_REVERB_WIDTH": "Reverb width",
      "STRING_FOR_REVERB_PAN": "Reverb pan",
      "STRING_FOR_SATURATION": "Saturation",
@@ -35127,7 +35128,7 @@ index 683a26648..80377af6b 100644
      "STRING_FOR_MIDI_DEVICE_DEFINITION": "Device Definition",
      "STRING_FOR_MIDI_DEVICE_DEFINITION_LINKED": "File Linked",
      "STRING_FOR_MIDI_DEVICE_DEFINITION_HIDE": "Hide Unlabeled CC",
-@@ -707,6 +958,12 @@
+@@ -707,6 +959,12 @@
      "STRING_FOR_DEFAULT_TEMPO": "Default tempo",
      "STRING_FOR_SWING_AMOUNT": "Swing Amount",
      "STRING_FOR_SWING_INTERVAL": "Swing Interval",
@@ -35140,7 +35141,7 @@ index 683a26648..80377af6b 100644
      "STRING_FOR_DEFAULT_SWING": "Default swing",
      "STRING_FOR_KEY": "Key",
      "STRING_FOR_DEFAULT_KEY": "Default key",
-@@ -849,6 +1106,57 @@
+@@ -849,6 +1107,57 @@
      "STRING_FOR_SUBTRACTIVE": "Subtractive",
      "STRING_FOR_FM": "Fm",
      "STRING_FOR_RINGMOD": "Ringmod",
@@ -35198,7 +35199,7 @@ index 683a26648..80377af6b 100644
      "STRING_FOR_NOTE_RANGE": "Note range",
      "STRING_FOR_HPF_TO_LPF": "Hpf > Lpf",
      "STRING_FOR_LPF_TO_HPF": "Lpf > Hpf",
-@@ -878,6 +1186,7 @@
+@@ -878,6 +1187,7 @@
      "STRING_FOR_LOOP_TOO_LONG": "Loop too long",
      "STRING_FOR_LOOP_DOUBLED": "Loop doubled",
      "STRING_FOR_WAVEFOLD": "Wavefold",
@@ -35206,7 +35207,7 @@ index 683a26648..80377af6b 100644
      "STRING_FOR_MOD_MATRIX": "Mod matrix",
      "STRING_FOR_CHECKSUM_FAIL": "Checksum fail",
      "STRING_FOR_WRONG_SIZE": "Wrong size?",
-@@ -997,9 +1306,231 @@
+@@ -997,9 +1307,231 @@
      "STRING_FOR_DEFAULT_CLIP_TYPE": "Clip Type",
      "STRING_FOR_DEFAULT_NEW_CLIP_TYPE": "New Clip Type",
      "STRING_FOR_DEFAULT_USE_LAST_CLIP_TYPE": "Use Last Clip Type",
@@ -35503,7 +35504,7 @@ index 000000000..87187d520
 +
 +} // namespace deluge::l10n
 diff --git a/src/deluge/gui/l10n/g_english.cpp b/src/deluge/gui/l10n/g_english.cpp
-index 0032e81ac..30d2ae9f0 100644
+index 0032e81ac..b84a5655f 100644
 --- a/src/deluge/gui/l10n/g_english.cpp
 +++ b/src/deluge/gui/l10n/g_english.cpp
 @@ -60,6 +60,8 @@ PLACE_SDRAM_DATA Language english{
@@ -35782,16 +35783,17 @@ index 0032e81ac..30d2ae9f0 100644
          {STRING_FOR_NEW_KIT_CREATED, "New kit created"},
          {STRING_FOR_CAN_ONLY_IMPORT_WHOLE_FOLDER_INTO_BRAND_NEW_KIT, "Can only import whole folder into brand-new kit"},
          {STRING_FOR_CANT_IMPORT_WHOLE_FOLDER_INTO_AUDIO_CLIP, "Can't import whole folder into audio clip"},
-@@ -583,6 +817,8 @@ PLACE_SDRAM_DATA Language english{
+@@ -583,6 +817,9 @@ PLACE_SDRAM_DATA Language english{
          {STRING_FOR_START_POINT, "Start-point"},
          {STRING_FOR_START_POINT_SHORT, "STRT"},
          {STRING_FOR_END_POINT, "End-point"},
 +        {STRING_FOR_START_OFFSET, "Start offset"},
 +        {STRING_FOR_OFFSET_WRAP, "Offset wrap"},
++        {STRING_FOR_SLICES, "Slices"},
          {STRING_FOR_SPEED, "Speed"},
          {STRING_FOR_SPEED_SHORT, "SPD"},
          {STRING_FOR_INTERPOLATION, "Interpolation"},
-@@ -639,6 +875,21 @@ PLACE_SDRAM_DATA Language english{
+@@ -639,6 +876,21 @@ PLACE_SDRAM_DATA Language english{
          {STRING_FOR_REVERB_WIDTH, "Reverb width"},
          {STRING_FOR_REVERB_PAN, "Reverb pan"},
          {STRING_FOR_SATURATION, "Saturation"},
@@ -35813,7 +35815,7 @@ index 0032e81ac..30d2ae9f0 100644
          {STRING_FOR_MIDI_DEVICE_DEFINITION, "Device Definition"},
          {STRING_FOR_MIDI_DEVICE_DEFINITION_LINKED, "File Linked"},
          {STRING_FOR_MIDI_DEVICE_DEFINITION_HIDE, "Hide Unlabeled CC"},
-@@ -720,6 +971,12 @@ PLACE_SDRAM_DATA Language english{
+@@ -720,6 +972,12 @@ PLACE_SDRAM_DATA Language english{
          {STRING_FOR_DEFAULT_TEMPO, "Default tempo"},
          {STRING_FOR_SWING_AMOUNT, "Swing Amount"},
          {STRING_FOR_SWING_INTERVAL, "Swing Interval"},
@@ -35826,7 +35828,7 @@ index 0032e81ac..30d2ae9f0 100644
          {STRING_FOR_DEFAULT_SWING, "Default swing"},
          {STRING_FOR_KEY, "Key"},
          {STRING_FOR_DEFAULT_KEY, "Default key"},
-@@ -862,6 +1119,57 @@ PLACE_SDRAM_DATA Language english{
+@@ -862,6 +1120,57 @@ PLACE_SDRAM_DATA Language english{
          {STRING_FOR_SUBTRACTIVE, "Subtractive"},
          {STRING_FOR_FM, "Fm"},
          {STRING_FOR_RINGMOD, "Ringmod"},
@@ -35884,7 +35886,7 @@ index 0032e81ac..30d2ae9f0 100644
          {STRING_FOR_NOTE_RANGE, "Note range"},
          {STRING_FOR_HPF_TO_LPF, "Hpf > Lpf"},
          {STRING_FOR_LPF_TO_HPF, "Lpf > Hpf"},
-@@ -891,6 +1199,7 @@ PLACE_SDRAM_DATA Language english{
+@@ -891,6 +1200,7 @@ PLACE_SDRAM_DATA Language english{
          {STRING_FOR_LOOP_TOO_LONG, "Loop too long"},
          {STRING_FOR_LOOP_DOUBLED, "Loop doubled"},
          {STRING_FOR_WAVEFOLD, "Wavefold"},
@@ -35892,7 +35894,7 @@ index 0032e81ac..30d2ae9f0 100644
          {STRING_FOR_MOD_MATRIX, "Mod matrix"},
          {STRING_FOR_CHECKSUM_FAIL, "Checksum fail"},
          {STRING_FOR_WRONG_SIZE, "Wrong size?"},
-@@ -1010,10 +1319,232 @@ PLACE_SDRAM_DATA Language english{
+@@ -1010,10 +1320,232 @@ PLACE_SDRAM_DATA Language english{
          {STRING_FOR_DEFAULT_CLIP_TYPE, "Clip Type"},
          {STRING_FOR_DEFAULT_NEW_CLIP_TYPE, "New Clip Type"},
          {STRING_FOR_DEFAULT_USE_LAST_CLIP_TYPE, "Use Last Clip Type"},
@@ -36126,7 +36128,7 @@ index 0032e81ac..30d2ae9f0 100644
  };
  } // namespace deluge::l10n::built_in
 diff --git a/src/deluge/gui/l10n/g_seven_segment.cpp b/src/deluge/gui/l10n/g_seven_segment.cpp
-index 2024bd2f7..16dbeedc7 100644
+index 2024bd2f7..cc06c9c33 100644
 --- a/src/deluge/gui/l10n/g_seven_segment.cpp
 +++ b/src/deluge/gui/l10n/g_seven_segment.cpp
 @@ -67,6 +67,30 @@ PLACE_SDRAM_DATA Language seven_segment{
@@ -36226,13 +36228,14 @@ index 2024bd2f7..16dbeedc7 100644
          {STRING_FOR_MIDI_DEVICE_DEFINITION, "DEVI"},
          {STRING_FOR_MIDI_DEVICE_DEFINITION_LINKED, "LINK"},
          {STRING_FOR_MIDI_DEVICE_DEFINITION_HIDE, "HIDE"},
-@@ -323,6 +392,65 @@ PLACE_SDRAM_DATA Language seven_segment{
+@@ -323,6 +392,66 @@ PLACE_SDRAM_DATA Language seven_segment{
          {STRING_FOR_PLAY_DIRECTION, "DIRECTION"},
          {STRING_FOR_SWING_AMOUNT, "SWIA"},
          {STRING_FOR_SWING_INTERVAL, "SWII"},
 +        {STRING_FOR_STUMBLE, "STUM"},
 +        {STRING_FOR_START_OFFSET, "OFST"},
 +        {STRING_FOR_OFFSET_WRAP, "WRAP"},
++        {STRING_FOR_SLICES, "SLCS"},
 +        {STRING_FOR_STUMBLE_STYLE, "STYL"},
 +        {STRING_FOR_MONO_SEQUENCER, "MSEQ"},
 +        {STRING_FOR_MONO_SCALE, "MSCL"},
@@ -36292,7 +36295,7 @@ index 2024bd2f7..16dbeedc7 100644
          {STRING_FOR_SHORTCUTS_VERSION, "SHOR"},
          {STRING_FOR_KEYBOARD_FOR_TEXT, "KEYB"},
          {STRING_FOR_LOOP_MARGINS, "MARGINS"},
-@@ -442,6 +570,9 @@ PLACE_SDRAM_DATA Language seven_segment{
+@@ -442,6 +571,9 @@ PLACE_SDRAM_DATA Language seven_segment{
          {STRING_FOR_COMMUNITY_FEATURE_ALTERNATIVE_PLAYBACK_START_BEHAVIOUR, "STAR"},
          {STRING_FOR_COMMUNITY_FEATURE_GRID_VIEW_LOOP_PADS, "LOOP"},
          {STRING_FOR_COMMUNITY_FEATURE_ALTERNATIVE_TAP_TEMPO_BEHAVIOUR, "TAPT"},
@@ -36302,7 +36305,7 @@ index 2024bd2f7..16dbeedc7 100644
          {STRING_FOR_COMMUNITY_FEATURE_TRIM_FROM_START_OF_AUDIO_CLIP, "TRIM"},
          {STRING_FOR_COMMUNITY_FEATURE_SHOW_BATTERY_LEVEL, "BATT"},
          {STRING_FOR_COMMUNITY_FEATURE_SHORTCUT_OVERLAY, "OVER"},
-@@ -452,6 +583,167 @@ PLACE_SDRAM_DATA Language seven_segment{
+@@ -452,6 +584,167 @@ PLACE_SDRAM_DATA Language seven_segment{
          {STRING_FOR_CANT_DELETE_FINAL_CLIP, "CANT"},
          {STRING_FOR_NEW_SYNTH_CREATED, "NEW"},
          {STRING_FOR_NEW_FM_SYNTH_CREATED, "NEWX"},
@@ -36470,7 +36473,7 @@ index 2024bd2f7..16dbeedc7 100644
          {STRING_FOR_NEW_KIT_CREATED, "NEW"},
          {STRING_FOR_CAN_ONLY_IMPORT_WHOLE_FOLDER_INTO_BRAND_NEW_KIT, "CANT"},
          {STRING_FOR_CANT_IMPORT_WHOLE_FOLDER_INTO_AUDIO_CLIP, "CANT"},
-@@ -461,6 +753,20 @@ PLACE_SDRAM_DATA Language seven_segment{
+@@ -461,6 +754,20 @@ PLACE_SDRAM_DATA Language seven_segment{
          {STRING_FOR_CANT_CONVERT_TYPE, "CANT"},
          {STRING_FOR_TARGET_FULL, "FULL"},
          {STRING_FOR_WAVEFOLD, "FOLD"},
@@ -36491,7 +36494,7 @@ index 2024bd2f7..16dbeedc7 100644
          {STRING_FOR_LOOP_TOO_SHORT, "CANT"},
          {STRING_FOR_LOOP_HALVED, "HALF"},
          {STRING_FOR_LOOP_TOO_LONG, "CANT"},
-@@ -563,8 +869,233 @@ PLACE_SDRAM_DATA Language seven_segment{
+@@ -563,8 +870,233 @@ PLACE_SDRAM_DATA Language seven_segment{
          {STRING_FOR_NOTE_ROW_EDITOR_FILL, "FILL"},
          {STRING_FOR_DEFAULT_NEW_CLIP_TYPE, "TYPE"},
          {STRING_FOR_DEFAULT_USE_LAST_CLIP_TYPE, "LAST"},
@@ -36821,7 +36824,7 @@ index 63586cdc2..9963afd88 100644
 +int32_t recentLookupByContent(std::string_view text, size_t depth = 16);
  } // namespace deluge::l10n
 diff --git a/src/deluge/gui/l10n/seven_segment.json b/src/deluge/gui/l10n/seven_segment.json
-index bc5dd6c8c..2bf82c84b 100644
+index bc5dd6c8c..5cad13143 100644
 --- a/src/deluge/gui/l10n/seven_segment.json
 +++ b/src/deluge/gui/l10n/seven_segment.json
 @@ -59,6 +59,30 @@
@@ -36921,13 +36924,14 @@ index bc5dd6c8c..2bf82c84b 100644
          "STRING_FOR_MIDI_DEVICE_DEFINITION": "DEVI",
          "STRING_FOR_MIDI_DEVICE_DEFINITION_LINKED": "LINK",
          "STRING_FOR_MIDI_DEVICE_DEFINITION_HIDE": "HIDE",
-@@ -334,6 +403,65 @@
+@@ -334,6 +403,66 @@
          "STRING_FOR_PLAY_DIRECTION": "DIRECTION",
          "STRING_FOR_SWING_AMOUNT": "SWIA",
          "STRING_FOR_SWING_INTERVAL": "SWII",
 +        "STRING_FOR_STUMBLE": "STUM",
 +        "STRING_FOR_START_OFFSET": "OFST",
 +        "STRING_FOR_OFFSET_WRAP": "WRAP",
++        "STRING_FOR_SLICES": "SLCS",
 +        "STRING_FOR_STUMBLE_STYLE": "STYL",
 +        "STRING_FOR_MONO_SEQUENCER": "MSEQ",
 +        "STRING_FOR_MONO_SCALE": "MSCL",
@@ -36987,7 +36991,7 @@ index bc5dd6c8c..2bf82c84b 100644
          "STRING_FOR_SHORTCUTS_VERSION": "SHOR",
          "STRING_FOR_KEYBOARD_FOR_TEXT": "KEYB",
          "STRING_FOR_LOOP_MARGINS": "MARGINS",
-@@ -457,6 +585,9 @@
+@@ -457,6 +586,9 @@
          "STRING_FOR_COMMUNITY_FEATURE_ALTERNATIVE_PLAYBACK_START_BEHAVIOUR": "STAR",
          "STRING_FOR_COMMUNITY_FEATURE_GRID_VIEW_LOOP_PADS": "LOOP",
          "STRING_FOR_COMMUNITY_FEATURE_ALTERNATIVE_TAP_TEMPO_BEHAVIOUR": "TAPT",
@@ -36997,7 +37001,7 @@ index bc5dd6c8c..2bf82c84b 100644
          "STRING_FOR_COMMUNITY_FEATURE_TRIM_FROM_START_OF_AUDIO_CLIP": "TRIM",
          "STRING_FOR_COMMUNITY_FEATURE_SHOW_BATTERY_LEVEL": "BATT",
          "STRING_FOR_COMMUNITY_FEATURE_SHORTCUT_OVERLAY": "OVER",
-@@ -468,6 +599,167 @@
+@@ -468,6 +600,167 @@
          "STRING_FOR_CANT_DELETE_FINAL_CLIP": "CANT",
          "STRING_FOR_NEW_SYNTH_CREATED": "NEW",
          "STRING_FOR_NEW_FM_SYNTH_CREATED": "NEWX",
@@ -37165,7 +37169,7 @@ index bc5dd6c8c..2bf82c84b 100644
          "STRING_FOR_NEW_KIT_CREATED": "NEW",
  
          "STRING_FOR_CAN_ONLY_IMPORT_WHOLE_FOLDER_INTO_BRAND_NEW_KIT": "CANT",
-@@ -480,6 +772,33 @@
+@@ -480,6 +773,33 @@
          "STRING_FOR_TARGET_FULL": "FULL",
  
          "STRING_FOR_WAVEFOLD": "FOLD",
@@ -37199,7 +37203,7 @@ index bc5dd6c8c..2bf82c84b 100644
  
          "STRING_FOR_LOOP_TOO_SHORT": "CANT",
          "STRING_FOR_LOOP_HALVED": "HALF",
-@@ -605,9 +924,234 @@
+@@ -605,9 +925,234 @@
  
          "STRING_FOR_DEFAULT_NEW_CLIP_TYPE": "TYPE",
          "STRING_FOR_DEFAULT_USE_LAST_CLIP_TYPE": "LAST",
@@ -37436,7 +37440,7 @@ index bc5dd6c8c..2bf82c84b 100644
      }
  }
 diff --git a/src/deluge/gui/l10n/strings.h b/src/deluge/gui/l10n/strings.h
-index 2039f041f..3593374e8 100644
+index 2039f041f..c18c8c31a 100644
 --- a/src/deluge/gui/l10n/strings.h
 +++ b/src/deluge/gui/l10n/strings.h
 @@ -64,6 +64,8 @@ enum class String : size_t {
@@ -37704,16 +37708,17 @@ index 2039f041f..3593374e8 100644
  	STRING_FOR_NEW_KIT_CREATED,
  
  	STRING_FOR_CAN_ONLY_IMPORT_WHOLE_FOLDER_INTO_BRAND_NEW_KIT,
-@@ -617,6 +847,8 @@ enum class String : size_t {
+@@ -617,6 +847,9 @@ enum class String : size_t {
  	STRING_FOR_START_POINT,
  	STRING_FOR_START_POINT_SHORT,
  	STRING_FOR_END_POINT,
 +	STRING_FOR_START_OFFSET,
 +	STRING_FOR_OFFSET_WRAP,
++	STRING_FOR_SLICES,
  	STRING_FOR_SPEED,
  	STRING_FOR_SPEED_SHORT,
  	STRING_FOR_INTERPOLATION,
-@@ -685,6 +917,21 @@ enum class String : size_t {
+@@ -685,6 +918,21 @@ enum class String : size_t {
  	STRING_FOR_REVERB_WIDTH,
  	STRING_FOR_REVERB_PAN,
  	STRING_FOR_SATURATION,
@@ -37735,7 +37740,7 @@ index 2039f041f..3593374e8 100644
  	STRING_FOR_DECIMATION,
  	STRING_FOR_MIDI_DEVICE_DEFINITION,
  	STRING_FOR_MIDI_DEVICE_DEFINITION_LINKED,
-@@ -717,6 +964,10 @@ enum class String : size_t {
+@@ -717,6 +965,10 @@ enum class String : size_t {
  	STRING_FOR_GRAIN_AMOUNT,
  	STRING_FOR_GRAIN_AMOUNT_SHORT,
  	STRING_FOR_DELAY_AMOUNT,
@@ -37746,7 +37751,7 @@ index 2039f041f..3593374e8 100644
  	STRING_FOR_RATE,
  	STRING_FOR_DELAY_RATE,
  	STRING_FOR_DELAY,
-@@ -774,6 +1025,12 @@ enum class String : size_t {
+@@ -774,6 +1026,12 @@ enum class String : size_t {
  	STRING_FOR_DEFAULT_TEMPO,
  	STRING_FOR_SWING_AMOUNT,
  	STRING_FOR_SWING_INTERVAL,
@@ -37759,7 +37764,7 @@ index 2039f041f..3593374e8 100644
  	STRING_FOR_DEFAULT_SWING,
  	STRING_FOR_KEY,
  	STRING_FOR_DEFAULT_KEY,
-@@ -925,6 +1182,57 @@ enum class String : size_t {
+@@ -925,6 +1183,57 @@ enum class String : size_t {
  	STRING_FOR_SUBTRACTIVE,
  	STRING_FOR_FM,
  	STRING_FOR_RINGMOD,
@@ -37817,7 +37822,7 @@ index 2039f041f..3593374e8 100644
  	STRING_FOR_NOTE_RANGE,
  	STRING_FOR_LPF_TO_HPF,
  	STRING_FOR_HPF_TO_LPF,
-@@ -961,6 +1269,7 @@ enum class String : size_t {
+@@ -961,6 +1270,7 @@ enum class String : size_t {
  	STRING_FOR_LOOP_DOUBLED,
  
  	STRING_FOR_WAVEFOLD,
@@ -37825,7 +37830,7 @@ index 2039f041f..3593374e8 100644
  	STRING_FOR_MOD_MATRIX,
  
  	STRING_FOR_CHECKSUM_FAIL,
-@@ -1135,6 +1444,8 @@ enum class String : size_t {
+@@ -1135,6 +1445,8 @@ enum class String : size_t {
  	STRING_FOR_DEFAULT_CLIP_TYPE,
  	STRING_FOR_DEFAULT_NEW_CLIP_TYPE,
  	STRING_FOR_DEFAULT_USE_LAST_CLIP_TYPE,
@@ -37834,7 +37839,7 @@ index 2039f041f..3593374e8 100644
  
  	// string for favourites feature
  	STRING_FOR_FAVOURITES_EMPTY,
-@@ -1145,6 +1456,229 @@ enum class String : size_t {
+@@ -1145,6 +1457,229 @@ enum class String : size_t {
  
  	STRING_FOR_CHORD_KEYBOARD_MODE_ROW,
  	STRING_FOR_CHORD_KEYBOARD_MODE_COLUMN,
@@ -40627,7 +40632,7 @@ index 1344e436b..9ca26f12a 100644
      name="STRING_FOR_COMMUNITY_FEATURE_MASTER_COMPRESSOR",
  )
 diff --git a/src/deluge/gui/menu_item/generate/dmenus/oscillator/source.py b/src/deluge/gui/menu_item/generate/dmenus/oscillator/source.py
-index 36d668b3c..dd241f7a2 100644
+index 36d668b3c..09fc731db 100644
 --- a/src/deluge/gui/menu_item/generate/dmenus/oscillator/source.py
 +++ b/src/deluge/gui/menu_item/generate/dmenus/oscillator/source.py
 @@ -65,6 +65,70 @@ for i in range(2):
@@ -40701,7 +40706,7 @@ index 36d668b3c..dd241f7a2 100644
          Menu(
              "osc::source::Feedback",
              f"source{i}FeedbackMenu",
-@@ -143,6 +207,22 @@ for i in range(2):
+@@ -143,6 +207,30 @@ for i in range(2):
              name="STRING_FOR_END_POINT",
              available_when=_available_txt,
          ),
@@ -40721,11 +40726,19 @@ index 36d668b3c..dd241f7a2 100644
 +            name="STRING_FOR_OFFSET_WRAP",
 +            available_when=_available_txt,
 +        ),
++        Menu(
++            "sample::Slices",
++            f"sample{i}SlicesMenu",
++            ["{name}", f"{i}"],
++            "oscillator/sample/slices.md",
++            name="STRING_FOR_SLICES",
++            available_when=_available_txt,
++        ),
      ]
  
      volumes.append(
 diff --git a/src/deluge/gui/menu_item/generate/g_menus.inc b/src/deluge/gui/menu_item/generate/g_menus.inc
-index 54cac5678..dd72ebf12 100644
+index 54cac5678..3bfc9960e 100644
 --- a/src/deluge/gui/menu_item/generate/g_menus.inc
 +++ b/src/deluge/gui/menu_item/generate/g_menus.inc
 @@ -28,13 +28,15 @@ std::array<MenuItem*, 3> child2 = {
@@ -40760,14 +40773,15 @@ index 54cac5678..dd72ebf12 100644
  osc::source::Feedback source0FeedbackMenu{STRING_FOR_FEEDBACK, STRING_FOR_CARRIER_FEED_MENU_TITLE, params::LOCAL_CARRIER_0_FEEDBACK, 0};
  osc::RetriggerPhase osc0PhaseMenu{STRING_FOR_RETRIGGER_PHASE, STRING_FOR_OSC_R_PHASE_MENU_TITLE, 0, false};
  sample::Reverse sample0ReverseMenu{STRING_FOR_REVERSE, STRING_FOR_SAMP_REVERSE_MENU_TITLE, 0};
-@@ -73,12 +83,22 @@ sample::PitchSpeed sample0PitchSpeedMenu{STRING_FOR_PITCH_SPEED, 0};
+@@ -73,12 +83,23 @@ sample::PitchSpeed sample0PitchSpeedMenu{STRING_FOR_PITCH_SPEED, 0};
  sample::Interpolation sample0InterpolationMenu{STRING_FOR_INTERPOLATION, STRING_FOR_SAMP_INTERP_MENU_TITLE, 0};
  sample::Start sample0StartMenu{STRING_FOR_START_POINT, 0};
  sample::End sample0EndMenu{STRING_FOR_END_POINT, 0};
 -std::array<MenuItem*, 14> child6 = {
 +sample::StartOffset sample0StartOffsetMenu{STRING_FOR_START_OFFSET, 0};
 +sample::OffsetWrap sample0OffsetWrapMenu{STRING_FOR_OFFSET_WRAP, 0};
-+std::array<MenuItem*, 24> child6 = {
++sample::Slices sample0SlicesMenu{STRING_FOR_SLICES, 0};
++std::array<MenuItem*, 25> child6 = {
      &osc0TypeMenu,
      &deluge::gui::menu_item::file0SelectorMenu,
      &source0TransposeMenu,
@@ -40784,16 +40798,17 @@ index 54cac5678..dd72ebf12 100644
      &source0FeedbackMenu,
      &osc0PhaseMenu,
      &sample0ReverseMenu,
-@@ -88,6 +108,8 @@ std::array<MenuItem*, 14> child6 = {
+@@ -88,6 +109,9 @@ std::array<MenuItem*, 14> child6 = {
      &sample0InterpolationMenu,
      &sample0StartMenu,
      &sample0EndMenu,
 +    &sample0StartOffsetMenu,
 +    &sample0OffsetWrapMenu,
++    &sample0SlicesMenu,
  };
  submenu::ActualSource source0Menu{STRING_FOR_OSCILLATOR_1, child6, 0};
  osc::Type osc1TypeMenu{STRING_FOR_TYPE, STRING_FOR_OSC_TYPE_MENU_TITLE, 1};
-@@ -95,6 +117,14 @@ FileSelector deluge::gui::menu_item::file1SelectorMenu{STRING_FOR_FILE_BROWSER,
+@@ -95,6 +119,14 @@ FileSelector deluge::gui::menu_item::file1SelectorMenu{STRING_FOR_FILE_BROWSER,
  sample::Transpose source1TransposeMenu{STRING_FOR_TRANSPOSE, STRING_FOR_OSC_TRANSPOSE_MENU_TITLE, params::LOCAL_OSC_A_PITCH_ADJUST, 1};
  osc::source::WaveIndex source1WaveIndexMenu{STRING_FOR_WAVE_INDEX, STRING_FOR_OSC_WAVE_IND_MENU_TITLE, params::LOCAL_OSC_A_WAVE_INDEX, 1};
  osc::PulseWidth osc1PulseWidthMenu{STRING_FOR_PULSE_WIDTH, STRING_FOR_OSC_P_WIDTH_MENU_TITLE, params::LOCAL_OSC_A_PHASE_WIDTH, 1};
@@ -40808,14 +40823,15 @@ index 54cac5678..dd72ebf12 100644
  osc::source::Feedback source1FeedbackMenu{STRING_FOR_FEEDBACK, STRING_FOR_CARRIER_FEED_MENU_TITLE, params::LOCAL_CARRIER_0_FEEDBACK, 1};
  osc::RetriggerPhase osc1PhaseMenu{STRING_FOR_RETRIGGER_PHASE, STRING_FOR_OSC_R_PHASE_MENU_TITLE, 1, false};
  sample::Reverse sample1ReverseMenu{STRING_FOR_REVERSE, STRING_FOR_SAMP_REVERSE_MENU_TITLE, 1};
-@@ -104,12 +134,22 @@ sample::PitchSpeed sample1PitchSpeedMenu{STRING_FOR_PITCH_SPEED, 1};
+@@ -104,12 +136,23 @@ sample::PitchSpeed sample1PitchSpeedMenu{STRING_FOR_PITCH_SPEED, 1};
  sample::Interpolation sample1InterpolationMenu{STRING_FOR_INTERPOLATION, STRING_FOR_SAMP_INTERP_MENU_TITLE, 1};
  sample::Start sample1StartMenu{STRING_FOR_START_POINT, 1};
  sample::End sample1EndMenu{STRING_FOR_END_POINT, 1};
 -std::array<MenuItem*, 14> child7 = {
 +sample::StartOffset sample1StartOffsetMenu{STRING_FOR_START_OFFSET, 1};
 +sample::OffsetWrap sample1OffsetWrapMenu{STRING_FOR_OFFSET_WRAP, 1};
-+std::array<MenuItem*, 24> child7 = {
++sample::Slices sample1SlicesMenu{STRING_FOR_SLICES, 1};
++std::array<MenuItem*, 25> child7 = {
      &osc1TypeMenu,
      &deluge::gui::menu_item::file1SelectorMenu,
      &source1TransposeMenu,
@@ -40832,12 +40848,13 @@ index 54cac5678..dd72ebf12 100644
      &source1FeedbackMenu,
      &osc1PhaseMenu,
      &sample1ReverseMenu,
-@@ -119,6 +159,8 @@ std::array<MenuItem*, 14> child7 = {
+@@ -119,6 +162,9 @@ std::array<MenuItem*, 14> child7 = {
      &sample1InterpolationMenu,
      &sample1StartMenu,
      &sample1EndMenu,
 +    &sample1StartOffsetMenu,
 +    &sample1OffsetWrapMenu,
++    &sample1SlicesMenu,
  };
  submenu::ActualSource source1Menu{STRING_FOR_OSCILLATOR_2, child7, 1};
  modulator::Transpose modulator0TransposeMenu{STRING_FOR_TRANSPOSE, STRING_FOR_FM_MOD_TRAN_MENU_TITLE, params::LOCAL_MODULATOR_0_PITCH_ADJUST, 0};
@@ -42424,6 +42441,124 @@ index 8671be5ce..2099b926a 100644
  			}
  
  			if (kit != nullptr && current_value == SampleRepeatMode::ONCE) {
+diff --git a/src/deluge/gui/menu_item/sample/slices.h b/src/deluge/gui/menu_item/sample/slices.h
+new file mode 100644
+index 000000000..5cbe6face
+--- /dev/null
++++ b/src/deluge/gui/menu_item/sample/slices.h
+@@ -0,0 +1,112 @@
++/*
++ * Copyright © 2026 thisisbribery
++ *
++ * This file is part of The Synthstrom Audible Deluge Firmware.
++ *
++ * The Synthstrom Audible Deluge Firmware is free software: you can redistribute it and/or modify it under the
++ * terms of the GNU General Public License as published by the Free Software Foundation,
++ * either version 3 of the License, or (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY;
++ * without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
++ * See the GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License along with this program.
++ * If not, see <https://www.gnu.org/licenses/>.
++ */
++// AUTOSLICE: split osc 1's sample into even slices that Custom 2 picks (per step by holding it). Second layer of the
++// pulse width pad on a sample row. Changes live, while playing; nothing is written to the card.
++#pragma once
++#include "gui/menu_item/integer.h"
++#include "gui/menu_item/sample/utils.h"
++#include "gui/ui/sound_editor.h"
++#include "gui/views/view.h"
++#include "hid/display/display.h"
++#include "modulation/params/param.h"
++#include "processing/sample_slices.h"
++#include "processing/sound/sound.h"
++#include <algorithm>
++#include <cstdio>
++
++namespace deluge::gui::menu_item::sample {
++
++class Slices final : public IntegerWithOff {
++public:
++	Slices(l10n::String name, uint8_t source_id) : IntegerWithOff(name), source_id_{source_id} {}
++
++	bool isRelevant(ModControllableAudio* modControllable, int32_t) const override {
++		return source_id_ == 0 && isSampleModeSample(modControllable, source_id_);
++	}
++
++	[[nodiscard]] int32_t getMaxValue() const override { return slices::kMaxSlices; }
++	[[nodiscard]] int32_t getMinValue() const override { return 0; }
++
++	void readCurrentValue() override { setValue(soundEditor.currentSound->sources[source_id_].sliceCount); }
++
++	// OFF, then 2 to 64. The first click up from OFF lands on 16
++	void selectEncoderAction(int32_t offset) override {
++		int32_t current = getValue();
++		int32_t target = current + offset;
++		if (current == 0 && offset > 0) {
++			target = slices::kDefaultSlices;
++		}
++		else if (target == 1) {
++			target = (offset > 0) ? 2 : 0;
++		}
++		target = std::clamp<int32_t>(target, 0, slices::kMaxSlices);
++		IntegerWithOff::selectEncoderAction(target - current);
++	}
++
++	// Turning only picks the number; nothing changes until SELECT confirms it (BACK leaves the slicing as it was)
++	void writeCurrentValue() override {}
++
++	MenuItem* selectButtonPress() override {
++		apply();
++		if (getValue() == 0) {
++			display->displayPopup(l10n::get(l10n::String::STRING_FOR_DISABLED));
++		}
++		else {
++			char buffer[16];
++			snprintf(buffer, sizeof(buffer), display->haveOLED() ? "%d slices" : "%d", static_cast<int>(getValue()));
++			display->displayPopup(buffer);
++		}
++		return nullptr; // back out of the menu
++	}
++
++private:
++	void apply() {
++		Sound* sound = soundEditor.currentSound;
++		bool wasSliced = sound->sources[source_id_].isSliced();
++		sound->sources[source_id_].setSliceCount(getValue());
++		bool nowSliced = sound->sources[source_id_].isSliced();
++		if (wasSliced != nowSliced) {
++			setSliceKnob(sound, nowSliced);
++		}
++	}
++
++public:
++	/// While sliced: Custom 2 picks the slice, Custom 1 is pitch (a kit row's already is) and Custom 3 moves slice
++	/// starts (whatever it's mapped to, see View::sliceKnobTurned()). Back to their usual jobs when slicing goes off
++	static void setSliceKnob(Sound* sound, bool sliced) {
++		namespace params = deluge::modulation::params;
++		if (sliced) {
++			sound->modKnobs[7][1].paramDescriptor.setToHaveParamOnly(params::LOCAL_OSC_A_START_OFFSET);
++			sound->modKnobs[6][0].paramDescriptor.setToHaveParamOnly(params::LOCAL_PITCH_ADJUST);
++		}
++		else {
++			sound->modKnobs[7][1].paramDescriptor.setToHaveParamOnly(params::UNPATCHED_START
++			                                                         + params::UNPATCHED_SAMPLE_RATE_REDUCTION);
++			if (!sound->isDrum()) {
++				sound->modKnobs[6][0].paramDescriptor.setToHaveParamOnly(params::UNPATCHED_START
++				                                                         + params::UNPATCHED_PORTAMENTO);
++			}
++		}
++		view.setKnobIndicatorLevels();
++		view.setModLedStates();
++	}
++
++private:
++	uint8_t source_id_;
++};
++
++} // namespace deluge::gui::menu_item::sample
 diff --git a/src/deluge/gui/menu_item/sample/start_offset.h b/src/deluge/gui/menu_item/sample/start_offset.h
 new file mode 100644
 index 000000000..abf8a6d4c
@@ -44638,7 +44773,7 @@ index f4e341a9b..aee9c911d 100644
  
  extern LoadInstrumentPresetUI loadInstrumentPresetUI;
 diff --git a/src/deluge/gui/ui/menus.cpp b/src/deluge/gui/ui/menus.cpp
-index 7bbd559f6..774e31232 100644
+index 7bbd559f6..d0f11cfd9 100644
 --- a/src/deluge/gui/ui/menus.cpp
 +++ b/src/deluge/gui/ui/menus.cpp
 @@ -1,4 +1,5 @@
@@ -44739,15 +44874,17 @@ index 7bbd559f6..774e31232 100644
  #include "gui/menu_item/reverb/model.h"
  #include "gui/menu_item/reverb/pan.h"
  #include "gui/menu_item/reverb/room_size.h"
-@@ -189,6 +206,7 @@
+@@ -188,7 +205,9 @@
+ #include "gui/menu_item/sample/pitch_speed.h"
  #include "gui/menu_item/sample/repeat.h"
  #include "gui/menu_item/sample/reverse.h"
++#include "gui/menu_item/sample/slices.h"
  #include "gui/menu_item/sample/start.h"
 +#include "gui/menu_item/sample/start_offset.h"
  #include "gui/menu_item/sample/time_stretch.h"
  #include "gui/menu_item/sample/transpose.h"
  #include "gui/menu_item/sequence/direction.h"
-@@ -201,11 +219,13 @@
+@@ -201,11 +220,13 @@
  #include "gui/menu_item/sidechain/volume.h"
  #include "gui/menu_item/sidechain/volume_global.h"
  #include "gui/menu_item/song/configure_macros.h"
@@ -44761,7 +44898,7 @@ index 7bbd559f6..774e31232 100644
  #include "gui/menu_item/stutter/quantized.h"
  #include "gui/menu_item/stutter/rate.h"
  #include "gui/menu_item/submenu.h"
-@@ -216,7 +236,10 @@
+@@ -216,7 +237,10 @@
  #include "gui/menu_item/submenu/mod_fx.h"
  #include "gui/menu_item/submenu/modulator.h"
  #include "gui/menu_item/swing/interval.h"
@@ -44772,7 +44909,7 @@ index 7bbd559f6..774e31232 100644
  #include "gui/menu_item/trigger/in/ppqn.h"
  #include "gui/menu_item/trigger/out/ppqn.h"
  #include "gui/menu_item/unison/count.h"
-@@ -224,6 +247,9 @@
+@@ -224,6 +248,9 @@
  #include "gui/menu_item/unison/stereoSpread.h"
  #include "gui/menu_item/unpatched_param.h"
  #include "gui/menu_item/unpatched_param/pan.h"
@@ -44782,7 +44919,7 @@ index 7bbd559f6..774e31232 100644
  #include "gui/menu_item/voice/polyphony.h"
  #include "gui/menu_item/voice/portamento.h"
  #include "gui/menu_item/voice/priority.h"
-@@ -232,6 +258,7 @@
+@@ -232,6 +259,7 @@
  #include "modulation/params/param.h"
  #include "playback/playback_handler.h"
  #include "storage/flash_storage.h"
@@ -44790,7 +44927,7 @@ index 7bbd559f6..774e31232 100644
  
  using enum l10n::String;
  using namespace deluge::modulation;
-@@ -243,6 +270,7 @@ namespace params = deluge::modulation::params;
+@@ -243,6 +271,7 @@ namespace params = deluge::modulation::params;
  // Include the autogenerated menu structures
  #include "gui/menu_item/audio_clip/specific_output_source_selector.h"
  #include "gui/menu_item/generate/g_menus.inc"
@@ -44798,7 +44935,7 @@ index 7bbd559f6..774e31232 100644
  #include "gui/menu_item/midi/y_axis_to_cc1.h"
  
  // Arp --------------------------------------------------------------------------------------
-@@ -453,15 +481,17 @@ PLACE_SDRAM_BSS voice::PolyphonyType polyphonyMenu{STRING_FOR_POLYPHONY};
+@@ -453,15 +482,17 @@ PLACE_SDRAM_BSS voice::PolyphonyType polyphonyMenu{STRING_FOR_POLYPHONY};
  PLACE_SDRAM_BSS voice::VoiceCount voice::polyphonicVoiceCountMenu{STRING_FOR_MAX_VOICES};
  PLACE_SDRAM_BSS voice::Portamento portaMenu{STRING_FOR_PORTAMENTO};
  PLACE_SDRAM_BSS voice::Priority priorityMenu{STRING_FOR_PRIORITY};
@@ -44825,7 +44962,7 @@ index 7bbd559f6..774e31232 100644
  PLACE_SDRAM_BSS HorizontalMenuGroup voiceMenuGroup{{&unisonMenu, &voiceMenuWithoutUnison}};
  
  // Envelope 1-4 menu -----------------------------------------------------------------------------
-@@ -472,6 +502,8 @@ PLACE_SDRAM_BSS HorizontalMenuGroup lfoMenuGroup{{&lfo1Menu, &lfo2Menu, &lfo3Men
+@@ -472,6 +503,8 @@ PLACE_SDRAM_BSS HorizontalMenuGroup lfoMenuGroup{{&lfo1Menu, &lfo2Menu, &lfo3Men
  
  // Mod FX ----------------------------------------------------------------------------------
  PLACE_SDRAM_BSS mod_fx::Type modFXTypeMenu{STRING_FOR_TYPE, STRING_FOR_MODFX_TYPE};
@@ -44834,7 +44971,7 @@ index 7bbd559f6..774e31232 100644
  PLACE_SDRAM_BSS mod_fx::Rate modFXRateMenu{STRING_FOR_RATE, STRING_FOR_MODFX_RATE, params::GLOBAL_MOD_FX_RATE};
  PLACE_SDRAM_BSS mod_fx::Feedback modFXFeedbackMenu{STRING_FOR_FEEDBACK, STRING_FOR_MODFX_FEEDBACK,
                                                     params::UNPATCHED_MOD_FX_FEEDBACK};
-@@ -484,6 +516,7 @@ PLACE_SDRAM_BSS submenu::ModFxHorizontalMenu modFXMenu{
+@@ -484,6 +517,7 @@ PLACE_SDRAM_BSS submenu::ModFxHorizontalMenu modFXMenu{
      STRING_FOR_MOD_FX,
      {
          &modFXTypeMenu,
@@ -44842,7 +44979,7 @@ index 7bbd559f6..774e31232 100644
          &modFXDepthMenu,
          &modFXRateMenu,
          &modFXFeedbackMenu,
-@@ -512,6 +545,10 @@ PLACE_SDRAM_BSS eq::EqMenu eqMenu{
+@@ -512,6 +546,10 @@ PLACE_SDRAM_BSS eq::EqMenu eqMenu{
  // Delay ---------------------------------------------------------------------------------
  PLACE_SDRAM_BSS delay::Amount delayFeedbackMenu{STRING_FOR_AMOUNT, STRING_FOR_DELAY_AMOUNT,
                                                  params::GLOBAL_DELAY_FEEDBACK};
@@ -44853,7 +44990,7 @@ index 7bbd559f6..774e31232 100644
  PLACE_SDRAM_BSS patched_param::Integer delayRateMenu{STRING_FOR_RATE, STRING_FOR_DELAY_RATE, params::GLOBAL_DELAY_RATE};
  PLACE_SDRAM_BSS delay::PingPong delayPingPongMenu{STRING_FOR_PINGPONG, STRING_FOR_DELAY_PINGPONG};
  PLACE_SDRAM_BSS delay::Analog delayAnalogMenu{STRING_FOR_TYPE, STRING_FOR_DELAY_TYPE};
-@@ -521,6 +558,8 @@ PLACE_SDRAM_BSS HorizontalMenu delayMenu{
+@@ -521,6 +559,8 @@ PLACE_SDRAM_BSS HorizontalMenu delayMenu{
      STRING_FOR_DELAY,
      {
          &delayFeedbackMenu,
@@ -44862,7 +44999,7 @@ index 7bbd559f6..774e31232 100644
          &delayPingPongMenu,
          &delaySyncMenu,
          &delayRateMenu,
-@@ -532,9 +571,13 @@ PLACE_SDRAM_BSS HorizontalMenu delayMenu{
+@@ -532,9 +572,13 @@ PLACE_SDRAM_BSS HorizontalMenu delayMenu{
  PLACE_SDRAM_BSS stutter::StutterDirection stutterDirectionMenu{STRING_FOR_DIRECTION, STRING_FOR_DIRECTION};
  PLACE_SDRAM_BSS stutter::QuantizedStutter stutterQuantizedMenu{STRING_FOR_QUANTIZE, STRING_FOR_QUANTIZE};
  PLACE_SDRAM_BSS stutter::Rate stutterRateMenu{STRING_FOR_RATE, STRING_FOR_STUTTER_RATE};
@@ -44877,7 +45014,7 @@ index 7bbd559f6..774e31232 100644
                                             HorizontalMenu::Layout::FIXED};
  
  // Bend Ranges -------------------------------------------------------------------------------
-@@ -603,6 +646,17 @@ PLACE_SDRAM_BSS reverb::Pan reverbPanMenu{STRING_FOR_PAN, STRING_FOR_REVERB_PAN}
+@@ -603,6 +647,17 @@ PLACE_SDRAM_BSS reverb::Pan reverbPanMenu{STRING_FOR_PAN, STRING_FOR_REVERB_PAN}
  PLACE_SDRAM_BSS reverb::Model reverbModelMenu{STRING_FOR_MODEL};
  PLACE_SDRAM_BSS reverb::HPF reverbHPFMenu{STRING_FOR_HPF};
  PLACE_SDRAM_BSS reverb::LPF reverbLPFMenu{STRING_FOR_LPF};
@@ -44895,7 +45032,7 @@ index 7bbd559f6..774e31232 100644
  
  PLACE_SDRAM_BSS HorizontalMenu reverbMenu{
      STRING_FOR_REVERB,
-@@ -615,13 +669,19 @@ PLACE_SDRAM_BSS HorizontalMenu reverbMenu{
+@@ -615,13 +670,19 @@ PLACE_SDRAM_BSS HorizontalMenu reverbMenu{
          &reverbPanMenu,
          &reverbHPFMenu,
          &reverbLPFMenu,
@@ -44916,7 +45053,7 @@ index 7bbd559f6..774e31232 100644
  };
  PLACE_SDRAM_BSS HorizontalMenuGroup reverbMenuGroup{{&reverbMenuWithoutSidechain, &reverbSidechainMenu}};
  
-@@ -630,20 +690,42 @@ PLACE_SDRAM_BSS HorizontalMenu routingHorizontal{STRING_FOR_FILTER_ROUTE, {&filt
+@@ -630,20 +691,42 @@ PLACE_SDRAM_BSS HorizontalMenu routingHorizontal{STRING_FOR_FILTER_ROUTE, {&filt
  PLACE_SDRAM_BSS HorizontalMenuGroup filtersMenuGroup{{&lpfMenu, &hpfMenu, &routingHorizontal}};
  
  // FX ----------------------------------------------------------------------------------------
@@ -44960,7 +45097,7 @@ index 7bbd559f6..774e31232 100644
      },
  };
  
-@@ -674,6 +756,7 @@ PLACE_SDRAM_BSS midi::Bank midiBankMenu{STRING_FOR_BANK, STRING_FOR_MIDI_BANK};
+@@ -674,6 +757,7 @@ PLACE_SDRAM_BSS midi::Bank midiBankMenu{STRING_FOR_BANK, STRING_FOR_MIDI_BANK};
  PLACE_SDRAM_BSS midi::Sub midiSubMenu{STRING_FOR_SUB_BANK_SHORT, STRING_FOR_MIDI_SUB_BANK};
  PLACE_SDRAM_BSS midi::PGM midiPGMMenu{STRING_FOR_PGM, STRING_FOR_MIDI_PGM_NUMB_MENU_TITLE};
  PLACE_SDRAM_BSS midi::MPEYToModWheel mpeyToModWheelMenu{STRING_FOR_Y_AXIS_CONVERSION, STRING_FOR_Y_AXIS_CONVERSION};
@@ -44968,7 +45105,7 @@ index 7bbd559f6..774e31232 100644
  PLACE_SDRAM_BSS cv::DualCVSelection cv2SourceMenu{STRING_FOR_CV2_SOURCE};
  PLACE_SDRAM_BSS midi::AftertouchToMono midiAftertouchCollapseMenu{STRING_FOR_PATCH_SOURCE_AFTERTOUCH,
                                                                    STRING_FOR_PATCH_SOURCE_AFTERTOUCH};
-@@ -695,11 +778,19 @@ PLACE_SDRAM_BSS UnpatchedParam globalPitchMenu{STRING_FOR_PITCH, params::UNPATCH
+@@ -695,11 +779,19 @@ PLACE_SDRAM_BSS UnpatchedParam globalPitchMenu{STRING_FOR_PITCH, params::UNPATCH
  // Pan
  PLACE_SDRAM_BSS unpatched_param::Pan globalPanMenu{STRING_FOR_PAN, params::UNPATCHED_PAN};
  
@@ -44988,7 +45125,7 @@ index 7bbd559f6..774e31232 100644
      },
  };
  
-@@ -772,6 +863,8 @@ PLACE_SDRAM_BSS HorizontalMenu globalDelayMenu{
+@@ -772,6 +864,8 @@ PLACE_SDRAM_BSS HorizontalMenu globalDelayMenu{
      STRING_FOR_DELAY,
      {
          &globalDelayFeedbackMenu,
@@ -44997,7 +45134,7 @@ index 7bbd559f6..774e31232 100644
          &delayPingPongMenu,
          &delaySyncMenu,
          &globalDelayRateMenu,
-@@ -798,6 +891,11 @@ PLACE_SDRAM_BSS HorizontalMenu globalReverbMenu{
+@@ -798,6 +892,11 @@ PLACE_SDRAM_BSS HorizontalMenu globalReverbMenu{
          &reverbPanMenu,
          &reverbHPFMenu,
          &reverbLPFMenu,
@@ -45009,7 +45146,7 @@ index 7bbd559f6..774e31232 100644
          &reverbSidechainMenu,
      },
  };
-@@ -840,6 +938,7 @@ PLACE_SDRAM_BSS HorizontalMenu globalDistortionMenu{
+@@ -840,6 +939,7 @@ PLACE_SDRAM_BSS HorizontalMenu globalDistortionMenu{
      {
          &srrMenu,
          &bitcrushMenu,
@@ -45017,7 +45154,7 @@ index 7bbd559f6..774e31232 100644
      },
  };
  
-@@ -855,6 +954,30 @@ PLACE_SDRAM_BSS Submenu globalFXMenu{
+@@ -855,6 +955,30 @@ PLACE_SDRAM_BSS Submenu globalFXMenu{
      },
  };
  
@@ -45048,7 +45185,7 @@ index 7bbd559f6..774e31232 100644
  // Sidechain menu
  PLACE_SDRAM_BSS sidechain::GlobalVolume globalSidechainVolumeMenu{STRING_FOR_VOLUME_DUCKING,
                                                                    params::UNPATCHED_SIDECHAIN_VOLUME};
-@@ -910,8 +1033,10 @@ PLACE_SDRAM_BSS HorizontalMenu audioClipDistortionMenu{
+@@ -910,8 +1034,10 @@ PLACE_SDRAM_BSS HorizontalMenu audioClipDistortionMenu{
      STRING_FOR_DISTORTION,
      {
          &clippingMenu,
@@ -45059,7 +45196,7 @@ index 7bbd559f6..774e31232 100644
      },
  };
  
-@@ -985,6 +1110,11 @@ PLACE_SDRAM_BSS cv::Selection cvSelectionMenu{STRING_FOR_CV, STRING_FOR_CV_OUTPU
+@@ -985,6 +1111,11 @@ PLACE_SDRAM_BSS cv::Selection cvSelectionMenu{STRING_FOR_CV, STRING_FOR_CV_OUTPU
  PLACE_SDRAM_BSS gate::Selection gateSelectionMenu{STRING_FOR_GATE, STRING_FOR_GATE_OUTPUTS};
  
  PLACE_SDRAM_BSS swing::Interval swingIntervalMenu{STRING_FOR_SWING_INTERVAL};
@@ -45071,7 +45208,7 @@ index 7bbd559f6..774e31232 100644
  
  // Pads menu
  PLACE_SDRAM_BSS shortcuts::Version shortcutsVersionMenu{STRING_FOR_SHORTCUTS_VERSION,
-@@ -1044,11 +1174,25 @@ PLACE_SDRAM_BSS Submenu recordSubmenu{
+@@ -1044,11 +1175,25 @@ PLACE_SDRAM_BSS Submenu recordSubmenu{
  PLACE_SDRAM_BSS sample::browser_preview::Mode sampleBrowserPreviewModeMenu{STRING_FOR_SAMPLE_PREVIEW};
  
  PLACE_SDRAM_BSS flash::Status flashStatusMenu{STRING_FOR_PLAY_CURSOR};
@@ -45097,7 +45234,7 @@ index 7bbd559f6..774e31232 100644
  
  PLACE_SDRAM_BSS runtime_feature::Settings runtimeFeatureSettingsMenu{STRING_FOR_COMMUNITY_FTS,
                                                                       STRING_FOR_COMMUNITY_FTS_MENU_TITLE};
-@@ -1349,10 +1493,17 @@ PLACE_SDRAM_BSS defaults::ui::clip_type::DefaultNewClipType defaultNewClipTypeMe
+@@ -1349,10 +1494,17 @@ PLACE_SDRAM_BSS defaults::ui::clip_type::DefaultNewClipType defaultNewClipTypeMe
  PLACE_SDRAM_BSS ToggleBool defaultUseLastClipTypeMenu{
      STRING_FOR_DEFAULT_USE_LAST_CLIP_TYPE, STRING_FOR_DEFAULT_USE_LAST_CLIP_TYPE, FlashStorage::defaultUseLastClipType};
  
@@ -45115,7 +45252,7 @@ index 7bbd559f6..774e31232 100644
                                              }};
  
  PLACE_SDRAM_BSS ToggleBool defaultUseSharps{STRING_FOR_DEFAULT_UI_SHARPS, STRING_FOR_DEFAULT_UI_SHARPS,
-@@ -1469,14 +1620,1142 @@ PLACE_SDRAM_DATA std::array<MenuItem*, 3> dxMenuItems = {
+@@ -1469,14 +1621,1142 @@ PLACE_SDRAM_DATA std::array<MenuItem*, 3> dxMenuItems = {
  };
  PLACE_SDRAM_BSS menu_item::Submenu dxMenu{STRING_FOR_DX_1, dxMenuItems};
  
@@ -46258,7 +46395,7 @@ index 7bbd559f6..774e31232 100644
  PLACE_SDRAM_BSS bend_range::PerFinger drumBendRangeMenu{STRING_FOR_BEND_RANGE}; // The single option available for Drums
  PLACE_SDRAM_BSS patched_param::Integer volumeMenu{STRING_FOR_VOLUME_LEVEL, STRING_FOR_MASTER_LEVEL,
                                                    params::GLOBAL_VOLUME_POST_FX, BAR};
-@@ -1510,6 +2789,18 @@ PLACE_SDRAM_BSS Submenu soundEditorRootActionsMenu{
+@@ -1510,6 +2790,18 @@ PLACE_SDRAM_BSS Submenu soundEditorRootActionsMenu{
      {&editNameMenu, &sample0RecorderMenu, &sample1RecorderMenu},
  };
  
@@ -46277,7 +46414,7 @@ index 7bbd559f6..774e31232 100644
  PLACE_SDRAM_BSS Submenu soundEditorRootDrumActionsMenu{
      STRING_FOR_ACTIONS,
      {&drumNameEditMenu, &sample0RecorderMenu, &sample1RecorderMenu},
-@@ -1518,8 +2809,11 @@ PLACE_SDRAM_BSS Submenu soundEditorRootDrumActionsMenu{
+@@ -1518,8 +2810,11 @@ PLACE_SDRAM_BSS Submenu soundEditorRootDrumActionsMenu{
  PLACE_SDRAM_BSS Submenu soundEditorRootMenu{
      STRING_FOR_SOUND,
      {
@@ -46289,7 +46426,7 @@ index 7bbd559f6..774e31232 100644
          &arpMenu,
          &randomizerMenu,
          &audioCompMenu,
-@@ -1544,13 +2838,21 @@ PLACE_SDRAM_BSS Submenu soundEditorRootMenu{
+@@ -1544,13 +2839,21 @@ PLACE_SDRAM_BSS Submenu soundEditorRootMenu{
          &drumBendRangeMenu,
          &patchCablesMenu,
          &sequenceDirectionMenu,
@@ -46311,7 +46448,7 @@ index 7bbd559f6..774e31232 100644
          &soundEditorRootDrumActionsMenu,
          &soundMasterMenu,
          &arpMenu,
-@@ -1577,7 +2879,7 @@ PLACE_SDRAM_BSS Submenu soundEditorRootMenuDrum{
+@@ -1577,7 +2880,7 @@ PLACE_SDRAM_BSS Submenu soundEditorRootMenuDrum{
          &drumBendRangeMenu,
          &patchCablesMenu,
          &sequenceDirectionMenu,
@@ -46320,7 +46457,7 @@ index 7bbd559f6..774e31232 100644
      },
  };
  
-@@ -1668,8 +2970,13 @@ PLACE_SDRAM_BSS note_row::IterancePreset noteRowIteranceMenu{STRING_FOR_NOTE_ROW
+@@ -1668,8 +2971,13 @@ PLACE_SDRAM_BSS note_row::IterancePreset noteRowIteranceMenu{STRING_FOR_NOTE_ROW
  PLACE_SDRAM_BSS note_row::Fill noteRowFillMenu{STRING_FOR_NOTE_ROW_EDITOR_FILL};
  
  // Root menu for Note Row Editor
@@ -46334,7 +46471,7 @@ index 7bbd559f6..774e31232 100644
                                                           &sequenceDirectionMenu,
                                                           &noteRowProbabilityMenu,
                                                           &noteRowIteranceMenu,
-@@ -1697,15 +3004,20 @@ PLACE_SDRAM_BSS menu_item::Submenu soundEditorRootMenuMIDIOrCV{
+@@ -1697,15 +3005,20 @@ PLACE_SDRAM_BSS menu_item::Submenu soundEditorRootMenuMIDIOrCV{
      STRING_FOR_MIDI_INST_MENU_TITLE,
      {
          &soundEditorRootActionsMenuMIDIOrCV,
@@ -46355,7 +46492,7 @@ index 7bbd559f6..774e31232 100644
      },
  };
  
-@@ -1713,6 +3025,8 @@ PLACE_SDRAM_BSS menu_item::Submenu soundEditorRootMenuMIDIOrCV{
+@@ -1713,6 +3026,8 @@ PLACE_SDRAM_BSS menu_item::Submenu soundEditorRootMenuMIDIOrCV{
  PLACE_SDRAM_BSS menu_item::Submenu soundEditorRootMenuMidiDrum{
      STRING_FOR_MIDI,
      {
@@ -46364,7 +46501,7 @@ index 7bbd559f6..774e31232 100644
          &soundEditorRootDrumActionsMenu,
          &arpMenuMIDIOrCV,
          &randomizerMenu,
-@@ -1742,6 +3056,8 @@ PLACE_SDRAM_BSS menu_item::Submenu soundEditorRootMenuAudioClip{
+@@ -1742,6 +3057,8 @@ PLACE_SDRAM_BSS menu_item::Submenu soundEditorRootMenuAudioClip{
          &audioClipSampleMenu,
          &audioClipAttackMenu,
          &priorityMenu,
@@ -46373,7 +46510,7 @@ index 7bbd559f6..774e31232 100644
      },
  };
  
-@@ -1833,6 +3149,8 @@ PLACE_SDRAM_BSS menu_item::Submenu soundEditorRootMenuSongView{
+@@ -1833,6 +3150,8 @@ PLACE_SDRAM_BSS menu_item::Submenu soundEditorRootMenuSongView{
          &globalFiltersMenu,
          &globalFXMenu,
          &swingIntervalMenu,
@@ -46382,7 +46519,7 @@ index 7bbd559f6..774e31232 100644
          &activeScaleMenu,
          &songThresholdRecordingSubmenu,
          &configureSongMacrosMenu,
-@@ -1882,13 +3200,16 @@ PLACE_SDRAM_BSS Submenu settingsActionsSubmenu{
+@@ -1882,13 +3201,16 @@ PLACE_SDRAM_BSS Submenu settingsActionsSubmenu{
  PLACE_SDRAM_BSS menu_item::Submenu soundEditorRootMenuKitGlobalFX{
      STRING_FOR_KIT_GLOBAL_FX,
      {
@@ -46400,7 +46537,7 @@ index 7bbd559f6..774e31232 100644
      },
  };
  
-@@ -1901,6 +3222,7 @@ PLACE_SDRAM_BSS Submenu settingsRootMenu{
+@@ -1901,6 +3223,7 @@ PLACE_SDRAM_BSS Submenu settingsRootMenu{
          &gateSelectionMenu,
          &triggerClockMenu,
          &midiMenu,
@@ -46408,7 +46545,7 @@ index 7bbd559f6..774e31232 100644
          &defaultsSubmenu,
          &padsSubmenu,
          &sampleBrowserPreviewModeMenu,
-@@ -1909,6 +3231,7 @@ PLACE_SDRAM_BSS Submenu settingsRootMenu{
+@@ -1909,6 +3232,7 @@ PLACE_SDRAM_BSS Submenu settingsRootMenu{
          &runtimeFeatureSettingsMenu,
          &batteryLevelMenu,
          &voiceUsageMenu,
@@ -46416,7 +46553,7 @@ index 7bbd559f6..774e31232 100644
          &firmwareVersionMenu,
      },
  };
-@@ -1925,7 +3248,7 @@ PLACE_SDRAM_DATA MenuItem* paramShortcutsForSounds[][kDisplayHeight] = {
+@@ -1925,7 +3249,7 @@ PLACE_SDRAM_DATA MenuItem* paramShortcutsForSounds[][kDisplayHeight] = {
      {&modulator0Volume,		&modulator0TransposeMenu,	comingSoonMenu,                 comingSoonMenu,                 &modulator0PhaseMenu,	&modulator0FeedbackMenu,	comingSoonMenu,					&sequenceDirectionMenu             },
      {&modulator1Volume,		&modulator1TransposeMenu,	comingSoonMenu,                 comingSoonMenu,                 &modulator1PhaseMenu,	&modulator1FeedbackMenu,	&modulatorDestMenu,				&stutterRateMenu                   },
      {&volumeMenu,			&masterTransposeMenu,		&vibratoMenu,                   &panMenu,                       &synthModeMenu,			&srrMenu,					&bitcrushMenu,					&clippingMenu                      },
@@ -46425,7 +46562,7 @@ index 7bbd559f6..774e31232 100644
      {&env1ReleaseMenu,		&env1SustainMenu,			&env1DecayMenu,                 &env1AttackMenu,                &lpfMorphMenu,			&lpfModeMenu,				&lpfResMenu,					&lpfFreqMenu                       },
      {&env2ReleaseMenu,		&env2SustainMenu,			&env2DecayMenu,                 &env2AttackMenu,                &hpfMorphMenu,			&hpfModeMenu,				&hpfResMenu,					&hpfFreqMenu                       },
      {&sidechainReleaseMenu,	&sidechainSyncMenu,			&sidechainVolumeShortcutMenu,   &sidechainAttackMenu,           &sidechainShapeMenu,	&sidechainSendMenu,			&bassMenu,						&bassFreqMenu                      },
-@@ -1937,13 +3260,13 @@ PLACE_SDRAM_DATA MenuItem* paramShortcutsForSounds[][kDisplayHeight] = {
+@@ -1937,13 +3261,13 @@ PLACE_SDRAM_DATA MenuItem* paramShortcutsForSounds[][kDisplayHeight] = {
  };
  
  PLACE_SDRAM_DATA MenuItem* paramShortcutsForSoundsSecondLayer[][kDisplayHeight] = {
@@ -46442,7 +46579,7 @@ index 7bbd559f6..774e31232 100644
      {nullptr,	        &voice::polyphonicVoiceCountMenu, nullptr,  nullptr,	        &unison::stereoSpreadMenu,  &compRatio,	nullptr,	nullptr              },
      {&env3ReleaseMenu,	&env3SustainMenu,	    &env3DecayMenu,	    &env3AttackMenu,	nullptr,	                nullptr,	nullptr,	nullptr              },
      {&env4ReleaseMenu,	&env4SustainMenu,	    &env4DecayMenu,	    &env4AttackMenu,	nullptr,	                nullptr,	nullptr,	nullptr              },
-@@ -1951,10 +3274,39 @@ PLACE_SDRAM_DATA MenuItem* paramShortcutsForSoundsSecondLayer[][kDisplayHeight]
+@@ -1951,10 +3275,39 @@ PLACE_SDRAM_DATA MenuItem* paramShortcutsForSoundsSecondLayer[][kDisplayHeight]
      {nullptr,	        nullptr,	            nullptr,	        nullptr,	        nullptr,					nullptr,	nullptr,	nullptr              },
      {&lfo3RateMenu,	    &lfo3SyncMenu,	        &lfo3TypeMenu,	    nullptr,	        nullptr,	                nullptr,	nullptr,	nullptr              },
      {&lfo4RateMenu,	    &lfo4SyncMenu,	        &lfo4TypeMenu,	    nullptr,	        nullptr,	                nullptr,	nullptr,	nullptr              },
@@ -46483,7 +46620,7 @@ index 7bbd559f6..774e31232 100644
  PLACE_SDRAM_DATA MenuItem* paramShortcutsForAudioClips[kDisplayWidth][kDisplayHeight] = {
      {nullptr,                 &audioClipReverseMenu,   nullptr,                    &sample0PitchSpeedMenu,       nullptr,             &file0SelectorMenu,  &audioClipInterpolationMenu,&audioClipSampleMarkerEditorMenuEnd},
      {nullptr,                 &audioClipReverseMenu,   nullptr,                    &sample0PitchSpeedMenu,       nullptr,             &file0SelectorMenu,  &audioClipInterpolationMenu,&audioClipSampleMarkerEditorMenuEnd},
-@@ -2000,7 +3352,7 @@ PLACE_SDRAM_DATA MenuItem* paramShortcutsForKitGlobalFX[][kDisplayHeight] = {
+@@ -2000,7 +3353,7 @@ PLACE_SDRAM_DATA MenuItem* paramShortcutsForKitGlobalFX[][kDisplayHeight] = {
      {nullptr,                 nullptr,                 nullptr,                        nullptr,                        nullptr,                     nullptr,                nullptr,                  nullptr                            },
      {nullptr,                 nullptr,                 nullptr,                        nullptr,                        nullptr,                     nullptr,                nullptr,                  nullptr                            },
      {nullptr,                 nullptr,                 nullptr,                        nullptr,                        nullptr,                     nullptr,                nullptr,                  nullptr             				 },
@@ -46492,7 +46629,7 @@ index 7bbd559f6..774e31232 100644
      {nullptr,              	 nullptr,                 nullptr,                        nullptr,                        nullptr,                     &threshold,             nullptr,                  nullptr                            },
      {nullptr,                 nullptr,                 nullptr,                        nullptr,                        &globalLPFMorphMenu,         &lpfModeMenu,           &globalLPFResMenu,        &globalLPFFreqMenu                 },
      {nullptr,                 nullptr,                 nullptr,                        nullptr,                        &globalHPFMorphMenu,         &hpfModeMenu,           &globalHPFResMenu,        &globalHPFFreqMenu                 },
-@@ -2024,7 +3376,7 @@ PLACE_SDRAM_BSS deluge::vector<HorizontalMenu*> horizontalMenusChainForSound = {
+@@ -2024,7 +3377,7 @@ PLACE_SDRAM_BSS deluge::vector<HorizontalMenu*> horizontalMenusChainForSound = {
  PLACE_SDRAM_BSS deluge::vector<HorizontalMenu*> horizontalMenusChainForKit = {
  	&kitClipMasterMenu,
  	&globalFiltersMenuGroup, &globalEQMenu, &globalModFXMenu,
@@ -46502,7 +46639,7 @@ index 7bbd559f6..774e31232 100644
  	&arpMenuGroupKit, &randomizerMenu
  };
 diff --git a/src/deluge/gui/ui/menus.h b/src/deluge/gui/ui/menus.h
-index 09efdfd62..83c74aa7f 100644
+index 09efdfd62..035ad93e9 100644
 --- a/src/deluge/gui/ui/menus.h
 +++ b/src/deluge/gui/ui/menus.h
 @@ -4,6 +4,7 @@
@@ -46513,9 +46650,11 @@ index 09efdfd62..83c74aa7f 100644
  #include "gui/menu_item/note/fill.h"
  #include "gui/menu_item/note/iterance_divisor.h"
  #include "gui/menu_item/note/iterance_preset.h"
-@@ -25,19 +26,28 @@
+@@ -24,20 +25,30 @@
+ #include "gui/menu_item/randomizer/midi_cv/spread_velocity.h"
  #include "gui/menu_item/randomizer/randomizer_lock.h"
  #include "gui/menu_item/sample/end.h"
++#include "gui/menu_item/sample/slices.h"
  #include "gui/menu_item/sample/start.h"
 +#include "gui/menu_item/sample/start_offset.h"
  #include "gui/menu_item/sequence/direction.h"
@@ -46542,16 +46681,17 @@ index 09efdfd62..83c74aa7f 100644
  extern gui::menu_item::osc::Sync oscSyncMenu;
  extern gui::menu_item::osc::source::WaveIndex source0WaveIndexMenu;
  extern gui::menu_item::osc::source::WaveIndex source1WaveIndexMenu;
-@@ -46,6 +56,8 @@ extern gui::menu_item::sample::Start sample0StartMenu;
+@@ -46,6 +57,9 @@ extern gui::menu_item::sample::Start sample0StartMenu;
  extern gui::menu_item::sample::Start sample1StartMenu;
  extern gui::menu_item::sample::End sample0EndMenu;
  extern gui::menu_item::sample::End sample1EndMenu;
 +extern gui::menu_item::sample::StartOffset sample0StartOffsetMenu;
++extern gui::menu_item::sample::Slices sample0SlicesMenu;
 +extern gui::menu_item::sample::StartOffset sample1StartOffsetMenu;
  extern gui::menu_item::osc::AudioRecorder sample0RecorderMenu;
  extern gui::menu_item::osc::AudioRecorder sample1RecorderMenu;
  extern gui::menu_item::audio_clip::SampleMarkerEditor audioClipSampleMarkerEditorMenuStart;
-@@ -113,7 +125,58 @@ extern gui::menu_item::source::patched_param::ModulatorLevel modulator1Volume;
+@@ -113,7 +127,58 @@ extern gui::menu_item::source::patched_param::ModulatorLevel modulator1Volume;
  extern MenuItem* midiOrCVParamShortcuts[kDisplayHeight];
  extern MenuItem* gateDrumParamShortcuts[kDisplayHeight];
  extern MenuItem* paramShortcutsForSounds[kDisplayWidth][kDisplayHeight];
@@ -46783,8 +46923,48 @@ index c7f05939d..61dfc6092 100644
  };
  
  extern SavePatternUI savePatternUI;
+diff --git a/src/deluge/gui/ui/slicer.cpp b/src/deluge/gui/ui/slicer.cpp
+index 5599c3995..3fb925d16 100644
+--- a/src/deluge/gui/ui/slicer.cpp
++++ b/src/deluge/gui/ui/slicer.cpp
+@@ -105,6 +105,9 @@ void Slicer::redraw() {
+ 
+ bool Slicer::renderMainPads(uint32_t whichRows, RGB image[][kDisplayWidth + kSideBarWidth],
+                             uint8_t occupancyMask[][kDisplayWidth + kSideBarWidth], bool drawUndefinedArea) {
++	if (image == nullptr) {
++		return true;
++	}
+ 
+ 	if (slicerMode == SLICER_MODE_REGION) {
+ 		RGB myImage[kDisplayHeight][kDisplayWidth + kSideBarWidth];
+@@ -571,6 +574,12 @@ void Slicer::doSlice() {
+ 
+ 	AudioEngine::stopAnyPreviewing();
+ 
++	// Make osc 1 a SAMPLE osc before claiming the file, as SampleBrowser::claimCurrentFile() does
++	if (soundEditor.currentSource->oscType != OscType::SAMPLE) {
++		soundEditor.currentSound->killAllVoices();
++		soundEditor.currentSource->setOscType(OscType::SAMPLE);
++	}
++
+ 	Error error = sampleBrowser.claimAudioFileForInstrument();
+ 	if (error != Error::NONE) {
+ getOut:
+@@ -582,12 +591,6 @@ getOut:
+ 
+ 	// Do the first Drum
+ 
+-	// Ensure osc type is "sample"
+-	if (soundEditor.currentSource->oscType != OscType::SAMPLE) {
+-		soundEditor.currentSound->killAllVoices();
+-		soundEditor.currentSource->setOscType(OscType::SAMPLE);
+-	}
+-
+ 	char modelStackMemory[MODEL_STACK_MAX_SIZE];
+ 	{
+ 		ModelStackWithThreeMainThings* modelStack = soundEditor.getCurrentModelStack(modelStackMemory);
 diff --git a/src/deluge/gui/ui/sound_editor.cpp b/src/deluge/gui/ui/sound_editor.cpp
-index 1cd5b7410..a14db0d73 100644
+index 1cd5b7410..f9f77cffb 100644
 --- a/src/deluge/gui/ui/sound_editor.cpp
 +++ b/src/deluge/gui/ui/sound_editor.cpp
 @@ -2,7 +2,10 @@
@@ -46998,9 +47178,16 @@ index 1cd5b7410..a14db0d73 100644
  	for (auto x = 0; x < kDisplayWidth; ++x) {
  		for (auto y = 0; y < kDisplayHeight; ++y) {
  			if (items[x][y] == currentItem) {
-@@ -1149,14 +1264,20 @@ void SoundEditor::updatePadLightsFor(MenuItem* currentItem) {
+@@ -1148,15 +1263,27 @@ void SoundEditor::updatePadLightsFor(MenuItem* currentItem) {
+ 				goto stopThat;
  			}
  
++			// AUTOSLICE: SLICES is the second layer of osc 1's pulse width pad
++			if (currentItem == &sample0SlicesMenu) {
++				setupShortcutBlink(2, 3, 0, 0b00000011 /* yellow */);
++				goto stopThat;
++			}
++
  			// First, see if there's a shortcut for the actual MenuItem we're currently on
 +			if (int32_t x, y; tb303ShortcutFor(currentItem, &x, &y)) {
 +				setupShortcutBlink(x, y, 0);
@@ -47021,7 +47208,7 @@ index 1cd5b7410..a14db0d73 100644
  						if (x == 10 && y < 6 && editingReverbSidechain()) {
  							goto stopThat;
  						}
-@@ -1415,6 +1536,12 @@ void SoundEditor::markInstrumentAsEdited() {
+@@ -1415,6 +1542,12 @@ void SoundEditor::markInstrumentAsEdited() {
  	}
  }
  
@@ -47034,7 +47221,7 @@ index 1cd5b7410..a14db0d73 100644
  std::tuple<MenuItem*, bool> SoundEditor::get_basic_shortcut_action(int32_t x, int32_t y, bool doKitAffectEntire) {
  	MenuItem* item = nullptr;
  	bool do_sound_checks = false;
-@@ -1468,15 +1595,128 @@ std::tuple<MenuItem*, bool> SoundEditor::get_basic_shortcut_action(int32_t x, in
+@@ -1468,15 +1601,128 @@ std::tuple<MenuItem*, bool> SoundEditor::get_basic_shortcut_action(int32_t x, in
  		}
  	}
  	else if (not editingNothing()) {
@@ -47164,7 +47351,7 @@ index 1cd5b7410..a14db0d73 100644
  	// a bunch of other views call this, in which case we actually want to know if we *would* edit kit affect entire
  	// if we were to open a menu. There's a weird edge case in kits otherwise where trying to open a kit param that
  	// doesn't exist in the current selected drum row (like if a filter is off or different modfx) otherwise
-@@ -1614,10 +1854,17 @@ ActionResult SoundEditor::potentialShortcutPadAction(int32_t x, int32_t y, bool
+@@ -1614,10 +1860,17 @@ ActionResult SoundEditor::potentialShortcutPadAction(int32_t x, int32_t y, bool
  			        (x == 15 && y >= 1 && y <= 3))) {
  				//< randomizer shortcuts
  
@@ -47183,7 +47370,7 @@ index 1cd5b7410..a14db0d73 100644
  
  				// Replace the current shortcut with a second layer shortcut if the pad was pressed twice
  				secondLayerShortcutsToggled =
-@@ -1626,14 +1873,32 @@ ActionResult SoundEditor::potentialShortcutPadAction(int32_t x, int32_t y, bool
+@@ -1626,12 +1879,35 @@ ActionResult SoundEditor::potentialShortcutPadAction(int32_t x, int32_t y, bool
  				        ? !secondLayerShortcutsToggled
  				        : false;
  
@@ -47197,8 +47384,13 @@ index 1cd5b7410..a14db0d73 100644
  						item = secondLayerItem;
  					}
  				}
- 			}
- 		}
++				// AUTOSLICE: on a sample, osc 1's pulse width pad opens the start offset; pressed again, SLICES
++				if (secondLayerShortcutsToggled && item == paramShortcutsForSounds[2][3] && shortcutSound() != nullptr
++				    && shortcutSound()->sources[0].oscType == OscType::SAMPLE) {
++					item = &sample0SlicesMenu;
++				}
++			}
++		}
 +		// Kits, audio clips and song view: delay feedback / tone on the delay amount / rate pads pressed twice
 +		else if (item) {
 +			secondLayerShortcutsToggled =
@@ -47213,12 +47405,10 @@ index 1cd5b7410..a14db0d73 100644
 +				else if (isPitchSpeedMenu(item) && getCurrentClip()->type == ClipType::AUDIO && audioClipIsChop()) {
 +					item = chopLengthMenu;
 +				}
-+			}
-+		}
+ 			}
+ 		}
  
- 		if (item) {
- 			if (item == comingSoonMenu) {
-@@ -1658,7 +1923,11 @@ ActionResult SoundEditor::potentialShortcutPadAction(int32_t x, int32_t y, bool
+@@ -1658,7 +1934,11 @@ ActionResult SoundEditor::potentialShortcutPadAction(int32_t x, int32_t y, bool
  
  			// Special shortcut for Note Row Editor menu: [audition pad] + [sequence direction pad]
  			Clip* currentClip = getCurrentClip();
@@ -47231,7 +47421,7 @@ index 1cd5b7410..a14db0d73 100644
  			    && runtimeFeatureSettings.get(HorizontalMenus) == On
  			    && instrumentClipView.getNumNoteRowsAuditioning() == 1) {
  
-@@ -1675,6 +1944,18 @@ ActionResult SoundEditor::potentialShortcutPadAction(int32_t x, int32_t y, bool
+@@ -1675,6 +1955,18 @@ ActionResult SoundEditor::potentialShortcutPadAction(int32_t x, int32_t y, bool
  			if (!setupSuccess && item == &modulator0Volume && currentSource->oscType == OscType::DX7) {
  				item = &dxParam;
  				setupSuccess = setup(currentClip, item, thingIndex);
@@ -47250,7 +47440,7 @@ index 1cd5b7410..a14db0d73 100644
  			}
  
  			if (!setupSuccess) {
-@@ -1682,6 +1963,12 @@ ActionResult SoundEditor::potentialShortcutPadAction(int32_t x, int32_t y, bool
+@@ -1682,6 +1974,12 @@ ActionResult SoundEditor::potentialShortcutPadAction(int32_t x, int32_t y, bool
  			}
  
  			enterOrUpdateSoundEditor(on);
@@ -47263,7 +47453,7 @@ index 1cd5b7410..a14db0d73 100644
  		}
  	}
  
-@@ -1727,13 +2014,19 @@ ActionResult SoundEditor::padAction(int32_t x, int32_t y, int32_t on) {
+@@ -1727,13 +2025,19 @@ ActionResult SoundEditor::padAction(int32_t x, int32_t y, int32_t on) {
  		return ActionResult::REMIND_ME_OUTSIDE_CARD_ROUTINE;
  	}
  
@@ -47288,7 +47478,7 @@ index 1cd5b7410..a14db0d73 100644
  	}
  
  	if (rootUI == &keyboardScreen) {
-@@ -2094,7 +2387,10 @@ doMIDIOrCV:
+@@ -2094,7 +2398,10 @@ doMIDIOrCV:
  
  	// This isn't a very nice solution, but we have to set currentParamManager before calling
  	// checkPermissionToBeginSession(), because in a minority of cases, like "patch cable strength" / "modulation
@@ -47300,7 +47490,7 @@ index 1cd5b7410..a14db0d73 100644
  	currentParamManager = newParamManager;
  	// And we also have to set currentModControllable before focusing on the child item in a horizontal menu
  	currentModControllable = newModControllable;
-@@ -2112,6 +2408,10 @@ doMIDIOrCV:
+@@ -2112,6 +2419,10 @@ doMIDIOrCV:
  	    horizontal_menu_child->checkPermissionToBeginSession(newModControllable, sourceIndex, &newRange);
  
  	if (result == MenuPermission::NO) {
@@ -47311,7 +47501,7 @@ index 1cd5b7410..a14db0d73 100644
  		display->displayPopup(deluge::l10n::get(deluge::l10n::String::STRING_FOR_PARAMETER_NOT_APPLICABLE));
  		return false;
  	}
-@@ -2170,6 +2470,7 @@ doMIDIOrCV:
+@@ -2170,6 +2481,7 @@ doMIDIOrCV:
  	navigationDepth = 0;
  	shouldGoUpOneLevelOnBegin = false;
  	menuItemNavigationRecord[navigationDepth] = newItem;
@@ -49387,7 +49577,7 @@ index 663b5da50..8b06dfd4d 100644
  	                                          int32_t numParams);
  	void getLastSelectedNonGlobalParamArrayPosition(Clip* clip);
 diff --git a/src/deluge/gui/views/instrument_clip_view.cpp b/src/deluge/gui/views/instrument_clip_view.cpp
-index 75e1a7340..5c4ab8ffa 100644
+index 75e1a7340..6ce1b086a 100644
 --- a/src/deluge/gui/views/instrument_clip_view.cpp
 +++ b/src/deluge/gui/views/instrument_clip_view.cpp
 @@ -17,15 +17,22 @@
@@ -49447,7 +49637,15 @@ index 75e1a7340..5c4ab8ffa 100644
  #include "modulation/params/param_manager.h"
  #include "modulation/params/param_node.h"
  #include "modulation/params/param_set.h"
-@@ -98,8 +111,11 @@
+@@ -82,6 +95,7 @@
+ #include "playback/playback_handler.h"
+ #include "processing/engines/audio_engine.h"
+ #include "processing/engines/cv_engine.h"
++#include "processing/sample_slices.h"
+ #include "processing/sound/sound_drum.h"
+ #include "processing/sound/sound_instrument.h"
+ #include "processing/stem_export/stem_export.h"
+@@ -98,8 +112,11 @@
  #include <string.h>
  #include <vector>
  
@@ -49460,7 +49658,7 @@ index 75e1a7340..5c4ab8ffa 100644
  using namespace deluge::gui;
  
  PLACE_SDRAM_DATA InstrumentClipView instrumentClipView{};
-@@ -137,6 +153,9 @@ bool InstrumentClipView::opened() {
+@@ -137,6 +154,9 @@ bool InstrumentClipView::opened() {
  void InstrumentClipView::openedInBackground() {
  	bool rendering_to_store = (currentUIMode == UI_MODE_ANIMATION_FADE);
  
@@ -49470,7 +49668,7 @@ index 75e1a7340..5c4ab8ffa 100644
  	recalculateColours();
  
  	AudioEngine::routineWithClusterLoading();
-@@ -173,7 +192,13 @@ void InstrumentClipView::displayOrLanguageChanged() {
+@@ -173,7 +193,13 @@ void InstrumentClipView::displayOrLanguageChanged() {
  }
  
  void InstrumentClipView::setLedStates() {
@@ -49485,7 +49683,7 @@ index 75e1a7340..5c4ab8ffa 100644
  	InstrumentClipMinder::setLedStates();
  }
  
-@@ -242,6 +267,11 @@ ActionResult InstrumentClipView::commandEnterScaleMode() {
+@@ -242,6 +268,11 @@ ActionResult InstrumentClipView::commandEnterScaleMode() {
  }
  
  ActionResult InstrumentClipView::commandExitScaleMode() {
@@ -49497,7 +49695,7 @@ index 75e1a7340..5c4ab8ffa 100644
  	exitScaleMode();
  	return ActionResult::DEALT_WITH;
  }
-@@ -251,6 +281,12 @@ ActionResult InstrumentClipView::buttonAction(deluge::hid::Button b, bool on, bo
+@@ -251,6 +282,12 @@ ActionResult InstrumentClipView::buttonAction(deluge::hid::Button b, bool on, bo
  
  	maybeStartShortcutOverview(b, on);
  
@@ -49510,7 +49708,7 @@ index 75e1a7340..5c4ab8ffa 100644
  	// Scale mode button
  	if (b == SCALE_MODE && currentUIMode != UI_MODE_HOLDING_LOAD_BUTTON) {
  		return handleScaleButtonAction(on, inCardRoutine);
-@@ -313,6 +349,13 @@ ActionResult InstrumentClipView::buttonAction(deluge::hid::Button b, bool on, bo
+@@ -313,6 +350,13 @@ ActionResult InstrumentClipView::buttonAction(deluge::hid::Button b, bool on, bo
  	// Keyboard button
  	else if (b == KEYBOARD) {
  		if (on && currentUIMode == UI_MODE_NONE) {
@@ -49524,7 +49722,7 @@ index 75e1a7340..5c4ab8ffa 100644
  			if (inCardRoutine) {
  				return ActionResult::REMIND_ME_OUTSIDE_CARD_ROUTINE;
  			}
-@@ -543,16 +586,14 @@ ActionResult InstrumentClipView::buttonAction(deluge::hid::Button b, bool on, bo
+@@ -543,16 +587,14 @@ ActionResult InstrumentClipView::buttonAction(deluge::hid::Button b, bool on, bo
  			}
  
  			if (currentUIMode == UI_MODE_NONE) {
@@ -49549,7 +49747,7 @@ index 75e1a7340..5c4ab8ffa 100644
  				}
  			}
  			else if (currentUIMode == UI_MODE_ADDING_DRUM_NOTEROW || currentUIMode == UI_MODE_AUDITIONING) {
-@@ -575,6 +616,23 @@ ActionResult InstrumentClipView::buttonAction(deluge::hid::Button b, bool on, bo
+@@ -575,6 +617,23 @@ ActionResult InstrumentClipView::buttonAction(deluge::hid::Button b, bool on, bo
  			}
  		}
  	}
@@ -49573,7 +49771,7 @@ index 75e1a7340..5c4ab8ffa 100644
  	else if (b == SAVE && currentUIMode == UI_MODE_AUDITIONING) {
  		NoteRow* noteRow = getCurrentInstrumentClip()->getNoteRowOnScreen(lastAuditionedYDisplay, currentSong, nullptr);
  		if (noteRow->drum->type == DrumType::SOUND) {
-@@ -615,6 +673,14 @@ ActionResult InstrumentClipView::buttonAction(deluge::hid::Button b, bool on, bo
+@@ -615,6 +674,14 @@ ActionResult InstrumentClipView::buttonAction(deluge::hid::Button b, bool on, bo
  						continue;
  					}
  
@@ -49588,7 +49786,7 @@ index 75e1a7340..5c4ab8ffa 100644
  					if (clip->isActiveOnOutput()) {
  						NoteRow* noteRow = clip->noteRows.getElement(noteRowIndex);
  						if (noteRow->drum) {
-@@ -688,7 +754,9 @@ ActionResult InstrumentClipView::buttonAction(deluge::hid::Button b, bool on, bo
+@@ -688,7 +755,9 @@ ActionResult InstrumentClipView::buttonAction(deluge::hid::Button b, bool on, bo
  				int32_t i;
  				for (i = clip->noteRows.getNumElements() - 1; i >= 0; i--) {
  					NoteRow* noteRow = clip->noteRows.getElement(i);
@@ -49599,7 +49797,7 @@ index 75e1a7340..5c4ab8ffa 100644
  						// If the row has not notes and is not the last one
  						clip->deleteNoteRow(modelStack, i);
  					}
-@@ -759,8 +827,19 @@ ActionResult InstrumentClipView::buttonAction(deluge::hid::Button b, bool on, bo
+@@ -759,8 +828,19 @@ ActionResult InstrumentClipView::buttonAction(deluge::hid::Button b, bool on, bo
  
  		// Otherwise...
  		else {
@@ -49619,7 +49817,7 @@ index 75e1a7340..5c4ab8ffa 100644
  					nudgeNotes(0);
  				}
  				else {
-@@ -784,12 +863,19 @@ doCancelPopup:
+@@ -784,12 +864,19 @@ doCancelPopup:
  		// If holding notes down...
  		if (isUIModeActiveExclusively(UI_MODE_NOTES_PRESSED)) {
  			if (on) {
@@ -49639,7 +49837,7 @@ index 75e1a7340..5c4ab8ffa 100644
  				goto doCancelPopup;
  			}
  		}
-@@ -838,6 +924,14 @@ doCancelPopup:
+@@ -838,6 +925,14 @@ doCancelPopup:
  
  	else if (b == SELECT_ENC) {
  		if (on) {
@@ -49654,7 +49852,7 @@ index 75e1a7340..5c4ab8ffa 100644
  			if (currentUIMode == UI_MODE_NOTES_PRESSED) {
  				if (enterNoteEditor()) {
  					return ActionResult::DEALT_WITH;
-@@ -925,9 +1019,7 @@ ActionResult InstrumentClipView::handleScaleButtonAction(bool on, bool inCardRou
+@@ -925,9 +1020,7 @@ ActionResult InstrumentClipView::handleScaleButtonAction(bool on, bool inCardRou
  	}
  	else {
  		// Button release
@@ -49665,7 +49863,7 @@ index 75e1a7340..5c4ab8ffa 100644
  		if (toggleScaleModeOnButtonRelease && isShortPress(scaleButtonPressTime)) {
  			toggleScaleModeOnButtonRelease = false;
  			if (inScaleMode) {
-@@ -955,6 +1047,31 @@ bool InstrumentClipView::handleInstrumentChange(OutputType outputType) {
+@@ -955,6 +1048,31 @@ bool InstrumentClipView::handleInstrumentChange(OutputType outputType) {
  		            == RuntimeFeatureStateToggle::On);
  	}
  
@@ -49697,7 +49895,7 @@ index 75e1a7340..5c4ab8ffa 100644
  	if (!isMIDIorCV && (is_fm || Buttons::isShiftButtonPressed())) {
  		return createNewInstrument(outputType, is_fm);
  	}
-@@ -1059,15 +1176,13 @@ ramError:
+@@ -1059,15 +1177,13 @@ ramError:
  
  void InstrumentClipView::modEncoderButtonAction(uint8_t whichModEncoder, bool on) {
  
@@ -49720,7 +49918,7 @@ index 75e1a7340..5c4ab8ffa 100644
  		}
  	}
  	else {
-@@ -1114,7 +1229,7 @@ void InstrumentClipView::copyAutomation(int32_t whichModEncoder, int32_t navSysI
+@@ -1114,7 +1230,7 @@ void InstrumentClipView::copyAutomation(int32_t whichModEncoder, int32_t navSysI
  	display->displayPopup(deluge::l10n::get(deluge::l10n::String::STRING_FOR_NO_AUTOMATION_TO_COPY));
  }
  
@@ -49729,7 +49927,7 @@ index 75e1a7340..5c4ab8ffa 100644
  
  	bool copyToFile = false;
  	if (writer) {
-@@ -1125,8 +1240,8 @@ void InstrumentClipView::copyNotes(Serializer* writer, bool selectedDrumOnly) {
+@@ -1125,8 +1241,8 @@ void InstrumentClipView::copyNotes(Serializer* writer, bool selectedDrumOnly) {
  	// Clear out previously copied stuff
  	deleteCopiedNoteRows();
  
@@ -49740,7 +49938,7 @@ index 75e1a7340..5c4ab8ffa 100644
  
  	copiedScreenWidth = endPos - startPos;
  	if (copiedScreenWidth == 0) {
-@@ -1297,8 +1412,8 @@ ramError:
+@@ -1297,8 +1413,8 @@ ramError:
  	}
  }
  
@@ -49751,7 +49949,7 @@ index 75e1a7340..5c4ab8ffa 100644
  }
  
  void InstrumentClipView::deleteCopiedNoteRows() {
-@@ -1711,11 +1826,107 @@ getOut: {}
+@@ -1711,11 +1827,107 @@ getOut: {}
  	}
  
  	// Pasting notes to the View
@@ -49860,7 +50058,7 @@ index 75e1a7340..5c4ab8ffa 100644
  void InstrumentClipView::doubleClipLengthAction() {
  
  	// If too big...
-@@ -1777,6 +1988,475 @@ bool InstrumentClipView::createNewInstrument(OutputType newOutputType, bool is_d
+@@ -1777,6 +1989,475 @@ bool InstrumentClipView::createNewInstrument(OutputType newOutputType, bool is_d
  	return false;
  }
  
@@ -50336,7 +50534,7 @@ index 75e1a7340..5c4ab8ffa 100644
  bool InstrumentClipView::changeOutputType(OutputType newOutputType) {
  
  	if (getCurrentOutputType() == newOutputType) {
-@@ -1784,6 +2464,11 @@ bool InstrumentClipView::changeOutputType(OutputType newOutputType) {
+@@ -1784,6 +2465,11 @@ bool InstrumentClipView::changeOutputType(OutputType newOutputType) {
  	}
  
  	if (InstrumentClipMinder::changeOutputType(newOutputType)) {
@@ -50348,7 +50546,7 @@ index 75e1a7340..5c4ab8ffa 100644
  		recalculateColours();
  		uiNeedsRendering(getRootUI());
  		return true;
-@@ -1796,6 +2481,21 @@ void InstrumentClipView::selectEncoderAction(int8_t offset) {
+@@ -1796,6 +2482,21 @@ void InstrumentClipView::selectEncoderAction(int8_t offset) {
  
  	exitedShortcutOverview = true;
  	uiNeedsRendering(this);
@@ -50370,7 +50568,7 @@ index 75e1a7340..5c4ab8ffa 100644
  	// User may be trying to edit noteCode...
  	if (currentUIMode == UI_MODE_AUDITIONING) {
  		if (Buttons::isButtonPressed(deluge::hid::button::SELECT_ENC)) {
-@@ -1883,6 +2583,9 @@ const uint32_t auditionPadActionUIModes[] = {UI_MODE_AUDITIONING,
+@@ -1883,6 +2584,9 @@ const uint32_t auditionPadActionUIModes[] = {UI_MODE_AUDITIONING,
                                               UI_MODE_HOLDING_LOAD_BUTTON,
                                               0};
  
@@ -50380,7 +50578,7 @@ index 75e1a7340..5c4ab8ffa 100644
  ActionResult InstrumentClipView::padAction(int32_t x, int32_t y, int32_t velocity) {
  
  	// Drum Randomizer
-@@ -1900,6 +2603,22 @@ ActionResult InstrumentClipView::padAction(int32_t x, int32_t y, int32_t velocit
+@@ -1900,6 +2604,22 @@ ActionResult InstrumentClipView::padAction(int32_t x, int32_t y, int32_t velocit
  		}
  	}
  
@@ -50403,7 +50601,7 @@ index 75e1a7340..5c4ab8ffa 100644
  	// Edit pad action...
  	if (x < kDisplayWidth) {
  		if (sdRoutineLock) {
-@@ -2132,19 +2851,24 @@ ActionResult InstrumentClipView::potentiallyRandomizeDrumSample(Kit* kit, Drum*
+@@ -2132,19 +2852,24 @@ ActionResult InstrumentClipView::potentiallyRandomizeDrumSample(Kit* kit, Drum*
  	if (path == &nothing) {
  		return ActionResult::NOT_DEALT_WITH;
  	}
@@ -50433,7 +50631,7 @@ index 75e1a7340..5c4ab8ffa 100644
  
  	// Select random audio file from directory
  	int32_t fileCount = 0;
-@@ -2164,10 +2888,7 @@ ActionResult InstrumentClipView::potentiallyRandomizeDrumSample(Kit* kit, Drum*
+@@ -2164,10 +2889,7 @@ ActionResult InstrumentClipView::potentiallyRandomizeDrumSample(Kit* kit, Drum*
  		soundDrum->killAllVoices();
  
  		afh->setAudioFile(nullptr);
@@ -50445,7 +50643,7 @@ index 75e1a7340..5c4ab8ffa 100644
  		afh->filePath.concatenate("/");
  		afh->filePath.concatenate(chosenFilename);
  		afh->loadFile(false, true, true, 1, nullptr, false);
-@@ -2179,7 +2900,6 @@ ActionResult InstrumentClipView::potentiallyRandomizeDrumSample(Kit* kit, Drum*
+@@ -2179,7 +2901,6 @@ ActionResult InstrumentClipView::potentiallyRandomizeDrumSample(Kit* kit, Drum*
  		}
  		soundDrum->drumName = chosenFilename;
  		kit->beenEdited();
@@ -50453,7 +50651,7 @@ index 75e1a7340..5c4ab8ffa 100644
  
  		// we've randomized a drum sample
  		return ActionResult::ACTIONED_AND_CAUSED_CHANGE;
-@@ -2607,9 +3327,21 @@ void InstrumentClipView::editPadAction(bool state, uint8_t yDisplay, uint8_t xDi
+@@ -2607,9 +3328,21 @@ void InstrumentClipView::editPadAction(bool state, uint8_t yDisplay, uint8_t xDi
  					numEditPadPressesPerNoteRowOnScreen[yDisplay]++;
  					enterUIMode(UI_MODE_NOTES_PRESSED);
  
@@ -50475,7 +50673,7 @@ index 75e1a7340..5c4ab8ffa 100644
  						// If we're cross-screen-editing, create other corresponding notes too
  						if (clip->wrapEditing) {
  							Error error = noteRow->addCorrespondingNotes(
-@@ -2631,10 +3363,10 @@ void InstrumentClipView::editPadAction(bool state, uint8_t yDisplay, uint8_t xDi
+@@ -2631,10 +3364,10 @@ void InstrumentClipView::editPadAction(bool state, uint8_t yDisplay, uint8_t xDi
  
  					// Can only set the mod region after setting the selected drum! Otherwise the params' currentValues
  					// don't end up right
@@ -50490,7 +50688,7 @@ index 75e1a7340..5c4ab8ffa 100644
  
  					// Now that we're holding a note down, get set up for if the user wants to edit its MPE values.
  					for (int32_t t = 0; t < MPE_RECORD_LENGTH_FOR_NOTE_EDITING; t++) {
-@@ -2700,8 +3432,27 @@ void InstrumentClipView::editPadAction(bool state, uint8_t yDisplay, uint8_t xDi
+@@ -2700,8 +3433,27 @@ void InstrumentClipView::editPadAction(bool state, uint8_t yDisplay, uint8_t xDi
  
  				int32_t wrapEditLevel = clip->getWrapEditLevel();
  
@@ -50520,7 +50718,7 @@ index 75e1a7340..5c4ab8ffa 100644
  
  				noteRow->clearMPEUpUntilNextNote(modelStackWithNoteRow, squareStart, wrapEditLevel, true);
  
-@@ -2712,7 +3463,7 @@ void InstrumentClipView::editPadAction(bool state, uint8_t yDisplay, uint8_t xDi
+@@ -2712,7 +3464,7 @@ void InstrumentClipView::editPadAction(bool state, uint8_t yDisplay, uint8_t xDi
  
  			// Or if not deleting...
  			else {
@@ -50529,7 +50727,7 @@ index 75e1a7340..5c4ab8ffa 100644
  					instrument->defaultVelocity = velocity;
  				}
  			}
-@@ -2775,6 +3526,10 @@ void InstrumentClipView::endAllEditPadPresses() {
+@@ -2775,6 +3527,10 @@ void InstrumentClipView::endAllEditPadPresses() {
  
  void InstrumentClipView::checkIfAllEditPadPressesEnded(bool mayRenderSidebar) {
  	if (numEditPadPresses == 0) {
@@ -50540,7 +50738,7 @@ index 75e1a7340..5c4ab8ffa 100644
  		view.setModRegion();
  		exitUIMode(UI_MODE_NOTES_PRESSED);
  		actionLogger.closeAction(ActionType::NOTE_EDIT);
-@@ -2899,7 +3654,7 @@ void InstrumentClipView::adjustVelocity(int32_t velocityChange, bool display_val
+@@ -2899,7 +3655,7 @@ void InstrumentClipView::adjustVelocity(int32_t velocityChange, bool display_val
  	}
  
  	// update instrument default velocity value
@@ -50549,7 +50747,7 @@ index 75e1a7340..5c4ab8ffa 100644
  		getCurrentInstrument()->defaultVelocity = velocityValue;
  	}
  
-@@ -3704,6 +4459,10 @@ ModelStackWithNoteRow* InstrumentClipView::get_note_edit_row(ModelStackWithTimel
+@@ -3704,6 +4460,10 @@ ModelStackWithNoteRow* InstrumentClipView::get_note_edit_row(ModelStackWithTimel
  }
  
  bool InstrumentClipView::enterNoteEditor() {
@@ -50560,7 +50758,7 @@ index 75e1a7340..5c4ab8ffa 100644
  	// check if you're holding one or more notes and we have a valid left-most note pressed
  	if (numEditPadPresses > 0 && getLeftMostNotePressed()) {
  		dontDeleteNotesOnDepress();
-@@ -3872,6 +4631,10 @@ ActionResult InstrumentClipView::handleNoteEditorButtonAction(deluge::hid::Butto
+@@ -3872,6 +4632,10 @@ ActionResult InstrumentClipView::handleNoteEditorButtonAction(deluge::hid::Butto
  
  // if you've selected a single note row and pressed the select encoder, you can enter the note row editor menu
  bool InstrumentClipView::enterNoteRowEditor() {
@@ -50571,10 +50769,37 @@ index 75e1a7340..5c4ab8ffa 100644
  	if (getNumNoteRowsAuditioning() == 1) {
  		InstrumentClip* clip = getCurrentInstrumentClip();
  
-@@ -4957,6 +5720,25 @@ void InstrumentClipView::sendAuditionNote(bool on, uint8_t yDisplay, uint8_t vel
- 	else {
- 		int32_t yNote = getCurrentInstrumentClip()->getYNoteFromYDisplay(yDisplay, currentSong);
- 
+@@ -4946,7 +5710,21 @@ void InstrumentClipView::sendAuditionNote(bool on, uint8_t yDisplay, uint8_t vel
+ 					    && !modelStackWithNoteRow->getNoteRow()->paramManager.containsAnyMainParamCollections()) {
+ 						FREEZE_WITH_ERROR("E325"); // Trying to catch an E313 that Vinz got
+ 					}
++					// AUTOSLICE: a held step sounds the slice it's locked to, not the playhead's
++					bool slicePicked = false;
++					if (drum->type == DrumType::SOUND && deluge::slices::auditionSound == nullptr) {
++						int32_t slice = heldStepSlice(modelStackWithNoteRow, static_cast<SoundDrum*>(drum), yDisplay);
++						if (slice >= 0) {
++							deluge::slices::auditionSound = static_cast<SoundDrum*>(drum);
++							deluge::slices::auditionSlice = slice;
++							slicePicked = true;
++						}
++					}
+ 					((Kit*)instrument)->beginAuditioningforDrum(modelStackWithNoteRow, drum, velocity, zeroMPEValues);
++					if (slicePicked) {
++						deluge::slices::auditionSound = nullptr;
++						deluge::slices::auditionSlice = -1;
++					}
+ 				}
+ 				else {
+ 					((Kit*)instrument)->endAuditioningForDrum(modelStackWithNoteRow, drum);
+@@ -4954,17 +5732,98 @@ void InstrumentClipView::sendAuditionNote(bool on, uint8_t yDisplay, uint8_t vel
+ 			}
+ 		}
+ 	}
+-	else {
+-		int32_t yNote = getCurrentInstrumentClip()->getYNoteFromYDisplay(yDisplay, currentSong);
++	else {
++		int32_t yNote = getCurrentInstrumentClip()->getYNoteFromYDisplay(yDisplay, currentSong);
++
 +		// Mono: a held note sounds in its own octave, and a CUSTOM row at its voltage
 +		InstrumentClip* clip = getCurrentInstrumentClip();
 +		if (clip->isMono() && yDisplay < kDisplayHeight) {
@@ -50594,10 +50819,86 @@ index 75e1a7340..5c4ab8ffa 100644
 +			}
 +		}
 +
- 		if (on) {
- 			((MelodicInstrument*)instrument)
- 			    ->beginAuditioningForNote(modelStack, yNote, velocity, zeroMPEValues, MIDI_CHANNEL_NONE,
-@@ -5198,6 +5980,12 @@ void InstrumentClipView::setSelectedDrum(Drum* drum, bool shouldRedrawStuff, Kit
++		if (on) {
++			((MelodicInstrument*)instrument)
++			    ->beginAuditioningForNote(modelStack, yNote, velocity, zeroMPEValues, MIDI_CHANNEL_NONE,
++			                              sampleSyncLength);
++		}
++		else {
++			((MelodicInstrument*)instrument)->endAuditioningForNote(modelStack, yNote);
++		}
++	}
++}
++
++// AUTOSLICE: the slice a held step on this kit row is locked to, or -1 if no step is held or the row isn't sliced
++int32_t InstrumentClipView::heldStepSlice(ModelStackWithNoteRow* modelStackWithNoteRow, SoundDrum* sound,
++                                          uint8_t yDisplay) {
++	const Source& source = sound->sources[0];
++	if (source.oscType != OscType::SAMPLE || !source.isSliced() || numEditPadPressesPerNoteRowOnScreen[yDisplay] == 0) {
++		return -1;
++	}
++	for (const auto& press : editPadPresses) {
++		if (!press.isActive || press.yDisplay != yDisplay) {
++			continue;
++		}
++		ModelStackWithAutoParam* modelStackWithParam =
++		    modelStackWithNoteRow->addOtherTwoThingsAutomaticallyGivenNoteRow()->getPatchedAutoParamFromId(
++		        deluge::modulation::params::LOCAL_OSC_A_START_OFFSET);
++		if (modelStackWithParam == nullptr || modelStackWithParam->autoParam == nullptr) {
++			return -1;
++		}
++		int32_t value = modelStackWithParam->autoParam->getValueAtPos(press.intendedPos, modelStackWithParam);
++		return deluge::slices::sliceFromPreset(value, source.sliceCount);
++	}
++	return -1;
++}
+ 
+-		if (on) {
+-			((MelodicInstrument*)instrument)
+-			    ->beginAuditioningForNote(modelStack, yNote, velocity, zeroMPEValues, MIDI_CHANNEL_NONE,
+-			                              sampleSyncLength);
++// AUTOSLICE: Custom 2 turned while a step or audition pad on a sliced row is held: sound the new slice now, while
++// stopped or playing. The note stays on until the pad is let go (reassessAuditionStatus() then ends it).
++void InstrumentClipView::retriggerSliceAudition(const Sound* sound, int32_t slice) {
++	if (getCurrentOutputType() != OutputType::KIT) {
++		return;
++	}
++	InstrumentClip* clip = getCurrentInstrumentClip();
++	for (int32_t yDisplay = 0; yDisplay < kDisplayHeight; yDisplay++) {
++		uint8_t velocity = 255;
++		if (auditionPadIsPressed[yDisplay] && !auditioningSilently) {
++			velocity = getCurrentInstrument()->defaultVelocity;
+ 		}
+-		else {
+-			((MelodicInstrument*)instrument)->endAuditioningForNote(modelStack, yNote);
++		else if (numEditPadPressesPerNoteRowOnScreen[yDisplay] > 0) {
++			for (const auto& press : editPadPresses) {
++				if (press.isActive && press.yDisplay == yDisplay) {
++					velocity = press.intendedVelocity;
++					break;
++				}
++			}
++		}
++		if (velocity == 255) {
++			continue;
++		}
++		NoteRow* noteRow = clip->getNoteRowOnScreen(yDisplay, currentSong);
++		if (noteRow == nullptr || noteRow->drum != static_cast<const Drum*>(static_cast<const SoundDrum*>(sound))) {
++			continue;
++		}
++		if (lastAuditionedVelocityOnScreen[yDisplay] != 255) {
++			sendAuditionNote(false, yDisplay, 127, 0);
+ 		}
++		deluge::slices::auditionSound = sound;
++		deluge::slices::auditionSlice = slice;
++		sendAuditionNote(true, yDisplay, velocity, 0);
++		deluge::slices::auditionSound = nullptr;
++		deluge::slices::auditionSlice = -1;
++		lastAuditionedVelocityOnScreen[yDisplay] = velocity;
+ 	}
+ }
+ 
+@@ -5198,6 +6057,12 @@ void InstrumentClipView::setSelectedDrum(Drum* drum, bool shouldRedrawStuff, Kit
  		}
  	}
  
@@ -50610,7 +50911,7 @@ index 75e1a7340..5c4ab8ffa 100644
  	if (shouldRedrawStuff) {
  		// make sure the clip we're displaying actually belongs to this kit
  		// if you selected a clip and then sent a midi note to a kit that is part of a different clip, well
-@@ -5420,6 +6208,11 @@ Drum* InstrumentClipView::getAuditionedDrum(int32_t velocity, int32_t yDisplay,
+@@ -5420,6 +6285,11 @@ Drum* InstrumentClipView::getAuditionedDrum(int32_t velocity, int32_t yDisplay,
  						AudioEngine::mustUpdateReverbParamsBeforeNextRender = true;
  					}
  				}
@@ -50622,7 +50923,7 @@ index 75e1a7340..5c4ab8ffa 100644
  				if (display->haveOLED()) {
  					deluge::hid::display::OLED::removePopup();
  				}
-@@ -5642,7 +6435,7 @@ void InstrumentClipView::potentiallyRefreshNoteRowMenu() {
+@@ -5642,7 +6512,7 @@ void InstrumentClipView::potentiallyRefreshNoteRowMenu() {
  // sub-function of AuditionPadAction
  // pad is released, end previous audition pad press
  void InstrumentClipView::finishAuditioningRow(int32_t yDisplay, ModelStackWithNoteRow* modelStack,
@@ -50631,7 +50932,7 @@ index 75e1a7340..5c4ab8ffa 100644
  	if (auditionPadIsPressed[yDisplay]) {
  		bool auditionNoteWasSounding = lastAuditionedVelocityOnScreen[yDisplay] != 255;
  		auditionPadIsPressed[yDisplay] = 0;
-@@ -5657,8 +6450,8 @@ void InstrumentClipView::finishAuditioningRow(int32_t yDisplay, ModelStackWithNo
+@@ -5657,8 +6527,8 @@ void InstrumentClipView::finishAuditioningRow(int32_t yDisplay, ModelStackWithNo
  			sendAuditionNote(false, yDisplay, 64, 0);
  		}
  	}
@@ -50642,7 +50943,7 @@ index 75e1a7340..5c4ab8ffa 100644
  	actionLogger.closeAction(ActionType::EUCLIDEAN_NUM_EVENTS_EDIT);
  	actionLogger.closeAction(ActionType::NOTEROW_ROTATE);
  }
-@@ -6312,6 +7105,11 @@ drawNormally:
+@@ -6312,6 +7182,11 @@ drawNormally:
  			}
  
  			NoteRow* noteRow = getCurrentInstrumentClip()->getNoteRowOnScreen(yDisplay, currentSong);
@@ -50654,7 +50955,7 @@ index 75e1a7340..5c4ab8ffa 100644
  			if (noteRow != nullptr && noteRow->drum != nullptr && noteRow->drum == getCurrentKit()->selectedDrum) {
  
  				int32_t totalColour =
-@@ -6415,13 +7213,17 @@ ActionResult InstrumentClipView::verticalEncoderAction(int32_t offset, bool inCa
+@@ -6415,13 +7290,17 @@ ActionResult InstrumentClipView::verticalEncoderAction(int32_t offset, bool inCa
  	// If encoder button pressed
  	else if (Buttons::isButtonPressed(deluge::hid::button::Y_ENC)) {
  		// User may be trying to move a noteCode...
@@ -50673,7 +50974,7 @@ index 75e1a7340..5c4ab8ffa 100644
  			editNoteRepeat(offset);
  		}
  
-@@ -6437,6 +7239,13 @@ ActionResult InstrumentClipView::verticalEncoderAction(int32_t offset, bool inCa
+@@ -6437,6 +7316,13 @@ ActionResult InstrumentClipView::verticalEncoderAction(int32_t offset, bool inCa
  		commandShiftColour(offset);
  	}
  
@@ -50687,7 +50988,7 @@ index 75e1a7340..5c4ab8ffa 100644
  	// If neither button is pressed, we'll do vertical scrolling
  	else {
  		if (isUIModeWithinRange(verticalScrollUIModes)) {
-@@ -6462,6 +7271,15 @@ ActionResult InstrumentClipView::commandTransposeKey(int32_t offset, bool inCard
+@@ -6462,6 +7348,15 @@ ActionResult InstrumentClipView::commandTransposeKey(int32_t offset, bool inCard
  	InstrumentClip* clip = getCurrentInstrumentClip();
  	auto nudgeType = Buttons::isShiftButtonPressed() ? VerticalNudgeType::ROW : VerticalNudgeType::OCTAVE;
  	if (!clip->nudgeNotesVertically(offset, nudgeType, modelStack)) {
@@ -50703,7 +51004,7 @@ index 75e1a7340..5c4ab8ffa 100644
  		// Out of range, so nothing changed - leave the undo history alone.
  		return ActionResult::DEALT_WITH;
  	}
-@@ -6720,6 +7538,11 @@ shiftAllColour:
+@@ -6720,6 +7615,11 @@ shiftAllColour:
  static const uint32_t noteNudgeUIModes[] = {UI_MODE_NOTES_PRESSED, UI_MODE_HOLDING_HORIZONTAL_ENCODER_BUTTON, 0};
  
  ActionResult InstrumentClipView::horizontalEncoderAction(int32_t offset) {
@@ -50715,7 +51016,7 @@ index 75e1a7340..5c4ab8ffa 100644
  	exitedShortcutOverview = true;
  	uiNeedsRendering(this);
  	if (sdRoutineLock) {
-@@ -6728,6 +7551,7 @@ ActionResult InstrumentClipView::horizontalEncoderAction(int32_t offset) {
+@@ -6728,6 +7628,7 @@ ActionResult InstrumentClipView::horizontalEncoderAction(int32_t offset) {
  
  	// If holding down notes
  	if (isUIModeActive(UI_MODE_NOTES_PRESSED)) {
@@ -50723,7 +51024,7 @@ index 75e1a7340..5c4ab8ffa 100644
  
  		if (!Buttons::isShiftButtonPressed()) {
  
-@@ -6849,8 +7673,8 @@ void InstrumentClipView::commandStartQuantize(int8_t offset, NudgeMode mode) {
+@@ -6849,8 +7750,8 @@ void InstrumentClipView::commandStartQuantize(int8_t offset, NudgeMode mode) {
  
  ActionResult InstrumentClipView::commandStopQuantize(int32_t y) {
  	ActionResult res;
@@ -50734,7 +51035,7 @@ index 75e1a7340..5c4ab8ffa 100644
  		InstrumentClip* clip = getCurrentInstrumentClip();
  		Output* output = clip->output;
  		OutputType outputType = output->type;
-@@ -7383,7 +8207,7 @@ abandonModRegion:
+@@ -7383,7 +8284,7 @@ abandonModRegion:
  		// view.setModRegion(newPos, max((uint32_t)distanceToNextNote + lastNote->pos - firstNote->pos,
  		// squareWidth));
  		// // This is what happens with initial press, kinda different...
@@ -50743,7 +51044,7 @@ index 75e1a7340..5c4ab8ffa 100644
  	}
  
  	uiNeedsRendering(this, 0xFFFFFFFF, 0);
-@@ -7408,13 +8232,20 @@ void InstrumentClipView::graphicsRoutine() {
+@@ -7408,13 +8309,20 @@ void InstrumentClipView::graphicsRoutine() {
  		return;
  	}
  
@@ -50765,7 +51066,7 @@ index 75e1a7340..5c4ab8ffa 100644
  	                           || currentUIMode == UI_MODE_EXPLODE_ANIMATION
  	                           || currentUIMode == UI_MODE_IMPLODE_ANIMATION || playbackHandler.ticksLeftInCountIn);
  
-@@ -7587,6 +8418,21 @@ void InstrumentClipView::notifyPlaybackBegun() {
+@@ -7587,6 +8495,21 @@ void InstrumentClipView::notifyPlaybackBegun() {
  bool InstrumentClipView::renderMainPads(uint32_t whichRows, RGB image[][kDisplayWidth + kSideBarWidth],
                                          uint8_t occupancyMask[][kDisplayWidth + kSideBarWidth],
                                          bool drawUndefinedArea) {
@@ -50787,7 +51088,7 @@ index 75e1a7340..5c4ab8ffa 100644
  	if (!image) {
  		return true;
  	}
-@@ -7596,14 +8442,23 @@ bool InstrumentClipView::renderMainPads(uint32_t whichRows, RGB image[][kDisplay
+@@ -7596,14 +8519,23 @@ bool InstrumentClipView::renderMainPads(uint32_t whichRows, RGB image[][kDisplay
  	}
  
  	if (maybeRenderShortcutsOverview(whichRows, image, occupancyMask, drawUndefinedArea)) {
@@ -50811,7 +51112,7 @@ index 75e1a7340..5c4ab8ffa 100644
  	PadLEDs::renderingLock = false;
  
  	return true;
-@@ -7646,6 +8501,9 @@ void InstrumentClipView::performActualRender(uint32_t whichRows, RGB* image,
+@@ -7646,6 +8578,9 @@ void InstrumentClipView::performActualRender(uint32_t whichRows, RGB* image,
  				                   occupancyMaskOfRow, true, modelStackWithNoteRow->getLoopLength(),
  				                   clip->allowNoteTails(modelStackWithNoteRow), renderWidth, xScroll, xZoom, 0,
  				                   renderWidth, false);
@@ -50821,7 +51122,7 @@ index 75e1a7340..5c4ab8ffa 100644
  			}
  
  			if (drawUndefinedArea) {
-@@ -7694,6 +8552,12 @@ void InstrumentClipView::modEncoderAction(int32_t whichModEncoder, int32_t offse
+@@ -7694,6 +8629,12 @@ void InstrumentClipView::modEncoderAction(int32_t whichModEncoder, int32_t offse
  
  	InstrumentClip* clip = getCurrentInstrumentClip();
  
@@ -50834,7 +51135,7 @@ index 75e1a7340..5c4ab8ffa 100644
  	char modelStackMemory[MODEL_STACK_MAX_SIZE];
  	ModelStack* modelStack = setupModelStackWithSong(modelStackMemory, currentSong);
  
-@@ -8415,3 +9279,447 @@ void InstrumentClipView::blinkSelectedNoteRow(int32_t whichMainRows) {
+@@ -8415,3 +9356,447 @@ void InstrumentClipView::blinkSelectedNoteRow(int32_t whichMainRows) {
  	uiNeedsRendering(getRootUI(), whichMainRows, 0xFFFFFFFF);
  	uiTimerManager.setTimer(TimerName::NOTE_ROW_BLINK, 180);
  }
@@ -51283,7 +51584,7 @@ index 75e1a7340..5c4ab8ffa 100644
 +	}
 +}
 diff --git a/src/deluge/gui/views/instrument_clip_view.h b/src/deluge/gui/views/instrument_clip_view.h
-index 091c51b57..bb3177688 100644
+index 091c51b57..a313998b4 100644
 --- a/src/deluge/gui/views/instrument_clip_view.h
 +++ b/src/deluge/gui/views/instrument_clip_view.h
 @@ -17,7 +17,10 @@
@@ -51307,7 +51608,15 @@ index 091c51b57..bb3177688 100644
  	void enterScaleMode(uint8_t yDisplay = 255);
  	void exitScaleMode();
  	void drawMuteSquare(NoteRow* thisNoteRow, RGB thisImage[], uint8_t thisOccupancyMask[]);
-@@ -223,6 +227,31 @@ public:
+@@ -217,12 +221,39 @@ public:
+ 	ActionResult commandStopQuantize(int32_t y);
+ 
+ 	void sendAuditionNote(bool on, uint8_t yDisplay, uint8_t velocity, uint32_t sampleSyncLength);
++	void retriggerSliceAudition(const Sound* sound, int32_t slice);
++	int32_t heldStepSlice(ModelStackWithNoteRow* modelStackWithNoteRow, SoundDrum* sound, uint8_t yDisplay);
+ 
+ 	// made these public so they can be accessed by the automation clip view
+ 	void setLedStates();
  	uint32_t getSquareWidth(int32_t square, int32_t effectiveLength);
  	void drawNoteCode(uint8_t yDisplay);
  	bool createNewInstrument(OutputType instrumentType, bool is_fm = false);
@@ -51339,7 +51648,7 @@ index 091c51b57..bb3177688 100644
  	bool changeOutputType(OutputType newOutputType);
  	Sound* getSoundForNoteRow(NoteRow* noteRow, ParamManagerForTimeline** getParamManager);
  	void someAuditioningHasEnded(bool recalculateLastAuditionedNoteOnScreen);
-@@ -311,7 +340,13 @@ public:
+@@ -311,7 +342,13 @@ public:
  	bool handleNoteRowEditorPadAction(int32_t x, int32_t y, int32_t on);
  	bool handleNoteRowEditorMainPadAction(int32_t x, int32_t y, int32_t on);
  	void handleNoteRowEditorAuditionPadAction(int32_t y);
@@ -51354,7 +51663,7 @@ index 091c51b57..bb3177688 100644
  	Error pasteNotesFromFile(Deserializer& reader, bool overwriteExisting, bool noScaling, bool previewOnly,
  	                         bool selectedDrumOnly);
  	void patternPreview();
-@@ -351,7 +386,39 @@ public:
+@@ -351,7 +388,39 @@ public:
  
  	ModControllableAudio* getModControllableAudioOrNone() override;
  
@@ -51394,7 +51703,7 @@ index 091c51b57..bb3177688 100644
  	bool doneAnyNudgingSinceFirstEditPadPress{};
  	bool offsettingNudgeNumberDisplay{};
  
-@@ -395,11 +462,13 @@ private:
+@@ -395,11 +464,13 @@ private:
  	bool updating_note_pulse_directly = false;
  
  	// note row functions
@@ -55182,7 +55491,7 @@ index bec64c015..ca12760e8 100644
  	uint32_t getMaxLength() override;
  	bool setupScroll(uint32_t oldScroll) override;
 diff --git a/src/deluge/gui/views/view.cpp b/src/deluge/gui/views/view.cpp
-index 1a20da07c..a6663a5c9 100644
+index 1a20da07c..b920ee58a 100644
 --- a/src/deluge/gui/views/view.cpp
 +++ b/src/deluge/gui/views/view.cpp
 @@ -29,15 +29,20 @@
@@ -55206,15 +55515,18 @@ index 1a20da07c..a6663a5c9 100644
  #include "gui/views/session_view.h"
  #include "hid/buttons.h"
  #include "hid/display/display.h"
-@@ -66,6 +71,7 @@
+@@ -66,8 +71,10 @@
  #include "model/instrument/kit.h"
  #include "model/instrument/melodic_instrument.h"
  #include "model/instrument/midi_instrument.h"
 +#include "model/mod_controllable/mod_controllable_audio.h"
  #include "model/model_stack.h"
  #include "model/note/note_row.h"
++#include "model/sample/sample.h"
  #include "model/settings/runtime_feature_settings.h"
-@@ -75,7 +81,9 @@
+ #include "model/song/song.h"
+ #include "model/timeline_counter.h"
+@@ -75,17 +82,21 @@
  #include "modulation/automation/auto_param.h"
  #include "modulation/params/param.h"
  #include "modulation/params/param_collection.h"
@@ -55224,7 +55536,19 @@ index 1a20da07c..a6663a5c9 100644
  #include "playback/mode/arrangement.h"
  #include "playback/mode/session.h"
  #include "processing/audio_output.h"
-@@ -162,12 +170,19 @@ doEndMidiLearnPressSession:
+ #include "processing/engines/audio_engine.h"
++#include "processing/sample_slices.h"
+ #include "processing/sound/sound.h"
+ #include "processing/sound/sound_drum.h"
+ #include "processing/sound/sound_instrument.h"
+ #include "processing/stem_export/stem_export.h"
+ #include "storage/file_item.h"
+ #include "storage/flash_storage.h"
++#include "storage/multi_range/multisample_range.h"
+ #include "storage/storage_manager.h"
+ 
+ namespace params = deluge::modulation::params;
+@@ -162,12 +173,19 @@ doEndMidiLearnPressSession:
  				endMidiLearnPressSession();
  			}
  		}
@@ -55244,7 +55568,7 @@ index 1a20da07c..a6663a5c9 100644
  				// Otherwise, normal - tap tempo, but not during record count in
  				else if (currentUIMode == UI_MODE_NONE) {
  					bool useNormalTapTempoBehaviour =
-@@ -328,8 +343,17 @@ doEndMidiLearnPressSession:
+@@ -328,8 +346,17 @@ doEndMidiLearnPressSession:
  		}
  	}
  
@@ -55263,7 +55587,7 @@ index 1a20da07c..a6663a5c9 100644
  		if ((runtimeFeatureSettings.get(RuntimeFeatureSettingType::SyncScalingAction)
  		     == RuntimeFeatureStateSyncScalingAction::Fill)) {
  			// If currently in the sound editor note editor / note row editor, keep this button as the global
-@@ -499,6 +523,17 @@ void View::endMIDILearn() {
+@@ -499,6 +526,17 @@ void View::endMIDILearn() {
  }
  
  void View::setTimeBaseScaleLedState() {
@@ -55281,7 +55605,7 @@ index 1a20da07c..a6663a5c9 100644
  	// If this Clip is the inputTickScaleClip, flash the LED
  	if (getCurrentUI()->toClipMinder() && getCurrentClip() == currentSong->getSyncScalingClip()) {
  		indicator_leds::blinkLed(IndicatorLED::SYNC_SCALING);
-@@ -730,6 +765,10 @@ isMPEZone:
+@@ -730,6 +768,10 @@ isMPEZone:
  			learnedThing->cable = &cable;
  			learnedThing->noteOrCC = note;                    // used for low note in kits
  			instrumentPressedForMIDILearn->beenEdited(false); // Why again?
@@ -55292,7 +55616,7 @@ index 1a20da07c..a6663a5c9 100644
  
  			if (instrumentPressedForMIDILearn->type == OutputType::SYNTH) {
  				currentSong->grabVelocityToLevelFromMIDICableAndSetupPatchingForAllParamManagersForInstrument(
-@@ -771,13 +810,14 @@ void View::ccReceivedForMIDILearn(MIDICable& cable, int32_t channel, int32_t cc,
+@@ -771,13 +813,14 @@ void View::ccReceivedForMIDILearn(MIDICable& cable, int32_t channel, int32_t cc,
  		if (thingPressedForMidiLearn == MidiLearn::INSTRUMENT_INPUT) {
  
  			// Special case for MIDIInstruments - CCs can learn the input MIDI channel
@@ -55309,7 +55633,7 @@ index 1a20da07c..a6663a5c9 100644
  				}
  			}
  		}
-@@ -820,6 +860,11 @@ void View::modEncoderAction(int32_t whichModEncoder, int32_t offset) {
+@@ -820,6 +863,11 @@ void View::modEncoderAction(int32_t whichModEncoder, int32_t offset) {
  	//  	return;
  	//  }
  
@@ -55321,7 +55645,7 @@ index 1a20da07c..a6663a5c9 100644
  	if (activeModControllableModelStack.modControllable) {
  
  		bool noteTailsAllowedBefore;
-@@ -847,10 +892,33 @@ void View::modEncoderAction_nonExistentParam(int32_t whichModEncoder, int32_t of
+@@ -847,10 +895,38 @@ void View::modEncoderAction_nonExistentParam(int32_t whichModEncoder, int32_t of
  	if (result == ActionResult::ACTIONED_AND_CAUSED_CHANGE) {
  		setKnobIndicatorLevel(whichModEncoder);
  	}
@@ -55352,10 +55676,15 @@ index 1a20da07c..a6663a5c9 100644
 +		return;
 +	}
 +
++	// AUTOSLICE: on a sliced sample, the start offset knob steps through the slices, one per click
++	if (sliceKnobTurned(whichModEncoder, offset, modelStackWithParam)) {
++		return;
++	}
++
  	char modelStackTempMemory[MODEL_STACK_MAX_SIZE];
  	copyModelStack(modelStackTempMemory, modelStackWithParam, sizeof(ModelStackWithThreeMainThings));
  	ModelStackWithThreeMainThings* tempModelStack = (ModelStackWithThreeMainThings*)modelStackTempMemory;
-@@ -858,6 +926,17 @@ void View::modEncoderAction_existentParam(int32_t whichModEncoder, int32_t offse
+@@ -858,6 +934,17 @@ void View::modEncoderAction_existentParam(int32_t whichModEncoder, int32_t offse
  	params::Kind kind = modelStackWithParam->paramCollection->getParamKind();
  
  	int32_t value = modelStackWithParam->autoParam->getValuePossiblyAtPos(modPos, modelStackWithParam);
@@ -55373,7 +55702,7 @@ index 1a20da07c..a6663a5c9 100644
  	int32_t knobPos = modelStackWithParam->paramCollection->paramValueToKnobPos(value, modelStackWithParam);
  	int32_t newKnobPos = calculateKnobPosForModEncoderTurn(kind, knobPos, offset);
  
-@@ -910,7 +989,7 @@ void View::modEncoderAction_existentParam(int32_t whichModEncoder, int32_t offse
+@@ -910,7 +997,7 @@ void View::modEncoderAction_existentParam(int32_t whichModEncoder, int32_t offse
  
  	// Hack to make it so stutter can't be automated
  	if (modelStackWithParam->timelineCounterIsSet()
@@ -55382,7 +55711,151 @@ index 1a20da07c..a6663a5c9 100644
  		copyModelStack(newModelStackMemory, modelStackWithParam, sizeof(ModelStackWithAutoParam));
  		modelStackWithParam = (ModelStackWithAutoParam*)newModelStackMemory;
  		modelStackWithParam->setTimelineCounter(nullptr);
-@@ -1007,6 +1086,20 @@ ModelStackWithAutoParam* View::getModelStackWithParam(int32_t whichModEncoder, b
+@@ -945,6 +1032,143 @@ void View::modEncoderAction_existentParam(int32_t whichModEncoder, int32_t offse
+ 	}
+ }
+ 
++// AUTOSLICE: the gold knobs on a sliced sample row. Custom 2 (osc 1's start offset) moves one slice per click,
++// Custom 3 moves the start of a slice, Custom 1 (pitch) moves a semitone per click. Holding a step locks that step's
++// slice / pitch (the usual note-held automation); a start move belongs to the slice, so every step on it hears it.
++// A held step or audition pad sounds the change straight away.
++bool View::sliceKnobTurned(int32_t whichModEncoder, int32_t offset, ModelStackWithAutoParam* modelStackWithParam) {
++	if (offset == 0) {
++		return false;
++	}
++	params::Kind kind = modelStackWithParam->paramCollection->getParamKind();
++	int32_t paramId = modelStackWithParam->paramId;
++	// Only a Sound's own params (not a kit's AFFECT ENTIRE ones)
++	if (kind != params::Kind::PATCHED && kind != params::Kind::UNPATCHED_SOUND && kind != params::Kind::PATCH_CABLE) {
++		return false;
++	}
++	Sound* sound = static_cast<Sound*>(static_cast<ModControllableAudio*>(modelStackWithParam->modControllable));
++	const Source& source = sound->sources[0];
++	if (sound->getSynthMode() == SynthMode::FM || source.oscType != OscType::SAMPLE || !source.isSliced()) {
++		return false;
++	}
++
++	enum class Knob : uint8_t { SLICE, START, PITCH };
++	Knob knob;
++	uint8_t* knobMode = sound->getModKnobMode();
++	if (kind == params::Kind::PATCHED && paramId == params::LOCAL_OSC_A_START_OFFSET) {
++		knob = Knob::SLICE;
++	}
++	else if (knobMode != nullptr && *knobMode == 7 && whichModEncoder == 0) {
++		knob = Knob::START; // Custom 3, whatever it's mapped to
++	}
++	else if (kind == params::Kind::PATCHED && paramId == params::LOCAL_PITCH_ADJUST) {
++		knob = Knob::PITCH;
++	}
++	else {
++		return false;
++	}
++	int32_t n = source.sliceCount;
++
++	// The slice under the held step (or the row's slice with nothing held)
++	int32_t slice;
++	if (knob == Knob::SLICE) {
++		int32_t value = modelStackWithParam->autoParam->getValuePossiblyAtPos(modPos, modelStackWithParam);
++		slice = deluge::slices::sliceFromPreset(value, n);
++	}
++	else {
++		char tempMemory[MODEL_STACK_MAX_SIZE];
++		copyModelStack(tempMemory, modelStackWithParam, sizeof(ModelStackWithThreeMainThings));
++		ModelStackWithAutoParam* startStack = reinterpret_cast<ModelStackWithThreeMainThings*>(tempMemory)
++		                                          ->getPatchedAutoParamFromId(params::LOCAL_OSC_A_START_OFFSET);
++		int32_t value = (startStack != nullptr && startStack->autoParam != nullptr)
++		                    ? startStack->autoParam->getValuePossiblyAtPos(modPos, startStack)
++		                    : 0;
++		slice = deluge::slices::sliceFromPreset(value, n);
++	}
++
++	char buffer[24];
++	bool oled = display->haveOLED();
++
++	if (knob == Knob::SLICE) {
++		int32_t newSlice = std::clamp<int32_t>(slice + offset, 0, n - 1);
++		if (newSlice != slice) {
++			modelStackWithParam->autoParam->setValuePossiblyForRegion(deluge::slices::presetForSlice(newSlice, n),
++			                                                          modelStackWithParam, modPos, modLength);
++			setKnobIndicatorLevel(whichModEncoder);
++		}
++		slice = newSlice;
++		snprintf(buffer, sizeof(buffer), oled ? "Slice %d/%d" : "S%2d", static_cast<int>(slice + 1),
++		         static_cast<int>(n));
++	}
++	else if (knob == Knob::PITCH) {
++		// One click = one semitone (an octave is 2^29 in the preset value), +-2 octaves
++		constexpr int32_t kSemitone = (1 << 29) / 12;
++		int32_t value = modelStackWithParam->autoParam->getValuePossiblyAtPos(modPos, modelStackWithParam);
++		int32_t semitones =
++		    (value >= 0) ? (value + kSemitone / 2) / kSemitone : -((-value + kSemitone / 2) / kSemitone);
++		int32_t newSemitones = std::clamp<int32_t>(semitones + offset, -24, 24);
++		modelStackWithParam->autoParam->setValuePossiblyForRegion(newSemitones * kSemitone, modelStackWithParam, modPos,
++		                                                          modLength);
++		setKnobIndicatorLevel(whichModEncoder);
++		if (newSemitones == 0) {
++			snprintf(buffer, sizeof(buffer), oled ? "Pitch 0" : "0");
++		}
++		else {
++			snprintf(buffer, sizeof(buffer), oled ? "Pitch %+d" : "%+d", static_cast<int>(newSemitones));
++		}
++	}
++	else {
++		// Custom 3: move this slice's start. 1 ms a click turned slowly, 5 ms turned briskly, 20 ms spun fast
++		auto* range = static_cast<MultisampleRange*>(sound->sources[0].ranges.getElement(0));
++		if (range == nullptr || range->sampleHolder.audioFile == nullptr) {
++			return true;
++		}
++		SampleHolderForVoice& holder = range->sampleHolder;
++		auto* sample = static_cast<Sample*>(holder.audioFile);
++		int32_t samplesPerMs = std::max<int32_t>(1, static_cast<int32_t>(sample->sampleRate / 1000));
++		static uint32_t lastTurnTime = 0;
++		uint32_t now = AudioEngine::audioSampleTimer;
++		uint32_t sinceLast = now - lastTurnTime;
++		int32_t msPerClick = (sinceLast < kSampleRate / 40) ? 20 : (sinceLast < kSampleRate / 16) ? 5 : 1;
++		lastTurnTime = now;
++
++		int32_t move = holder.getSliceStartMove(slice);
++		int32_t moveMs =
++		    (move >= 0) ? (move + samplesPerMs / 2) / samplesPerMs : -((-move + samplesPerMs / 2) / samplesPerMs);
++		moveMs += offset * msPerClick;
++		int32_t kept = holder.setSliceStartMove(slice, moveMs * samplesPerMs);
++		holder.reclaimSliceClusters(sound->sources[0].sampleControls.isCurrentlyReversed());
++		int32_t keptMs =
++		    (kept >= 0) ? (kept + samplesPerMs / 2) / samplesPerMs : -((-kept + samplesPerMs / 2) / samplesPerMs);
++		if (oled) {
++			snprintf(buffer, sizeof(buffer), keptMs == 0 ? "Slice %d: 0ms" : "Slice %d: %+dms",
++			         static_cast<int>(slice + 1), static_cast<int>(keptMs));
++		}
++		else if (keptMs > -1000 && keptMs < 1000) {
++			snprintf(buffer, sizeof(buffer), keptMs == 0 ? "0" : "%+d", static_cast<int>(keptMs));
++		}
++		else {
++			// Seconds past 999 ms: "+1.25", "-12.5" (the dot shares a digit on 7SEG)
++			char sign = keptMs < 0 ? '-' : '+';
++			int32_t absMs = std::abs(keptMs);
++			if (absMs < 10000) {
++				snprintf(buffer, sizeof(buffer), "%c%d.%02d", sign, static_cast<int>(absMs / 1000),
++				         static_cast<int>((absMs % 1000) / 10));
++			}
++			else {
++				snprintf(buffer, sizeof(buffer), "%c%d.%d", sign, static_cast<int>(std::min<int32_t>(absMs / 1000, 99)),
++				         static_cast<int>((absMs % 1000) / 100));
++			}
++		}
++	}
++	display->displayPopup(buffer);
++
++	if (getRootUI() == &instrumentClipView || getRootUI() == &automationView) {
++		instrumentClipView.retriggerSliceAudition(sound, slice);
++	}
++	return true;
++}
++
+ int32_t View::calculateKnobPosForModEncoderTurn(params::Kind kind, int32_t knobPos, int32_t offset) {
+ 	int32_t lowerLimit;
+ 	int32_t upperLimit = 64_i32;
+@@ -1007,6 +1231,20 @@ ModelStackWithAutoParam* View::getModelStackWithParam(int32_t whichModEncoder, b
  	return modelStackWithParam;
  }
  
@@ -55403,7 +55876,7 @@ index 1a20da07c..a6663a5c9 100644
  // used to get name of parameter assigned to mod encoder
  void View::getParameterNameFromModEncoder(int32_t whichModEncoder, char* parameterName) {
  	bool noteTailsAllowedBefore;
-@@ -1118,6 +1211,13 @@ void View::displayModEncoderValuePopup(params::Kind kind, int32_t paramID, int32
+@@ -1118,6 +1356,13 @@ void View::displayModEncoderValuePopup(params::Kind kind, int32_t paramID, int32
  
  	// On OLED, display the name of the parameter on the first line of the popup
  	if (display->haveOLED()) {
@@ -55417,7 +55890,7 @@ index 1a20da07c..a6663a5c9 100644
  		if (kind == params::Kind::PATCH_CABLE) {
  			parameter_name.append(sourceToStringShort(source1));
  			parameter_name.append("->");
-@@ -1128,8 +1228,9 @@ void View::displayModEncoderValuePopup(params::Kind kind, int32_t paramID, int32
+@@ -1128,8 +1373,9 @@ void View::displayModEncoderValuePopup(params::Kind kind, int32_t paramID, int32
  			parameter_name.append(modulation::params::getPatchedParamShortName(
  			    paramID, (ModControllableAudio*)view.activeModControllableModelStack.modControllable));
  		}
@@ -55429,7 +55902,7 @@ index 1a20da07c..a6663a5c9 100644
  			if (kind == params::Kind::EXPRESSION) {
  				if (paramID == X_PITCH_BEND) {
  					parameter_name.append(deluge::l10n::get(deluge::l10n::String::STRING_FOR_PITCH_BEND));
-@@ -1205,7 +1306,26 @@ void View::displayModEncoderValuePopup(params::Kind kind, int32_t paramID, int32
+@@ -1205,7 +1451,26 @@ void View::displayModEncoderValuePopup(params::Kind kind, int32_t paramID, int32
  	}
  	else {
  		current_display_value = calculateKnobPosForDisplay(kind, paramID, newKnobPos + kKnobPosOffset);
@@ -55457,7 +55930,7 @@ index 1a20da07c..a6663a5c9 100644
  	}
  
  	// Check if we need to update the notification (avoid excessive updates)
-@@ -1332,7 +1452,7 @@ int32_t View::calculateKnobPosForDisplay(params::Kind kind, int32_t paramID, int
+@@ -1332,7 +1597,7 @@ int32_t View::calculateKnobPosForDisplay(params::Kind kind, int32_t paramID, int
  	valueForDisplayFloat = (knobPosFloat / maxKnobPosFloat) * maxMenuValueFloat;
  
  	// check if parameter is pan or pitch, in which case, further adjust range from 0 - 50 to -25 to +25
@@ -55466,7 +55939,7 @@ index 1a20da07c..a6663a5c9 100644
  		valueForDisplayFloat = valueForDisplayFloat - maxMenuRelativeValueFloat;
  	}
  
-@@ -1350,15 +1470,18 @@ void View::modEncoderButtonAction(uint8_t whichModEncoder, bool on) {
+@@ -1350,15 +1615,18 @@ void View::modEncoderButtonAction(uint8_t whichModEncoder, bool on) {
  
  	// If the learn button is pressed, user is trying to copy or paste, and the fact that we've ended up here means they
  	// can't
@@ -55489,7 +55962,7 @@ index 1a20da07c..a6663a5c9 100644
  	if (activeModControllableModelStack.modControllable) {
  
  		if (Buttons::isShiftButtonPressed() && on) {
-@@ -1420,9 +1543,23 @@ void View::setKnobIndicatorLevels() {
+@@ -1420,9 +1688,23 @@ void View::setKnobIndicatorLevels() {
  	else {
  		indicator_leds::clearKnobIndicatorLevels();
  	}
@@ -55513,7 +55986,7 @@ index 1a20da07c..a6663a5c9 100644
  	// timelineCounter and paramManager could be NULL - if the user is holding down an audition pad in Arranger,
  	// and that Output has no Clips. Especially if it's a MIDIInstrument (no ParamManager).
  	ModelStackWithAutoParam* modelStackWithParam =
-@@ -1434,6 +1571,10 @@ void View::setKnobIndicatorLevel(uint8_t whichModEncoder) {
+@@ -1434,6 +1716,10 @@ void View::setKnobIndicatorLevel(uint8_t whichModEncoder) {
  
  	if (modelStackWithParam->autoParam) {
  		int32_t value = modelStackWithParam->autoParam->getValuePossiblyAtPos(modPos, modelStackWithParam);
@@ -55524,7 +55997,7 @@ index 1a20da07c..a6663a5c9 100644
  		ParamCollection* paramCollection = modelStackWithParam->paramCollection;
  		params::Kind kind = paramCollection->getParamKind();
  		isBipolar = isParamBipolar(kind, modelStackWithParam->paramId);
-@@ -1474,8 +1615,15 @@ void View::setKnobIndicatorLevel(uint8_t whichModEncoder) {
+@@ -1474,8 +1760,15 @@ void View::setKnobIndicatorLevel(uint8_t whichModEncoder) {
  	}
  	else {
  		if (modelStackWithParam->paramId == 255) {
@@ -55542,7 +56015,7 @@ index 1a20da07c..a6663a5c9 100644
  			knobPos += kKnobPosOffset;
  		}
  		// is it not just a param? then its a patch cable
-@@ -1558,6 +1706,7 @@ void View::modButtonAction(uint8_t whichButton, bool on) {
+@@ -1558,6 +1851,7 @@ void View::modButtonAction(uint8_t whichButton, bool on) {
  
  				setKnobIndicatorLevels();
  				setModLedStates();
@@ -55550,7 +56023,7 @@ index 1a20da07c..a6663a5c9 100644
  			}
  		}
  		else {
-@@ -1565,6 +1714,118 @@ void View::modButtonAction(uint8_t whichButton, bool on) {
+@@ -1565,6 +1859,118 @@ void View::modButtonAction(uint8_t whichButton, bool on) {
  			    whichButton, false, (ParamManagerForTimeline*)activeModControllableModelStack.paramManager);
  		}
  	}
@@ -55669,7 +56142,7 @@ index 1a20da07c..a6663a5c9 100644
  }
  
  void View::setModLedStates() {
-@@ -1595,6 +1856,8 @@ void View::setModLedStates() {
+@@ -1595,6 +2001,8 @@ void View::setModLedStates() {
  		affectEntire = (uiContextType == UIType::INSTRUMENT_CLIP) ? ((InstrumentClip*)clip)->affectEntire : true;
  	}
  	indicator_leds::setLedState(IndicatorLED::AFFECT_ENTIRE, affectEntire);
@@ -55678,7 +56151,7 @@ index 1a20da07c..a6663a5c9 100644
  
  	bool onAutomationClipView = false;
  
-@@ -2297,7 +2560,7 @@ void View::navigateThroughAudioOutputsForAudioClip(int32_t offset, AudioClip* cl
+@@ -2297,7 +2705,7 @@ void View::navigateThroughAudioOutputsForAudioClip(int32_t offset, AudioClip* cl
  }
  
  void View::navigateThroughPresetsForInstrumentClip(int32_t offset, ModelStackWithTimelineCounter* modelStack,
@@ -55687,7 +56160,7 @@ index 1a20da07c..a6663a5c9 100644
  
  	AudioEngine::logAction("navigateThroughPresets");
  
-@@ -2521,7 +2784,7 @@ gotAnInstrument:
+@@ -2521,7 +2929,7 @@ gotAnInstrument:
  			}
  		}
  
@@ -55696,7 +56169,7 @@ index 1a20da07c..a6663a5c9 100644
  
  		// Special case: when it is a saved MIDI preset (with a name), then we need to show the channel in a popup, as
  		// the name will print over the midi channel and we can't see it while changing it
-@@ -2543,8 +2806,8 @@ gotAnInstrument:
+@@ -2543,8 +2951,8 @@ gotAnInstrument:
  	// Or if we're on a Kit or Synth...
  	else {
  
@@ -55708,7 +56181,7 @@ index 1a20da07c..a6663a5c9 100644
  getOut:
  			display->removeWorkingAnimation();
 diff --git a/src/deluge/gui/views/view.h b/src/deluge/gui/views/view.h
-index 823aee7b0..dcefdd76a 100644
+index 823aee7b0..3b2806f94 100644
 --- a/src/deluge/gui/views/view.h
 +++ b/src/deluge/gui/views/view.h
 @@ -71,7 +71,12 @@ public:
@@ -55735,8 +56208,11 @@ index 823aee7b0..dcefdd76a 100644
  	void navigateThroughAudioOutputsForAudioClip(int32_t offset, AudioClip* clip, bool doBlink = false);
  	bool changeOutputType(OutputType newOutputType, ModelStackWithTimelineCounter* modelStack, bool doBlink = false);
  	void drawOutputNameFromDetails(OutputType outputType, int32_t slot, int32_t subSlot, char const* name,
-@@ -153,6 +159,9 @@ public:
+@@ -151,8 +157,12 @@ public:
  
+ 	bool isClipContext();
+ 
++	bool sliceKnobTurned(int32_t whichModEncoder, int32_t offset, ModelStackWithAutoParam* modelStackWithParam);
  	int32_t calculateKnobPosForModEncoderTurn(deluge::modulation::params::Kind kind, int32_t knobPos, int32_t offset);
  
 +	/// Companion: where a gold knob sits now, as a turn of it would read it; INT32_MIN if it has no param
@@ -55745,7 +56221,7 @@ index 823aee7b0..dcefdd76a 100644
  private:
  	void pretendModKnobsUntouchedForAWhile();
  	void instrumentBeenEdited();
-@@ -172,6 +181,13 @@ private:
+@@ -172,6 +182,13 @@ private:
  	                                    ModelStackWithAutoParam* modelStackWithParam, bool noteTailsAllowedBefore);
  	ModelStackWithAutoParam* getModelStackWithParam(int32_t whichModEncoder, bool& noteTailsAllowedBefore);
  
@@ -70036,6 +70512,222 @@ index 9d7988113..84fb541d1 100644
  
  	[[nodiscard]] bool isCurrentlyReversed() const;
  };
+diff --git a/src/deluge/model/sample/sample_holder_for_voice.cpp b/src/deluge/model/sample/sample_holder_for_voice.cpp
+index 4ff0f32af..44c9499e8 100644
+--- a/src/deluge/model/sample/sample_holder_for_voice.cpp
++++ b/src/deluge/model/sample/sample_holder_for_voice.cpp
+@@ -16,10 +16,14 @@
+  */
+ 
+ #include "model/sample/sample_holder_for_voice.h"
++#include "definitions.h"
++#include "memory/general_memory_allocator.h"
+ #include "model/sample/sample.h"
++#include "processing/sample_slices.h"
+ #include "processing/source.h"
+ #include "storage/audio/audio_file_manager.h"
+ #include "storage/storage_manager.h"
++#include <algorithm>
+ #include <cmath>
+ 
+ #include "io/debug/log.h"
+@@ -43,6 +47,7 @@ SampleHolderForVoice::SampleHolderForVoice() {
+ }
+ 
+ SampleHolderForVoice::~SampleHolderForVoice() {
++	releaseSliceClusterReasons(true);
+ 	// We have to unassign reasons here, even though our parent destructor will call unassignAllReasons() - our
+ 	// overriding of that virtual function won't happen as we've already been destructed!
+ 	for (int32_t l = 0; l < kMaxNumClustersLoadedAhead; l++) {
+@@ -54,6 +59,7 @@ SampleHolderForVoice::~SampleHolderForVoice() {
+ 
+ void SampleHolderForVoice::unassignAllClusterReasons(bool beingDestructed) {
+ 	SampleHolder::unassignAllClusterReasons(beingDestructed);
++	releaseSliceClusterReasons(beingDestructed);
+ 	for (int32_t l = 0; l < kMaxNumClustersLoadedAhead; l++) {
+ 		if (clustersForLoopStart[l]) {
+ 			// Happened to me while auto-pilot testing, I think
+@@ -116,6 +122,128 @@ void SampleHolderForVoice::claimClusterReasons(bool reversed, int32_t clusterLoa
+ 			}
+ 		}
+ 	}
++
++	claimSliceClusterReasons(reversed, clusterLoadInstruction);
++}
++
++// AUTOSLICE: hold the first Clusters of every slice, as a start marker does for its own start
++PLACE_SDRAM_TEXT void SampleHolderForVoice::claimSliceClusterReasons(bool reversed, int32_t clusterLoadInstruction) {
++	if (sliceCount < 2 || !audioFile) {
++		releaseSliceClusterReasons(false);
++		return;
++	}
++	constexpr int32_t kPerSlice = 2;
++	if (sliceClusters_ == nullptr) {
++		constexpr uint32_t kBytes = sizeof(Cluster*) * kPerSlice * deluge::slices::kMaxSlices;
++		sliceClusters_ = static_cast<Cluster**>(GeneralMemoryAllocator::get().allocLowSpeed(kBytes));
++		if (sliceClusters_ == nullptr) {
++			return; // No memory: slices still play, just maybe late the first time
++		}
++		std::fill_n(sliceClusters_, kPerSlice * deluge::slices::kMaxSlices, nullptr);
++	}
++
++	Sample* sample = static_cast<Sample*>(audioFile);
++	int32_t bytesPerSample = sample->numChannels * sample->byteDepth;
++	int32_t playDirection = reversed ? -1 : 1;
++	for (int32_t i = 0; i < deluge::slices::kMaxSlices; i++) {
++		Cluster** clusters = &sliceClusters_[i * kPerSlice];
++		if (i >= sliceCount) {
++			for (int32_t l = 0; l < kPerSlice; l++) {
++				if (clusters[l] != nullptr) {
++					audioFileManager.removeReasonFromCluster(*clusters[l], "E931");
++					clusters[l] = nullptr;
++				}
++			}
++			continue;
++		}
++		uint32_t sliceStart;
++		uint32_t sliceEnd;
++		getSliceBounds(i, &sliceStart, &sliceEnd);
++		int64_t startSample = reversed ? static_cast<int64_t>(sliceEnd) - 1 : sliceStart;
++		startSample = std::clamp<int64_t>(startSample, 0, std::max<int64_t>(0, sample->lengthInSamples - 1));
++		uint32_t startByte = sample->audioDataStartPosBytes + static_cast<uint32_t>(startSample) * bytesPerSample;
++		claimClusterReasonsForMarker(clusters, startByte, playDirection, clusterLoadInstruction, kPerSlice);
++	}
++}
++
++// AUTOSLICE: shortest a slice can get when Custom 3 moves its start later
++constexpr int32_t kMinSliceSamples = 64;
++
++void SampleHolderForVoice::getSliceBounds(int32_t s, uint32_t* sliceStart, uint32_t* sliceEnd) {
++	int32_t n = std::max<int32_t>(sliceCount, 1);
++	deluge::slices::sliceBounds(s, n, startPos, static_cast<uint32_t>(getEndPos()), sliceStart, sliceEnd);
++	int32_t move = getSliceStartMove(s);
++	if (move != 0) {
++		int64_t moved = static_cast<int64_t>(*sliceStart) + move;
++		int64_t latest = static_cast<int64_t>(*sliceEnd) - kMinSliceSamples;
++		moved = std::min(moved, latest);
++		*sliceStart = static_cast<uint32_t>(std::max<int64_t>(moved, 0));
++	}
++}
++
++PLACE_SDRAM_TEXT int32_t SampleHolderForVoice::setSliceStartMove(int32_t s, int32_t samples, bool clamp) {
++	if (s < 0 || s >= deluge::slices::kMaxSlices) {
++		return 0;
++	}
++	if (clamp) {
++		// Up to one slice either way, never before the file's first sample
++		uint32_t sliceStart;
++		uint32_t sliceEnd;
++		int32_t n = std::max<int32_t>(sliceCount, 1);
++		deluge::slices::sliceBounds(s, n, startPos, static_cast<uint32_t>(getEndPos()), &sliceStart, &sliceEnd);
++		int32_t sliceLength = static_cast<int32_t>(sliceEnd - sliceStart);
++		int32_t earliest = -std::min<int32_t>(sliceLength, static_cast<int32_t>(sliceStart));
++		int32_t latest = std::max<int32_t>(sliceLength - kMinSliceSamples, 0);
++		samples = std::clamp<int32_t>(samples, earliest, latest);
++	}
++
++	if (sliceStartMoves_ == nullptr) {
++		if (samples == 0) {
++			return 0;
++		}
++		constexpr uint32_t kBytes = sizeof(int32_t) * deluge::slices::kMaxSlices;
++		sliceStartMoves_ = static_cast<int32_t*>(GeneralMemoryAllocator::get().allocLowSpeed(kBytes));
++		if (sliceStartMoves_ == nullptr) {
++			return 0;
++		}
++		std::fill_n(sliceStartMoves_, deluge::slices::kMaxSlices, int32_t{0});
++	}
++	sliceStartMoves_[s] = samples;
++	return samples;
++}
++
++PLACE_SDRAM_TEXT void SampleHolderForVoice::clearSliceStartMoves() {
++	if (sliceStartMoves_ != nullptr) {
++		GeneralMemoryAllocator::get().dealloc(sliceStartMoves_);
++		sliceStartMoves_ = nullptr;
++	}
++}
++
++PLACE_SDRAM_TEXT bool SampleHolderForVoice::hasSliceStartMoves() const {
++	if (sliceStartMoves_ == nullptr) {
++		return false;
++	}
++	return std::any_of(sliceStartMoves_, sliceStartMoves_ + deluge::slices::kMaxSlices,
++	                   [](int32_t move) { return move != 0; });
++}
++
++PLACE_SDRAM_TEXT void SampleHolderForVoice::releaseSliceClusterReasons(bool freeMemory) {
++	if (freeMemory) {
++		clearSliceStartMoves();
++	}
++	if (sliceClusters_ == nullptr) {
++		return;
++	}
++	for (int32_t l = 0; l < 2 * deluge::slices::kMaxSlices; l++) {
++		if (sliceClusters_[l] != nullptr) {
++			audioFileManager.removeReasonFromCluster(*sliceClusters_[l], "E932");
++			sliceClusters_[l] = nullptr;
++		}
++	}
++	if (freeMemory) {
++		GeneralMemoryAllocator::get().dealloc(sliceClusters_);
++		sliceClusters_ = nullptr;
++	}
+ }
+ 
+ void SampleHolderForVoice::setCents(int32_t newCents) {
+@@ -182,6 +310,7 @@ void SampleHolderForVoice::sampleBeenSet(bool reversed, bool manuallySelected) {
+ 
+ 	// If we're here as a result of the user having manually selected a new file, set up loop points
+ 	if (manuallySelected) {
++		clearSliceStartMoves(); // AUTOSLICE: start moves belonged to the old file
+ 		loopStartPos = 0;
+ 		loopEndPos = 0;
+ 
+diff --git a/src/deluge/model/sample/sample_holder_for_voice.h b/src/deluge/model/sample/sample_holder_for_voice.h
+index 4b605eb05..b247353ed 100644
+--- a/src/deluge/model/sample/sample_holder_for_voice.h
++++ b/src/deluge/model/sample/sample_holder_for_voice.h
+@@ -18,6 +18,7 @@
+ #pragma once
+ 
+ #include "model/sample/sample_holder.h"
++#include "processing/sample_slices.h"
+ #include "util/phase_increment_fine_tuner.h"
+ 
+ class Source;
+@@ -55,6 +56,31 @@ public:
+ 
+ 	[[nodiscard]] uint32_t loopLength() const { return loopEndPos - loopStartPos; }
+ 
++	/// AUTOSLICE: the owning Source's slice count (0 = off), so the start of every slice stays in RAM. A slice that
++	/// isn't loaded yet would start late when a step jumps to it.
++	uint8_t sliceCount = 0;
++	void releaseSliceClusterReasons(bool freeMemory);
++	/// Slice s's playback window in samples: its even share of the region, start moved by Custom 3
++	void getSliceBounds(int32_t s, uint32_t* sliceStart, uint32_t* sliceEnd);
++	/// Custom 3: how far slice s's start is moved, in samples (negative = earlier). Every step on that slice hears it
++	[[nodiscard]] int32_t getSliceStartMove(int32_t s) const {
++		return (sliceStartMoves_ != nullptr && s >= 0 && s < deluge::slices::kMaxSlices) ? sliceStartMoves_[s] : 0;
++	}
++	/// Clamped so the slice keeps some length and never starts before the file (unless loading, when the region
++	/// isn't known yet: getSliceBounds() clamps again on use). Returns the move kept
++	int32_t setSliceStartMove(int32_t s, int32_t samples, bool clamp = true);
++	void clearSliceStartMoves();
++	[[nodiscard]] bool hasSliceStartMoves() const;
++	/// After a start move: keep the new slice starts in RAM
++	void reclaimSliceClusters(bool reversed) { claimSliceClusterReasons(reversed, CLUSTER_ENQUEUE); }
++
++private:
++	void claimSliceClusterReasons(bool reversed, int32_t clusterLoadInstruction);
++	/// Two Clusters per slice (as many as a start marker holds), made on the external heap only when sliced
++	Cluster** sliceClusters_ = nullptr;
++	/// One per slice, made on the external heap only once a start is moved
++	int32_t* sliceStartMoves_ = nullptr;
++
+ protected:
+ 	void sampleBeenSet(bool reversed, bool manuallySelected) override;
+ };
 diff --git a/src/deluge/model/sample/sample_low_level_reader.cpp b/src/deluge/model/sample/sample_low_level_reader.cpp
 index 14e7c0ccb..609185c34 100644
 --- a/src/deluge/model/sample/sample_low_level_reader.cpp
@@ -71406,10 +72098,10 @@ index 000000000..5bf05e4c2
 +}
 +} // namespace UsbRoute
 diff --git a/src/deluge/model/voice/voice.cpp b/src/deluge/model/voice/voice.cpp
-index a22b64aa9..e50924dd4 100644
+index a22b64aa9..200a63941 100644
 --- a/src/deluge/model/voice/voice.cpp
 +++ b/src/deluge/model/voice/voice.cpp
-@@ -48,14 +48,21 @@
+@@ -48,14 +48,22 @@
  #include "storage/wave_table/wave_table.h"
  
  #include "dsp/oscillators/basic_waves.h"
@@ -71422,6 +72114,7 @@ index a22b64aa9..e50924dd4 100644
  #include <new>
  
 +#include "processing/engines/cpu_meter.h"
++#include "processing/sample_slices.h"
 +#include "processing/sound/drum_synth_params.h"
 +
  extern "C" {
@@ -71431,10 +72124,44 @@ index a22b64aa9..e50924dd4 100644
  }
  
  using namespace deluge;
-@@ -104,6 +111,144 @@ void Voice::unassignStuff(bool deletingSong) {
+@@ -104,6 +112,178 @@ void Voice::unassignStuff(bool deletingSong) {
  	}
  }
  
++// AUTOSLICE: play just one slice of the sample region. The start offset param's final value picks it (one sample
++// length = 2^30), unless the UI is retriggering a held step or audition pad, which says which slice it wants.
++// Loop markers are ignored: LOOP mode loops the slice.
++[[gnu::noinline]] void Voice::applySliceToGuide(VoiceSamplePlaybackGuide& guide, const Source& source,
++                                                int32_t startOffsetParam, const Sound& sound) {
++	applyStartOffsetToGuide(guide, source, 0); // Clears any offset state left from an earlier note
++
++	auto* holder = static_cast<SampleHolderForVoice*>(guide.audioFileHolder);
++	Sample* sample = static_cast<Sample*>(holder->audioFile);
++	int32_t n = source.sliceCount;
++	int32_t slice = (deluge::slices::auditionSound == &sound && deluge::slices::auditionSlice >= 0)
++	                    ? std::min(deluge::slices::auditionSlice, n - 1)
++	                    : deluge::slices::sliceFromFinal(startOffsetParam, n);
++
++	uint32_t sliceStart;
++	uint32_t sliceEnd;
++	holder->getSliceBounds(slice, &sliceStart, &sliceEnd); // Custom 3 may have moved the start
++	if (sliceEnd <= sliceStart) {
++		return;
++	}
++	int32_t bytesPerSample = sample->numChannels * sample->byteDepth;
++	uint32_t base = sample->audioDataStartPosBytes;
++	if (guide.playDirection == 1) {
++		guide.startPlaybackAtByte = base + sliceStart * bytesPerSample;
++		guide.endPlaybackAtByte = base + sliceEnd * bytesPerSample;
++	}
++	else {
++		guide.startPlaybackAtByte = base + (sliceEnd - 1) * bytesPerSample;
++		guide.endPlaybackAtByte = base + (static_cast<int64_t>(sliceStart) - 1) * bytesPerSample;
++	}
++	guide.loopStartPlaybackAtByte = guide.startPlaybackAtByte;
++	guide.loopEndPlaybackAtByte = 0;
++}
++
 +// Shift the guide's playback window by the start offset param (bipolar, full scale = one sample length). With
 +// offsetWraps the window rotates around the whole sample: if the loop then crosses the sample boundary it becomes a
 +// "split loop" - play loop start to sample end, then sample start to loop end, and repeat. Without offsetWraps the
@@ -71576,7 +72303,7 @@ index a22b64aa9..e50924dd4 100644
  uint32_t lastSoundOrder = 0;
  
  // Returns false if fail and we need to unassign again
-@@ -176,6 +321,7 @@ bool Voice::noteOn(ModelStackWithSoundFlags* modelStack, int32_t newNoteCodeBefo
+@@ -176,6 +356,7 @@ bool Voice::noteOn(ModelStackWithSoundFlags* modelStack, int32_t newNoteCodeBefo
  
  		lastSaturationTanHWorkingValue[0] = 2147483648;
  		lastSaturationTanHWorkingValue[1] = 2147483648;
@@ -71584,7 +72311,7 @@ index a22b64aa9..e50924dd4 100644
  	}
  
  	// Porta
-@@ -217,6 +363,8 @@ bool Voice::noteOn(ModelStackWithSoundFlags* modelStack, int32_t newNoteCodeBefo
+@@ -217,6 +398,8 @@ bool Voice::noteOn(ModelStackWithSoundFlags* modelStack, int32_t newNoteCodeBefo
  		// Various stuff in this block is only relevant for OscType::SAMPLE, but no real harm in it just happening in
  		// other cases.
  		guides[s].audioFileHolder = nullptr;
@@ -71593,7 +72320,7 @@ index a22b64aa9..e50924dd4 100644
  
  		bool sourceEverActive = modelStack->checkSourceEverActive(s);
  		if (sourceEverActive) [[likely]] {
-@@ -297,6 +445,12 @@ activenessDetermined:
+@@ -297,6 +480,18 @@ activenessDetermined:
  			source->sampleControls.invertReversed = sound.invertReversed; // Copy the temporary flag from the sound
  			guides[s].setupPlaybackBounds(source->sampleControls.isCurrentlyReversed());
  
@@ -71601,12 +72328,18 @@ index a22b64aa9..e50924dd4 100644
 +			int32_t startOffsetParam = paramFinalValues[params::LOCAL_OSC_A_START_OFFSET + s];
 +			lastAppliedStartOffset[s] = startOffsetParam;
 +			startOffsetSettleSamples[s] = 0;
-+			applyStartOffsetToGuide(guides[s], *source, startOffsetParam);
++			// AUTOSLICE: on osc 1, the same param picks a slice instead
++			if (s == 0 && source->isSliced() && source->repeatMode != SampleRepeatMode::STRETCH) [[unlikely]] {
++				applySliceToGuide(guides[s], *source, startOffsetParam, sound);
++			}
++			else {
++				applyStartOffsetToGuide(guides[s], *source, startOffsetParam);
++			}
 +
  			// if (source->repeatMode == SampleRepeatMode::STRETCH) samplesLateHere = 0;
  		}
  
-@@ -652,6 +806,9 @@ bool Voice::sampleZoneChanged(ModelStackWithSoundFlags* modelStack, int32_t s, M
+@@ -652,6 +847,9 @@ bool Voice::sampleZoneChanged(ModelStackWithSoundFlags* modelStack, int32_t s, M
  	Sample* sample = (Sample*)holder->audioFile;
  
  	guides[s].setupPlaybackBounds(source.sampleControls.isCurrentlyReversed());
@@ -71616,7 +72349,7 @@ index a22b64aa9..e50924dd4 100644
  
  	LoopType loopingType = guides[s].getLoopingType(sound.sources[s]);
  
-@@ -733,9 +890,16 @@ uint32_t Voice::getLocalLFOPhaseIncrement(LFO_ID lfoId, deluge::modulation::para
+@@ -733,9 +931,16 @@ uint32_t Voice::getLocalLFOPhaseIncrement(LFO_ID lfoId, deluge::modulation::para
  		noteOff(modelStack);
  	}
  
@@ -71634,7 +72367,7 @@ index a22b64aa9..e50924dd4 100644
  		    || (paramManager->getPatchCableSet()->sourcesPatchedToAnything[GLOBALITY_LOCAL]
  		        & (1 << (util::to_underlying(PatchSource::ENVELOPE_0) + e)))) {
  			int32_t old = sourceValues[util::to_underlying(PatchSource::ENVELOPE_0) + e];
-@@ -743,10 +907,10 @@ uint32_t Voice::getLocalLFOPhaseIncrement(LFO_ID lfoId, deluge::modulation::para
+@@ -743,10 +948,10 @@ uint32_t Voice::getLocalLFOPhaseIncrement(LFO_ID lfoId, deluge::modulation::para
  			if (e == 0 && overrideAmplitudeEnvelopeReleaseRate) {
  				release = overrideAmplitudeEnvelopeReleaseRate;
  			}
@@ -71649,7 +72382,7 @@ index a22b64aa9..e50924dd4 100644
  			uint32_t anyChange = (old != sourceValues[util::to_underlying(PatchSource::ENVELOPE_0) + e]);
  			sourcesChanged |= anyChange << (util::to_underlying(PatchSource::ENVELOPE_0) + e);
  		}
-@@ -923,6 +1087,21 @@ uint32_t Voice::getLocalLFOPhaseIncrement(LFO_ID lfoId, deluge::modulation::para
+@@ -923,6 +1128,21 @@ uint32_t Voice::getLocalLFOPhaseIncrement(LFO_ID lfoId, deluge::modulation::para
  					int32_t bytesLeft =
  					    (int32_t)((uint32_t)guides[s].endPlaybackAtByte - (uint32_t)bytePos) * guides[s].playDirection;
  
@@ -71671,7 +72404,7 @@ index a22b64aa9..e50924dd4 100644
  					Source* source = &sound.sources[s];
  					int32_t bytesPerSample = sample->byteDepth * sample->numChannels;
  
-@@ -996,6 +1175,27 @@ skipAutoRelease: {}
+@@ -996,6 +1216,27 @@ skipAutoRelease: {}
  	// Checking if filters should run now happens within the filterset
  	FilterMode lpfMode = doLPF ? sound.lpfMode : FilterMode::OFF;
  	FilterMode hpfMode = doHPF ? sound.hpfMode : FilterMode::OFF;
@@ -71699,7 +72432,7 @@ index a22b64aa9..e50924dd4 100644
  	filterGain = filterSet.setConfig(
  	    paramFinalValues[params::LOCAL_LPF_FREQ], paramFinalValues[params::LOCAL_LPF_RESONANCE], lpfMode,
  	    paramFinalValues[params::LOCAL_LPF_MORPH], paramFinalValues[params::LOCAL_HPF_FREQ],
-@@ -1090,6 +1290,22 @@ skipAutoRelease: {}
+@@ -1090,6 +1331,22 @@ skipAutoRelease: {}
  		if (!doneFirstRender && paramFinalValues[params::LOCAL_ENV_0_ATTACK] > 245632) {
  			overallOscAmplitudeLastTime = overallOscAmplitude;
  		}
@@ -71722,7 +72455,7 @@ index a22b64aa9..e50924dd4 100644
  		overallOscillatorAmplitudeIncrement = (int32_t)(overallOscAmplitude - overallOscAmplitudeLastTime) / numSamples;
  
  		for (int32_t s = 0; s < kNumSources; s++) {
-@@ -1165,9 +1381,12 @@ skipAutoRelease: {}
+@@ -1165,9 +1422,12 @@ skipAutoRelease: {}
  		doPanning = false;
  	}
  	else {
@@ -71738,7 +72471,7 @@ index a22b64aa9..e50924dd4 100644
  	}
  
  	uint32_t sourcesToRenderInStereo = 0;
-@@ -1342,6 +1561,50 @@ cantBeDoingOscSyncForFirstOsc:
+@@ -1342,6 +1602,50 @@ cantBeDoingOscSyncForFirstOsc:
  
  					OscType oscType = sound.sources[s].oscType;
  
@@ -71789,7 +72522,7 @@ index a22b64aa9..e50924dd4 100644
  					// Non-wavetable sources have no audioFileHolder; renderOsc only reads the
  					// WaveTable for OscType::WAVETABLE, but the unconditional dereference here
  					// was a null-pointer read (benign on target where address 0 is mapped).
-@@ -1512,6 +1775,12 @@ carriersDone: {}
+@@ -1512,6 +1816,12 @@ carriersDone: {}
  skipUnisonPart: {}
  	}
  
@@ -71802,7 +72535,7 @@ index a22b64aa9..e50924dd4 100644
  	if (didStereoTempBuffer) {
  		int32_t* const oscBufferEnd = oscBuffer + (numSamples << 1);
  		// fold
-@@ -1519,10 +1788,11 @@ skipUnisonPart: {}
+@@ -1519,10 +1829,11 @@ skipUnisonPart: {}
  			dsp::foldBufferPolyApproximation(oscBuffer, oscBufferEnd, paramFinalValues[params::LOCAL_FOLD]);
  		}
  		// Filters
@@ -71816,7 +72549,7 @@ index a22b64aa9..e50924dd4 100644
  
  			int32_t const* __restrict__ oscBufferPos = oscBuffer; // For traversal
  			StereoSample* __restrict__ outputSample = (StereoSample*)soundBuffer;
-@@ -1550,7 +1820,38 @@ skipUnisonPart: {}
+@@ -1550,7 +1861,38 @@ skipUnisonPart: {}
  			} while (oscBufferPos != oscBufferEnd);
  		}
  
@@ -71856,7 +72589,7 @@ index a22b64aa9..e50924dd4 100644
  		else {
  
  			int32_t const* __restrict__ oscBufferPos = oscBuffer; // For traversal
-@@ -1603,10 +1904,11 @@ skipUnisonPart: {}
+@@ -1603,10 +1945,11 @@ skipUnisonPart: {}
  			dsp::foldBufferPolyApproximation(oscBuffer, oscBufferEnd, foldAmount);
  		}
  
@@ -71870,7 +72603,7 @@ index a22b64aa9..e50924dd4 100644
  			int32_t const* __restrict__ oscBufferPos = oscBuffer; // For traversal
  			int32_t* __restrict__ outputSample = soundBuffer;
  			int32_t overallOscAmplitudeNow = overallOscAmplitudeLastTime;
-@@ -1635,7 +1937,39 @@ skipUnisonPart: {}
+@@ -1635,7 +1978,39 @@ skipUnisonPart: {}
  			} while (++oscBufferPos != oscBufferEnd);
  		}
  
@@ -71911,7 +72644,7 @@ index a22b64aa9..e50924dd4 100644
  		else {
  			int32_t const* __restrict__ oscBufferPos = oscBuffer; // For traversal
  			int32_t* __restrict__ outputSample = soundBuffer;
-@@ -1956,6 +2290,42 @@ void Voice::renderFMWithFeedbackAdd(int32_t* bufferStart, int32_t numSamples, in
+@@ -1956,6 +2331,42 @@ void Voice::renderFMWithFeedbackAdd(int32_t* bufferStart, int32_t numSamples, in
  // require an additional copying(summing) step, 		and we might as well just apply amplitude while that's
  // happening, which is exactly how it is currently.
  
@@ -71954,7 +72687,7 @@ index a22b64aa9..e50924dd4 100644
  void Voice::renderBasicSource(Sound& sound, ParamManagerForTimeline* paramManager, int32_t s,
                                int32_t* __restrict__ oscBuffer, int32_t numSamples, bool stereoBuffer,
                                int32_t sourceAmplitude, bool* __restrict__ unisonPartBecameInactive,
-@@ -1966,6 +2336,112 @@ void Voice::renderBasicSource(Sound& sound, ParamManagerForTimeline* paramManage
+@@ -1966,6 +2377,113 @@ void Voice::renderBasicSource(Sound& sound, ParamManagerForTimeline* paramManage
  
  	GeneralMemoryAllocator::get().checkStack("Voice::renderBasicSource");
  
@@ -71974,6 +72707,7 @@ index a22b64aa9..e50924dd4 100644
 +	// Live offset update: if the start offset param changed since note-on (or last update), update playback so the
 +	// change is audible immediately. Only for looping modes - one-shots just take the new offset at the next note.
 +	if (sound.sources[s].oscType == OscType::SAMPLE && guides[s].audioFileHolder
++	    && !(s == 0 && sound.sources[s].isSliced())
 +	    && (sound.sources[s].repeatMode == SampleRepeatMode::LOOP
 +	        || sound.sources[s].repeatMode == SampleRepeatMode::STRETCH)) {
 +		int32_t currentOffset = paramFinalValues[params::LOCAL_OSC_A_START_OFFSET + s];
@@ -72067,7 +72801,7 @@ index a22b64aa9..e50924dd4 100644
  	// For each unison part
  	for (int32_t u = 0; u < sound.numUnison; u++) {
  
-@@ -2116,6 +2592,11 @@ pitchTooHigh:
+@@ -2116,6 +2634,11 @@ pitchTooHigh:
  
  			LoopType loopingType = guides[s].getLoopingType(sound.sources[s]);
  
@@ -72079,7 +72813,7 @@ index a22b64aa9..e50924dd4 100644
  			int32_t interpolationBufferSize;
  
  			// If pitch adjustment...
-@@ -2133,6 +2614,12 @@ pitchTooHigh:
+@@ -2133,6 +2656,12 @@ pitchTooHigh:
  				if (!voiceSample->doneFirstRenderYet && !tryToStartMidNote
  				    && portaEnvelopePos == 0xFFFFFFFF) { // No porta
  
@@ -72092,7 +72826,7 @@ index a22b64aa9..e50924dd4 100644
  					// If looping, make sure the loop isn't too short. If so, caching just wouldn't sound good /
  					// accurate
  					if (loopingType != LoopType::NONE) {
-@@ -2218,10 +2705,11 @@ dontUseCache: {}
+@@ -2218,10 +2747,11 @@ dontUseCache: {}
  			// increments for the hop crossfades with the overall voice ones, and having multiple crossfading hops write
  			// directly to the osc buffer).
  
@@ -72108,7 +72842,7 @@ index a22b64aa9..e50924dd4 100644
  
  			if (stereoUnison) {
  				if (numChannels == 2) {
-@@ -2447,6 +2935,120 @@ dontUseCache: {}
+@@ -2447,6 +2977,120 @@ dontUseCache: {}
  					oscBuffer[i] += multiply_32x32_rshift32(uniBuf[i], sourceAmplitudeNow) << 6;
  				}
  			}
@@ -72229,7 +72963,7 @@ index a22b64aa9..e50924dd4 100644
  
  			// Or regular wave
  		}
-@@ -2562,6 +3164,32 @@ static_assert(kNumEnvelopeStages < 8, "Too many envelope stages");
+@@ -2562,6 +3206,32 @@ static_assert(kNumEnvelopeStages < 8, "Too many envelope stages");
  static_assert(kNumVoicePriorities < 4, "Too many priority options");
  
  // Higher numbers are lower priority. 1 is top priority. Will never return 0, because nextVoiceState starts at 1
@@ -72262,7 +72996,7 @@ index a22b64aa9..e50924dd4 100644
  uint32_t Voice::getPriorityRating() const {
  	return
  	    // Bits 30-31 - manual priority setting
-@@ -2574,7 +3202,7 @@ uint32_t Voice::getPriorityRating() const {
+@@ -2574,7 +3244,7 @@ uint32_t Voice::getPriorityRating() const {
  	    + ((uint32_t)std::min<size_t>(sound.numActiveVoices(), 7) << 27)
  
  	    // Bits 24-26 - envelope state
@@ -72272,7 +73006,7 @@ index a22b64aa9..e50924dd4 100644
  	    // Bits  0-23 - time entered
  	    + ((uint32_t)(-envelopes[0].timeEnteredState) & (0xFFFFFFFF >> 8));
 diff --git a/src/deluge/model/voice/voice.h b/src/deluge/model/voice/voice.h
-index 33be91e25..ba59497c7 100644
+index 33be91e25..0cc4bdeb7 100644
 --- a/src/deluge/model/voice/voice.h
 +++ b/src/deluge/model/voice/voice.h
 @@ -18,7 +18,9 @@
@@ -72320,11 +73054,13 @@ index 33be91e25..ba59497c7 100644
  	void expressionEventImmediate(const Sound& sound, int32_t voiceLevelValue, int32_t s);
  	void expressionEventSmooth(int32_t newValue, int32_t s);
  
-@@ -159,4 +170,5 @@ private:
+@@ -159,4 +170,7 @@ private:
  	bool areAllUnisonPartsInactive(ModelStackWithSoundFlags& modelStack) const;
  	void setupPorta(const Sound& sound);
  	int32_t combineExpressionValues(const Sound& sound, int32_t expressionDimension) const;
 +	void applyStartOffsetToGuide(VoiceSamplePlaybackGuide& guide, const Source& source, int32_t startOffsetParam);
++	void applySliceToGuide(VoiceSamplePlaybackGuide& guide, const Source& source, int32_t startOffsetParam,
++	                       const Sound& sound);
  };
 diff --git a/src/deluge/model/voice/voice_sample.cpp b/src/deluge/model/voice/voice_sample.cpp
 index 27539505a..dddea4065 100644
@@ -76063,6 +76799,79 @@ index 9eca346b7..31f46a097 100644
  	void recalculateCVChannelVoltage(uint8_t channel);
  	void switchGateOff(int32_t channel);
  	void switchGateOn(int32_t channel, int32_t doInstantlyIfPossible = false);
+diff --git a/src/deluge/processing/sample_slices.h b/src/deluge/processing/sample_slices.h
+new file mode 100644
+index 000000000..b110cb5b0
+--- /dev/null
++++ b/src/deluge/processing/sample_slices.h
+@@ -0,0 +1,67 @@
++/*
++ * Copyright © 2026 thisisbribery
++ *
++ * This file is part of The Synthstrom Audible Deluge Firmware.
++ *
++ * The Synthstrom Audible Deluge Firmware is free software: you can redistribute it and/or modify it under the
++ * terms of the GNU General Public License as published by the Free Software Foundation,
++ * either version 3 of the License, or (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY;
++ * without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
++ * See the GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License along with this program.
++ * If not, see <https://www.gnu.org/licenses/>.
++ */
++
++// AUTOSLICE: osc 1's sample region is split evenly into N slices, and the start offset param (Custom 2) picks the
++// slice. Nothing is chopped: each note just plays from its slice's start to its slice's end.
++//
++// The slice is read from the param as a position in the sample, so a step locked to slice 9 of 16 plays slice 5 of
++// 8 after a reslice (the same part of the audio). One full sample length is 2^30 in the param's final value (as the
++// start offset reads it), and the preset value is twice the final value.
++
++#pragma once
++
++#include <cstdint>
++
++class Sound;
++
++namespace deluge::slices {
++
++constexpr int32_t kMaxSlices = 64;
++constexpr int32_t kDefaultSlices = 16;
++
++/// The slice (0 to n-1) a final param value points at. Wraps, so a negative value counts back from the end
++[[gnu::always_inline]] inline int32_t sliceFromFinal(int32_t finalValue, int32_t n) {
++	uint32_t position = static_cast<uint32_t>(finalValue) & ((1u << 30) - 1);
++	return static_cast<int32_t>((static_cast<uint64_t>(position) * static_cast<uint32_t>(n)) >> 30);
++}
++
++/// The slice a preset (knob / automation) value points at
++inline int32_t sliceFromPreset(int32_t presetValue, int32_t n) {
++	return sliceFromFinal(presetValue >> 1, n);
++}
++
++/// The preset value just past the start of slice s of n (by 1/256 of the sample, under half the narrowest slice), so
++/// rounding never lands on a neighbour and a reslice keeps slice starts lined up (slice 9 of 16 = slice 5 of 8)
++inline int32_t presetForSlice(int32_t s, int32_t n) {
++	int64_t finalValue = ((static_cast<int64_t>(s)) << 30) / n + ((1 << 30) >> 8);
++	return static_cast<int32_t>(finalValue * 2);
++}
++
++/// Slice s of n of the region [regionStart, regionEnd), in samples
++inline void sliceBounds(int32_t s, int32_t n, uint32_t regionStart, uint32_t regionEnd, uint32_t* sliceStart,
++                        uint32_t* sliceEnd) {
++	uint64_t length = regionEnd > regionStart ? regionEnd - regionStart : 0;
++	*sliceStart = regionStart + static_cast<uint32_t>((length * s) / n);
++	*sliceEnd = regionStart + static_cast<uint32_t>((length * (s + 1)) / n);
++}
++
++/// While the UI retriggers a held step or audition pad, the slice it wants heard. A held step's lock isn't the
++/// param's current value (that's the playhead's), so the voice can't read it from the param.
++inline const Sound* auditionSound = nullptr;
++inline int32_t auditionSlice = -1;
++
++} // namespace deluge::slices
 diff --git a/src/deluge/processing/sound/drum_synth_params.h b/src/deluge/processing/sound/drum_synth_params.h
 new file mode 100644
 index 000000000..5f60c27db
@@ -76436,7 +77245,7 @@ index 000000000..5f60c27db
 +
 +} // namespace deluge::dsp::drum_synth
 diff --git a/src/deluge/processing/sound/sound.cpp b/src/deluge/processing/sound/sound.cpp
-index 5f4a82450..e1ed344c1 100644
+index 5f4a82450..d18db02cb 100644
 --- a/src/deluge/processing/sound/sound.cpp
 +++ b/src/deluge/processing/sound/sound.cpp
 @@ -18,9 +18,12 @@
@@ -76470,7 +77279,15 @@ index 5f4a82450..e1ed344c1 100644
  #include "model/song/song.h"
  #include "model/timeline_counter.h"
  #include "model/voice/voice.h"
-@@ -67,10 +73,14 @@
+@@ -50,6 +56,7 @@
+ #include "modulation/patch/patcher.h"
+ #include "playback/playback_handler.h"
+ #include "processing/engines/audio_engine.h"
++#include "processing/sample_slices.h"
+ #include "processing/sound/sound_instrument.h"
+ #include "storage/audio/audio_file_manager.h"
+ #include "storage/flash_storage.h"
+@@ -67,10 +74,14 @@
  #include <limits>
  #include <ranges>
  
@@ -76485,7 +77302,7 @@ index 5f4a82450..e1ed344c1 100644
  }
  
  constexpr Patcher::Config kPatcherConfigForSound = {
-@@ -145,6 +155,7 @@ void Sound::initParams(ParamManager* paramManager) {
+@@ -145,6 +156,7 @@ void Sound::initParams(ParamManager* paramManager) {
  	    getParamFromUserValue(params::GLOBAL_VOLUME_POST_FX, kDefaultSoundVolumeUserValue));
  	patchedParams->params[params::GLOBAL_VOLUME_POST_REVERB_SEND].setCurrentValueBasicForSetup(0);
  	patchedParams->params[params::LOCAL_FOLD].setCurrentValueBasicForSetup(-2147483648);
@@ -76493,7 +77310,7 @@ index 5f4a82450..e1ed344c1 100644
  	patchedParams->params[params::LOCAL_HPF_RESONANCE].setCurrentValueBasicForSetup(-2147483648);
  	patchedParams->params[params::LOCAL_HPF_FREQ].setCurrentValueBasicForSetup(-2147483648);
  	patchedParams->params[params::LOCAL_HPF_MORPH].setCurrentValueBasicForSetup(-2147483648);
-@@ -177,6 +188,8 @@ void Sound::initParams(ParamManager* paramManager) {
+@@ -177,6 +189,8 @@ void Sound::initParams(ParamManager* paramManager) {
  	patchedParams->params[params::GLOBAL_LFO_FREQ_2].setCurrentValueBasicForSetup(
  	    getParamFromUserValue(params::GLOBAL_LFO_FREQ_2, 30));
  	patchedParams->params[params::LOCAL_PAN].setCurrentValueBasicForSetup(0);
@@ -76502,7 +77319,7 @@ index 5f4a82450..e1ed344c1 100644
  	patchedParams->params[params::LOCAL_NOISE_VOLUME].setCurrentValueBasicForSetup(-2147483648);
  	patchedParams->params[params::GLOBAL_MOD_FX_DEPTH].setCurrentValueBasicForSetup(0);
  	patchedParams->params[params::GLOBAL_MOD_FX_RATE].setCurrentValueBasicForSetup(0);
-@@ -221,6 +234,114 @@ void Sound::setupAsSample(ParamManagerForTimeline* paramManager) {
+@@ -221,6 +235,114 @@ void Sound::setupAsSample(ParamManagerForTimeline* paramManager) {
  	doneReadingFromFile();
  }
  
@@ -76617,7 +77434,7 @@ index 5f4a82450..e1ed344c1 100644
  void Sound::setupAsDefaultSynth(ParamManager* paramManager) {
  
  	PatchedParamSet* patchedParams = paramManager->getPatchedParamSet();
-@@ -259,7 +380,34 @@ void Sound::setupAsDefaultSynth(ParamManager* paramManager) {
+@@ -259,7 +381,34 @@ void Sound::setupAsDefaultSynth(ParamManager* paramManager) {
  	doneReadingFromFile();
  }
  
@@ -76652,7 +77469,7 @@ index 5f4a82450..e1ed344c1 100644
  
  	if (song_firmware_version < FirmwareVersion::official({4, 0, 0, "beta"})) {
  
-@@ -325,6 +473,328 @@ void Sound::setupAsBlankSynth(ParamManager* paramManager, bool is_dx) {
+@@ -325,6 +474,328 @@ void Sound::setupAsBlankSynth(ParamManager* paramManager, bool is_dx) {
  	doneReadingFromFile();
  }
  
@@ -76981,7 +77798,7 @@ index 5f4a82450..e1ed344c1 100644
  ModFXType Sound::getModFXType() {
  	return modFXType_;
  }
-@@ -332,8 +802,18 @@ ModFXType Sound::getModFXType() {
+@@ -332,8 +803,18 @@ ModFXType Sound::getModFXType() {
  // Returns false if not enough ram
  bool Sound::setModFXType(ModFXType newType) {
  
@@ -77001,7 +77818,7 @@ index 5f4a82450..e1ed344c1 100644
  		modfx.setupBuffer();
  		disableGrain();
  	}
-@@ -435,6 +915,9 @@ Error Sound::readTagFromFileOrError(Deserializer& reader, char const* tagName, P
+@@ -435,6 +916,9 @@ Error Sound::readTagFromFileOrError(Deserializer& reader, char const* tagName, P
  		if (synthMode != SynthMode::RINGMOD) { // Compatibility with old XML files
  			synthMode = stringToSynthMode(contents);
  		}
@@ -77011,7 +77828,7 @@ index 5f4a82450..e1ed344c1 100644
  		// Uart::print("synth mode set to: ");
  		// Uart::println(synthMode);
  		reader.exitTag("mode");
-@@ -638,6 +1121,27 @@ Error Sound::readTagFromFileOrError(Deserializer& reader, char const* tagName, P
+@@ -638,6 +1122,27 @@ Error Sound::readTagFromFileOrError(Deserializer& reader, char const* tagName, P
  		reader.exitTag("unison", true);
  	}
  
@@ -77039,7 +77856,7 @@ index 5f4a82450..e1ed344c1 100644
  	else if (!strcmp(tagName, "oscAPitchAdjust")) {
  		ENSURE_PARAM_MANAGER_EXISTS
  		patchedParams->readParam(reader, patchedParamsSummary, params::LOCAL_OSC_A_PITCH_ADJUST, readAutomationUpToPos);
-@@ -1249,6 +1753,39 @@ Error Sound::readTagFromFileOrError(Deserializer& reader, char const* tagName, P
+@@ -1249,6 +1754,39 @@ Error Sound::readTagFromFileOrError(Deserializer& reader, char const* tagName, P
  		reader.exitTag("envelope3", true);
  	}
  
@@ -77079,7 +77896,7 @@ index 5f4a82450..e1ed344c1 100644
  	else if (!strcmp(tagName, "polyphonic")) {
  		polyphonic = stringToPolyphonyMode(reader.readTagOrAttributeValue());
  		reader.exitTag("polyphonic");
-@@ -1280,6 +1817,11 @@ Error Sound::readTagFromFileOrError(Deserializer& reader, char const* tagName, P
+@@ -1280,6 +1818,11 @@ Error Sound::readTagFromFileOrError(Deserializer& reader, char const* tagName, P
  		patchedParams->readParam(reader, patchedParamsSummary, params::LOCAL_FOLD, readAutomationUpToPos);
  		reader.exitTag("waveFold");
  	}
@@ -77091,7 +77908,7 @@ index 5f4a82450..e1ed344c1 100644
  	else if (!strcmp(tagName, "midiOutput")) {
  		reader.match('{');
  		while (*(tagName = reader.readNextTagOrAttributeName())) {
-@@ -1347,6 +1889,13 @@ PatchCableAcceptance Sound::maySourcePatchToParam(PatchSource s, uint8_t p, Para
+@@ -1347,6 +1890,13 @@ PatchCableAcceptance Sound::maySourcePatchToParam(PatchSource s, uint8_t p, Para
  		return PatchCableAcceptance::DISALLOWED; // Can't patch local source to global param
  	}
  
@@ -77105,7 +77922,7 @@ index 5f4a82450..e1ed344c1 100644
  	PatchedParamSet* patchedParams = paramManager->getPatchedParamSet();
  
  	switch (p) {
-@@ -1378,7 +1927,9 @@ PatchCableAcceptance Sound::maySourcePatchToParam(PatchSource s, uint8_t p, Para
+@@ -1378,7 +1928,9 @@ PatchCableAcceptance Sound::maySourcePatchToParam(PatchSource s, uint8_t p, Para
  		                                                                      : PatchCableAcceptance::EDITABLE;
  
  	case params::LOCAL_CARRIER_0_FEEDBACK:
@@ -77116,7 +77933,7 @@ index 5f4a82450..e1ed344c1 100644
  			return PatchCableAcceptance::DISALLOWED;
  		}
  		return (isSourceActiveEver(0, paramManager)
-@@ -1402,7 +1953,9 @@ PatchCableAcceptance Sound::maySourcePatchToParam(PatchSource s, uint8_t p, Para
+@@ -1402,7 +1954,9 @@ PatchCableAcceptance Sound::maySourcePatchToParam(PatchSource s, uint8_t p, Para
  		                                                                      : PatchCableAcceptance::EDITABLE;
  
  	case params::LOCAL_CARRIER_1_FEEDBACK:
@@ -77127,7 +77944,7 @@ index 5f4a82450..e1ed344c1 100644
  			return PatchCableAcceptance::DISALLOWED;
  		}
  		return (isSourceActiveEver(1, paramManager)
-@@ -1514,7 +2067,8 @@ void Sound::noteOn(ModelStackWithThreeMainThings* modelStack, ArpeggiatorBase* a
+@@ -1514,7 +2068,8 @@ void Sound::noteOn(ModelStackWithThreeMainThings* modelStack, ArpeggiatorBase* a
  
  	ModelStackWithSoundFlags* modelStackWithSoundFlags = modelStack->addSoundFlags();
  
@@ -77137,7 +77954,7 @@ index 5f4a82450..e1ed344c1 100644
  	      || (modelStackWithSoundFlags->checkSourceEverActive(1))
  	      || (paramManager->getPatchedParamSet()->params[params::LOCAL_NOISE_VOLUME].containsSomething(-2147483648))))
  	    [[unlikely]] {
-@@ -1609,21 +2163,25 @@ void Sound::noteOnPostArpeggiator(ModelStackWithSoundFlags* modelStack, int32_t
+@@ -1609,21 +2164,25 @@ void Sound::noteOnPostArpeggiator(ModelStackWithSoundFlags* modelStack, int32_t
  
  	auto* paramManager = static_cast<ParamManagerForTimeline*>(modelStack->paramManager);
  
@@ -77167,7 +77984,7 @@ index 5f4a82450..e1ed344c1 100644
  			    || std::ranges::any_of(std::views::iota(0, kNumSources),
  			                           [&](int32_t s) {
  				                           return isSourceActiveCurrently(s, paramManager)
-@@ -1646,7 +2204,17 @@ void Sound::noteOnPostArpeggiator(ModelStackWithSoundFlags* modelStack, int32_t
+@@ -1646,7 +2205,17 @@ void Sound::noteOnPostArpeggiator(ModelStackWithSoundFlags* modelStack, int32_t
  		}
  	}
  
@@ -77186,7 +78003,7 @@ index 5f4a82450..e1ed344c1 100644
  		(*voiceForLegato)->changeNoteCode(modelStack, noteCodePreArp, noteCodePostArp, fromMIDIChannel, mpeValues);
  	}
  	else {
-@@ -1654,6 +2222,11 @@ void Sound::noteOnPostArpeggiator(ModelStackWithSoundFlags* modelStack, int32_t
+@@ -1654,6 +2223,11 @@ void Sound::noteOnPostArpeggiator(ModelStackWithSoundFlags* modelStack, int32_t
  			const ActiveVoice& voice = voiceToReuse != nullptr ? *voiceToReuse : this->acquireVoice();
  			int32_t envelopePositions[kNumEnvelopes];
  
@@ -77198,7 +78015,7 @@ index 5f4a82450..e1ed344c1 100644
  			if (voiceToReuse != nullptr) [[unlikely]] {
  				// The osc phases and stuff will remain
  				for (int32_t e = 0; e < kNumEnvelopes; e++) {
-@@ -1692,6 +2265,8 @@ void Sound::noteOnPostArpeggiator(ModelStackWithSoundFlags* modelStack, int32_t
+@@ -1692,6 +2266,8 @@ void Sound::noteOnPostArpeggiator(ModelStackWithSoundFlags* modelStack, int32_t
  
  	lastNoteCode = noteCodePostArp; // Store for porta. We store that at both note-on and note-off.
  
@@ -77207,7 +78024,7 @@ index 5f4a82450..e1ed344c1 100644
  	// Send midi out for sound drums
  	if (outputMidiChannel != MIDI_CHANNEL_NONE) {
  		int32_t outputNoteCode = noteCodePostArp;
-@@ -1708,9 +2283,9 @@ void Sound::noteOnPostArpeggiator(ModelStackWithSoundFlags* modelStack, int32_t
+@@ -1708,9 +2284,9 @@ void Sound::noteOnPostArpeggiator(ModelStackWithSoundFlags* modelStack, int32_t
  		midiEngine.sendNote(this, true, outputNoteCode, velocity, outputMidiChannel, 0);
  
  		// If the note doesn't have a tail (for ONCE samples for example and if ARP is OFF), we will never get a noteOff
@@ -77219,7 +78036,7 @@ index 5f4a82450..e1ed344c1 100644
  		}
  	}
  }
-@@ -1778,6 +2353,8 @@ void Sound::allNotesOff(ModelStackWithThreeMainThings* modelStack, ArpeggiatorBa
+@@ -1778,6 +2354,8 @@ void Sound::allNotesOff(ModelStackWithThreeMainThings* modelStack, ArpeggiatorBa
  
  // noteCode = ALL_NOTES_OFF (default) means stop *any* voice, regardless of noteCode
  void Sound::noteOffPostArpeggiator(ModelStackWithSoundFlags* modelStack, int32_t noteCode) {
@@ -77228,7 +78045,7 @@ index 5f4a82450..e1ed344c1 100644
  	// Send midi note offs out for specific notes,
  	// but only if the type of sound allows note tails (if not, note off was already sent right after its note on)
  	if (outputMidiChannel != MIDI_CHANNEL_NONE && allowNoteTails(modelStack, true)) {
-@@ -1865,6 +2442,16 @@ void Sound::noteOffPostArpeggiator(ModelStackWithSoundFlags* modelStack, int32_t
+@@ -1865,6 +2443,16 @@ void Sound::noteOffPostArpeggiator(ModelStackWithSoundFlags* modelStack, int32_t
  		midiEngine.sendAllNotesOff(this, outputMidiChannel, kMIDIOutputFilterNoMPE);
  	}
  
@@ -77245,7 +78062,7 @@ index 5f4a82450..e1ed344c1 100644
  	if (voices_.empty()) {
  		return;
  	}
-@@ -1927,6 +2514,11 @@ justSwitchOff:
+@@ -1927,6 +2515,11 @@ justSwitchOff:
  bool Sound::allowNoteTails(ModelStackWithSoundFlags* modelStack, bool disregardSampleLoop) {
  	// Return yes unless all active sources are play-once samples, or envelope 0 has no sustain
  
@@ -77257,7 +78074,18 @@ index 5f4a82450..e1ed344c1 100644
  	// If arp on, then definitely yes
  	ArpeggiatorSettings* arpSettings = getArpSettings((InstrumentClip*)modelStack->getTimelineCounterAllowNull());
  	if ((arpSettings != nullptr) && arpSettings->mode != ArpMode::OFF) {
-@@ -2176,7 +2768,7 @@ void Sound::reassessRenderSkippingStatus(ModelStackWithSoundFlags* modelStack, b
+@@ -2016,6 +2609,10 @@ int32_t Sound::hasCutOrLoopModeSamples(ParamManagerForTimeline* paramManager, in
+ 				*anyLooping = true;
+ 			}
+ 			int32_t length = sources[s].getLengthInSamplesAtSystemSampleRate(note);
++			// AUTOSLICE: a new step on a sliced row is one slice long
++			if (s == 0 && sources[s].isSliced()) {
++				length /= sources[s].sliceCount;
++			}
+ 
+ 			// TODO: need a bit here to take into account the fact that the note pitch may well have lengthened or
+ 			// shortened the sample
+@@ -2176,7 +2773,7 @@ void Sound::reassessRenderSkippingStatus(ModelStackWithSoundFlags* modelStack, b
  	// A note that couldn't get a voice yet is only ever started from render(), so we must keep rendering while one is
  	// pending - otherwise it'd stay pending forever (issue #2262)
  	bool skippingStatusNow =
@@ -77266,7 +78094,7 @@ index 5f4a82450..e1ed344c1 100644
  	     && ((arpSettings == nullptr) || !getArp()->hasAnyInputNotesActive() || arpSettings->mode == ArpMode::OFF)
  	     && !getArp()->hasPendingNotes(arpSettings));
  
-@@ -2381,9 +2973,38 @@ void Sound::process_postarp_notes(ModelStackWithSoundFlags* modelStackWithSoundF
+@@ -2381,9 +2978,38 @@ void Sound::process_postarp_notes(ModelStackWithSoundFlags* modelStackWithSoundF
  	}
  }
  
@@ -77305,7 +78133,7 @@ index 5f4a82450..e1ed344c1 100644
  
  	if (skippingRendering) {
  		compressor.gainReduction = 0;
-@@ -2392,6 +3013,15 @@ void Sound::render(ModelStackWithThreeMainThings* modelStack, std::span<StereoSa
+@@ -2392,6 +3018,15 @@ void Sound::render(ModelStackWithThreeMainThings* modelStack, std::span<StereoSa
  
  	ParamManagerForTimeline* paramManager = (ParamManagerForTimeline*)modelStack->paramManager;
  
@@ -77321,7 +78149,7 @@ index 5f4a82450..e1ed344c1 100644
  	// Do global LFO
  	if (paramManager->getPatchCableSet()->isSourcePatchedToSomething(PatchSource::LFO_GLOBAL_1)) {
  		const auto patchSourceLFOGlobalUnderlying = util::to_underlying(PatchSource::LFO_GLOBAL_1);
-@@ -2496,18 +3126,31 @@ void Sound::render(ModelStackWithThreeMainThings* modelStack, std::span<StereoSa
+@@ -2496,18 +3131,31 @@ void Sound::render(ModelStackWithThreeMainThings* modelStack, std::span<StereoSa
  
  	// Setup delay
  	Delay::State delayWorkingState{};
@@ -77356,7 +78184,7 @@ index 5f4a82450..e1ed344c1 100644
  
  	// FIXME(@stellar-aria): if we have simulataneous sounds rendering, they'll overwrite
  	// each other in this buffer. It probably should be object or thread-local
-@@ -2517,12 +3160,24 @@ void Sound::render(ModelStackWithThreeMainThings* modelStack, std::span<StereoSa
+@@ -2517,12 +3165,24 @@ void Sound::render(ModelStackWithThreeMainThings* modelStack, std::span<StereoSa
  	std::span sound_mono{sound_memory, output.size()};
  	std::span sound_stereo{(StereoSample*)sound_memory, output.size()};
  
@@ -77384,7 +78212,7 @@ index 5f4a82450..e1ed344c1 100644
  
  		// Setup filters
  		bool thisHasFilters = hasFilters();
-@@ -2538,12 +3193,20 @@ void Sound::render(ModelStackWithThreeMainThings* modelStack, std::span<StereoSa
+@@ -2538,12 +3198,20 @@ void Sound::render(ModelStackWithThreeMainThings* modelStack, std::span<StereoSa
  		    thisHasFilters
  		    && (paramManager->getPatchCableSet()->doesParamHaveSomethingPatchedToIt(params::LOCAL_HPF_FREQ)
  		        || (hpfFreq != std::numeric_limits<q31_t>::min()) || (hpfMorph > std::numeric_limits<q31_t>::min()));
@@ -77405,7 +78233,7 @@ index 5f4a82450..e1ed344c1 100644
  			if (!stillGoing) {
  				this->checkVoiceExists(voice, "E201");
  				this->freeActiveVoice(voice, modelStackWithSoundFlags, false);
-@@ -2605,9 +3268,33 @@ void Sound::render(ModelStackWithThreeMainThings* modelStack, std::span<StereoSa
+@@ -2605,9 +3273,33 @@ void Sound::render(ModelStackWithThreeMainThings* modelStack, std::span<StereoSa
  	int32_t modFXDepth = paramFinalValues[params::GLOBAL_MOD_FX_DEPTH - params::FIRST_GLOBAL];
  	int32_t modFXRate = paramFinalValues[params::GLOBAL_MOD_FX_RATE - params::FIRST_GLOBAL];
  
@@ -77440,7 +78268,7 @@ index 5f4a82450..e1ed344c1 100644
  	processStutter(sound_stereo, paramManager);
  
  	processReverbSendAndVolume(sound_stereo, reverbBuffer, postFXVolume, postReverbVolume, reverbSendAmount, 0, true);
-@@ -2615,7 +3302,7 @@ void Sound::render(ModelStackWithThreeMainThings* modelStack, std::span<StereoSa
+@@ -2615,7 +3307,7 @@ void Sound::render(ModelStackWithThreeMainThings* modelStack, std::span<StereoSa
  	q31_t compThreshold = paramManager->getUnpatchedParamSet()->getValue(params::UNPATCHED_COMPRESSOR_THRESHOLD);
  	compressor.setThreshold(compThreshold);
  	if (compThreshold > 0) {
@@ -77449,7 +78277,7 @@ index 5f4a82450..e1ed344c1 100644
  	}
  	else {
  		compressor.reset();
-@@ -2893,21 +3580,35 @@ const uint8_t patchedParamsWhichShouldBeZeroIfNoKnobAssigned[] = {
+@@ -2893,21 +3585,35 @@ const uint8_t patchedParamsWhichShouldBeZeroIfNoKnobAssigned[] = {
      params::LOCAL_PITCH_ADJUST, params::LOCAL_OSC_A_PITCH_ADJUST, params::LOCAL_OSC_B_PITCH_ADJUST,
      params::LOCAL_MODULATOR_0_PITCH_ADJUST, params::LOCAL_MODULATOR_1_PITCH_ADJUST};
  
@@ -77485,7 +78313,7 @@ index 5f4a82450..e1ed344c1 100644
  		ModelStackWithParamId* modelStackWithParamId =
  		    modelStackWithParamCollection->addParamId(patchedParamsWhichShouldBeZeroIfNoKnobAssigned[i]);
  		ModelStackWithAutoParam* modelStackWithAutoParam = modelStackWithParamId->paramCollection->getAutoParamFromId(
-@@ -2985,6 +3686,15 @@ void Sound::doneReadingFromFile() {
+@@ -2985,6 +3691,15 @@ void Sound::doneReadingFromFile() {
  	for (int32_t m = 0; m < kNumModulators; m++) {
  		recalculateModulatorTransposer(m, nullptr);
  	}
@@ -77501,7 +78329,7 @@ index 5f4a82450..e1ed344c1 100644
  }
  
  // Set cents for master transpose
-@@ -3042,6 +3752,32 @@ void Sound::setupUnisonStereoSpread() {
+@@ -3042,6 +3757,32 @@ void Sound::setupUnisonStereoSpread() {
  	}
  }
  
@@ -77534,7 +78362,7 @@ index 5f4a82450..e1ed344c1 100644
  void Sound::calculateEffectiveVolume() {
  	// volumeNeutralValueForUnison = (float)getParamNeutralValue(params::LOCAL_VOLUME) / sqrt(numUnison);
  	volumeNeutralValueForUnison = (float)134217728 / sqrtf(numUnison);
-@@ -3053,8 +3789,36 @@ void Sound::setSynthMode(SynthMode value, Song* song) {
+@@ -3053,8 +3794,36 @@ void Sound::setSynthMode(SynthMode value, Song* song) {
  	killAllVoices(); // This saves a lot of potential problems, to do with samples playing. E002 was being caused
  
  	SynthMode oldSynthMode = synthMode;
@@ -77571,7 +78399,7 @@ index 5f4a82450..e1ed344c1 100644
  	// Change mod knob functions over. Switching *to* FM...
  	if (synthMode == SynthMode::FM && oldSynthMode != SynthMode::FM) {
  		for (int32_t f = 0; f < kNumModButtons; f++) {
-@@ -3099,6 +3863,187 @@ void Sound::setSynthMode(SynthMode value, Song* song) {
+@@ -3099,6 +3868,187 @@ void Sound::setSynthMode(SynthMode value, Song* song) {
  	setupPatchingForAllParamManagers(song);
  }
  
@@ -77759,7 +78587,7 @@ index 5f4a82450..e1ed344c1 100644
  void Sound::setModulatorTranspose(int32_t m, int32_t value, ModelStackWithSoundFlags* modelStack) {
  	modulatorTranspose[m] = value;
  	recalculateAllVoicePhaseIncrements(modelStack);
-@@ -3212,7 +4157,7 @@ bool Sound::anyNoteIsOn() {
+@@ -3212,7 +4162,7 @@ bool Sound::anyNoteIsOn() {
  		return (getArp()->hasAnyInputNotesActive());
  	}
  
@@ -77768,7 +78596,7 @@ index 5f4a82450..e1ed344c1 100644
  }
  
  bool Sound::hasFilters() {
-@@ -3401,6 +4346,7 @@ Error Sound::readSourceFromFile(Deserializer& reader, int32_t s, ParamManagerFor
+@@ -3401,6 +4351,7 @@ Error Sound::readSourceFromFile(Deserializer& reader, int32_t s, ParamManagerFor
  				return Error::INSUFFICIENT_RAM;
  			}
  			int len = reader.readTagOrAttributeValueHexBytes(patch->params, 156);
@@ -77776,7 +78604,7 @@ index 5f4a82450..e1ed344c1 100644
  			reader.exitTag("dx7patch");
  		}
  		else if (!strcmp(tagName, "dx7randomdetune")) {
-@@ -3411,6 +4357,21 @@ Error Sound::readSourceFromFile(Deserializer& reader, int32_t s, ParamManagerFor
+@@ -3411,6 +4362,21 @@ Error Sound::readSourceFromFile(Deserializer& reader, int32_t s, ParamManagerFor
  			patch->random_detune = reader.readTagOrAttributeValueInt();
  			reader.exitTag("dx7randomdetune");
  		}
@@ -77798,7 +78626,7 @@ index 5f4a82450..e1ed344c1 100644
  		else if (!strcmp(tagName, "dx7enginemode")) {
  			DxPatch* patch = source->ensureDxPatch();
  			if (patch == nullptr) {
-@@ -3433,6 +4394,49 @@ Error Sound::readSourceFromFile(Deserializer& reader, int32_t s, ParamManagerFor
+@@ -3433,6 +4399,75 @@ Error Sound::readSourceFromFile(Deserializer& reader, int32_t s, ParamManagerFor
  			source->timeStretchAmount = reader.readTagOrAttributeValueInt();
  			reader.exitTag("timeStretchAmount");
  		}
@@ -77809,6 +78637,32 @@ index 5f4a82450..e1ed344c1 100644
 +		else if (!strcmp(tagName, "offsetWraps")) {
 +			source->offsetWraps = reader.readTagOrAttributeValueInt();
 +			reader.exitTag("offsetWraps");
++		}
++		else if (!strcmp(tagName, "sliceStarts")) {
++			// AUTOSLICE: written after fileName, so osc 1's one sample range exists by now
++			uint8_t bytes[4 * deluge::slices::kMaxSlices];
++			int32_t numBytes = reader.readTagOrAttributeValueHexBytes(bytes, sizeof(bytes));
++			// Four bytes per slice; test4 songs wrote two (the slice count is read by now, so the length tells)
++			int32_t bytesPerSlice = (source->sliceCount >= 2 && numBytes == 2 * source->sliceCount) ? 2 : 4;
++			if (source->oscType == OscType::SAMPLE && source->ranges.elementSize == sizeof(MultisampleRange)
++			    && source->ranges.getNumElements() == 1) {
++				auto* range = static_cast<MultisampleRange*>(source->ranges.getElement(0));
++				for (int32_t i = 0; i < numBytes / bytesPerSlice; i++) {
++					const uint8_t* b = &bytes[bytesPerSlice * i];
++					int32_t move = (bytesPerSlice == 2) ? static_cast<int16_t>((b[0] << 8) | b[1])
++					                                    : static_cast<int32_t>((static_cast<uint32_t>(b[0]) << 24)
++					                                                           | (b[1] << 16) | (b[2] << 8) | b[3]);
++					if (move != 0) {
++						range->sampleHolder.setSliceStartMove(i, move, false); // Region not read yet
++					}
++				}
++			}
++			reader.exitTag("sliceStarts");
++		}
++		else if (!strcmp(tagName, "sliceCount")) {
++			int32_t count = reader.readTagOrAttributeValueInt();
++			source->sliceCount = (count >= 2) ? std::min<int32_t>(count, deluge::slices::kMaxSlices) : 0;
++			reader.exitTag("sliceCount");
 +		}
 +		else if (!strcmp(tagName, "bsDensity")) {
 +			source->bsDensity = std::clamp<int32_t>(reader.readTagOrAttributeValueInt(), 1, 9);
@@ -77848,7 +78702,7 @@ index 5f4a82450..e1ed344c1 100644
  		else if (!strcmp(tagName, "linearInterpolation")) {
  			if (reader.readTagOrAttributeValueInt()) {
  				source->sampleControls.interpolationMode = InterpolationMode::LINEAR;
-@@ -3634,6 +4638,33 @@ void Sound::writeSourceToFile(Serializer& writer, int32_t s, char const* tagName
+@@ -3634,6 +4669,33 @@ void Sound::writeSourceToFile(Serializer& writer, int32_t s, char const* tagName
  
  	if (synthMode != SynthMode::FM) {
  		writer.writeAttribute("type", oscTypeToString(source->oscType));
@@ -77882,7 +78736,7 @@ index 5f4a82450..e1ed344c1 100644
  	}
  
  	// If (multi)sample...
-@@ -3643,6 +4674,12 @@ void Sound::writeSourceToFile(Serializer& writer, int32_t s, char const* tagName
+@@ -3643,6 +4705,16 @@ void Sound::writeSourceToFile(Serializer& writer, int32_t s, char const* tagName
  		writer.writeAttribute("reversed", source->sampleControls.reversed);
  		writer.writeAttribute("timeStretchEnable", source->sampleControls.pitchAndSpeedAreIndependent);
  		writer.writeAttribute("timeStretchAmount", source->timeStretchAmount);
@@ -77892,10 +78746,32 @@ index 5f4a82450..e1ed344c1 100644
 +		if (source->sampleControls.chopStretch) {
 +			writer.writeAttribute("chopStretch", 1);
 +		}
++		// AUTOSLICE: only when on, so stock firmware and older songs never see it
++		if (source->sliceCount >= 2) {
++			writer.writeAttribute("sliceCount", (int32_t)source->sliceCount);
++		}
  		if (source->sampleControls.interpolationMode == InterpolationMode::LINEAR) {
  			writer.writeAttribute("linearInterpolation", 1);
  		}
-@@ -3767,6 +4804,11 @@ void Sound::writeSourceToFile(Serializer& writer, int32_t s, char const* tagName
+@@ -3674,6 +4746,17 @@ void Sound::writeSourceToFile(Serializer& writer, int32_t s, char const* tagName
+ 			if (range->sampleHolder.cents) {
+ 				writer.writeAttribute("cents", range->sampleHolder.cents);
+ 			}
++			// AUTOSLICE: Custom 3 slice start moves, four bytes per slice (big-endian samples), only once one moved
++			if (numRanges == 1 && source->sliceCount >= 2 && range->sampleHolder.hasSliceStartMoves()) {
++				uint8_t bytes[4 * deluge::slices::kMaxSlices];
++				for (int32_t i = 0; i < source->sliceCount; i++) {
++					uint32_t move = static_cast<uint32_t>(range->sampleHolder.getSliceStartMove(i));
++					for (int32_t b = 0; b < 4; b++) {
++						bytes[4 * i + b] = (move >> (24 - 8 * b)) & 0xFF;
++					}
++				}
++				writer.writeAttributeHexBytes("sliceStarts", bytes, 4 * source->sliceCount);
++			}
+ 
+ 			writer.writeOpeningTagEnd();
+ 
+@@ -3767,6 +4850,11 @@ void Sound::writeSourceToFile(Serializer& writer, int32_t s, char const* tagName
  			}
  			goto justCloseTag;
  		}
@@ -77907,7 +78783,7 @@ index 5f4a82450..e1ed344c1 100644
  		else {
  justCloseTag:
  			writer.closeTag();
-@@ -3856,6 +4898,18 @@ bool Sound::readParamTagFromFile(Deserializer& reader, char const* tagName, Para
+@@ -3856,6 +4944,18 @@ bool Sound::readParamTagFromFile(Deserializer& reader, char const* tagName, Para
  		patchedParams->readParam(reader, patchedParamsSummary, params::LOCAL_FOLD, readAutomationUpToPos);
  		reader.exitTag("waveFold");
  	}
@@ -77926,7 +78802,7 @@ index 5f4a82450..e1ed344c1 100644
  
  	else if (!strcmp(tagName, "envelope1")) {
  		reader.match('{');
-@@ -4038,9 +5092,20 @@ bool Sound::readParamTagFromFile(Deserializer& reader, char const* tagName, Para
+@@ -4038,9 +5138,20 @@ bool Sound::readParamTagFromFile(Deserializer& reader, char const* tagName, Para
  		reader.exitTag("delayRate");
  	}
  	else if (!strcmp(tagName, "delayFeedback")) {
@@ -77947,7 +78823,7 @@ index 5f4a82450..e1ed344c1 100644
  	else if (!strcmp(tagName, "reverbAmount")) {
  		patchedParams->readParam(reader, patchedParamsSummary, params::GLOBAL_REVERB_AMOUNT, readAutomationUpToPos);
  		reader.exitTag("reverbAmount");
-@@ -4120,6 +5185,11 @@ void Sound::writeParamsToFile(Serializer& writer, ParamManager* paramManager, bo
+@@ -4120,6 +5231,11 @@ void Sound::writeParamsToFile(Serializer& writer, ParamManager* paramManager, bo
  
  	patchedParams->writeParamAsAttribute(writer, "delayRate", params::GLOBAL_DELAY_RATE, writeAutomation);
  	patchedParams->writeParamAsAttribute(writer, "delayFeedback", params::GLOBAL_DELAY_FEEDBACK, writeAutomation);
@@ -77959,7 +78835,7 @@ index 5f4a82450..e1ed344c1 100644
  
  	patchedParams->writeParamAsAttribute(writer, "reverbAmount", params::GLOBAL_REVERB_AMOUNT, writeAutomation);
  
-@@ -4133,6 +5203,10 @@ void Sound::writeParamsToFile(Serializer& writer, ParamManager* paramManager, bo
+@@ -4133,6 +5249,10 @@ void Sound::writeParamsToFile(Serializer& writer, ParamManager* paramManager, bo
  	patchedParams->writeParamAsAttribute(writer, "hpfMorph", params::LOCAL_HPF_MORPH, writeAutomation);
  
  	patchedParams->writeParamAsAttribute(writer, "waveFold", params::LOCAL_FOLD, writeAutomation);
@@ -77970,7 +78846,7 @@ index 5f4a82450..e1ed344c1 100644
  
  	writer.writeOpeningTagEnd();
  
-@@ -4182,6 +5256,16 @@ void Sound::writeToFile(Serializer& writer, bool savingSong, ParamManager* param
+@@ -4182,6 +5302,16 @@ void Sound::writeToFile(Serializer& writer, bool savingSong, ParamManager* param
  	}
  
  	writer.writeAttribute("mode", (char*)synthModeToString(synthMode));
@@ -77987,7 +78863,7 @@ index 5f4a82450..e1ed344c1 100644
  
  	if (transpose != 0) {
  		writer.writeAttribute("transpose", transpose);
-@@ -4255,6 +5339,14 @@ void Sound::writeToFile(Serializer& writer, bool savingSong, ParamManager* param
+@@ -4255,6 +5385,14 @@ void Sound::writeToFile(Serializer& writer, bool savingSong, ParamManager* param
  	writer.writeAttribute("spread", unisonStereoSpread, false);
  	writer.closeTag();
  
@@ -78002,7 +78878,7 @@ index 5f4a82450..e1ed344c1 100644
  	if (paramManager) {
  		writer.writeOpeningTagBeginning("defaultParams", true);
  		Sound::writeParamsToFile(writer, paramManager, false);
-@@ -4441,6 +5533,22 @@ ModelStackWithAutoParam* Sound::getParamFromModEncoder(int32_t whichModEncoder,
+@@ -4441,6 +5579,22 @@ ModelStackWithAutoParam* Sound::getParamFromModEncoder(int32_t whichModEncoder,
  	if (isUIModeActive(UI_MODE_MACRO_SETTING_UP)) {
  		return modelStack->addParam(nullptr, nullptr, 0, nullptr); // "none"
  	}
@@ -78025,7 +78901,7 @@ index 5f4a82450..e1ed344c1 100644
  	return getParamFromModEncoderDeeper(whichModEncoder, modelStack, allowCreation);
  }
  
-@@ -4483,6 +5591,10 @@ ModelStackWithAutoParam* Sound::getParamFromModEncoderDeeper(int32_t whichModEnc
+@@ -4483,6 +5637,10 @@ ModelStackWithAutoParam* Sound::getParamFromModEncoderDeeper(int32_t whichModEnc
  	return newModelStack1->paramCollection->getAutoParamFromId(newModelStack1, allowCreation);
  }
  
@@ -78036,7 +78912,7 @@ index 5f4a82450..e1ed344c1 100644
  bool Sound::modEncoderButtonAction(uint8_t whichModEncoder, bool on, ModelStackWithThreeMainThings* modelStack) {
  
  	int32_t modKnobMode = *getModKnobMode();
-@@ -4818,10 +5930,25 @@ bool Sound::renderingVoicesInStereo(ModelStackWithSoundFlags* modelStack) {
+@@ -4818,10 +5976,25 @@ bool Sound::renderingVoicesInStereo(ModelStackWithSoundFlags* modelStack) {
  		return true;
  	}
  
@@ -78062,7 +78938,7 @@ index 5f4a82450..e1ed344c1 100644
  	uint32_t mustExamineSourceInEachVoice = 0;
  
  	// Have a look at what samples, if any, are in each Source
-@@ -4948,6 +6075,9 @@ void Sound::killAllVoices() {
+@@ -4948,6 +6121,9 @@ void Sound::killAllVoices() {
  		voice->setAsUnassigned(nullptr);
  	}
  	voices_.clear();
@@ -78469,10 +79345,26 @@ index dbaf8ee4b..59614ae18 100644
 +	deluge::memory::SlowBlock<ArpeggiatorSettings> defaultArpSettings;
  };
 diff --git a/src/deluge/processing/source.cpp b/src/deluge/processing/source.cpp
-index 10cfe866f..14e37cd79 100644
+index 10cfe866f..ac612bd94 100644
 --- a/src/deluge/processing/source.cpp
 +++ b/src/deluge/processing/source.cpp
-@@ -32,6 +32,17 @@
+@@ -16,6 +16,7 @@
+  */
+ 
+ #include "processing/source.h"
++#include "definitions.h"
+ #include "definitions_cxx.hpp"
+ #include "dsp/dx/engine.h"
+ #include "gui/ui/browser/sample_browser.h"
+@@ -23,6 +24,7 @@
+ #include "memory/memory_allocator_interface.h"
+ #include "model/sample/sample.h"
+ #include "processing/engines/audio_engine.h"
++#include "processing/sample_slices.h"
+ #include "processing/sound/sound.h"
+ #include "storage/audio/audio_file_manager.h"
+ #include "storage/cluster/cluster.h"
+@@ -32,6 +34,17 @@
  #include "util/functions.h"
  #include <cstring>
  
@@ -78490,7 +79382,7 @@ index 10cfe866f..14e37cd79 100644
  Source::Source() {
  
  	transpose = 0;
-@@ -95,6 +106,11 @@ bool Source::renderInStereo(Sound* s, SampleHolder* sampleHolder) {
+@@ -95,6 +108,11 @@ bool Source::renderInStereo(Sound* s, SampleHolder* sampleHolder) {
  		return true;
  	}
  
@@ -78502,8 +79394,46 @@ index 10cfe866f..14e37cd79 100644
  	return (oscType == OscType::SAMPLE && sampleHolder && sampleHolder->audioFile
  	        && sampleHolder->audioFile->numChannels == 2)
  	       || (oscType == OscType::INPUT_STEREO && (AudioEngine::micPluggedIn || AudioEngine::lineInPluggedIn));
+@@ -125,6 +143,28 @@ Error Source::loadAllSamples(bool mayActuallyReadFiles) {
+ 	return Error::NONE;
+ }
+ 
++// AUTOSLICE. Only for a SAMPLE source: the holders' Clusters are claimed again for the new slice starts
++PLACE_SDRAM_TEXT void Source::setSliceCount(int32_t count) {
++	int32_t oldCount = sliceCount;
++	sliceCount = (count >= 2) ? std::min<int32_t>(count, deluge::slices::kMaxSlices) : 0;
++	for (int32_t e = 0; e < ranges.getNumElements(); e++) {
++		MultiRange* range = ranges.getElement(e);
++		AudioFileHolder* fileHolder = range->getAudioFileHolder();
++		if (oscType != OscType::SAMPLE || ranges.elementSize != sizeof(MultisampleRange)) {
++			continue;
++		}
++		auto* holder = static_cast<SampleHolderForVoice*>(fileHolder);
++		holder->sliceCount = sliceCount;
++		// A new slice count puts every slice start back on the even grid (Custom 3 moves were for the old slices)
++		if (sliceCount != oldCount) {
++			holder->clearSliceStartMoves();
++		}
++		if (holder->audioFile) {
++			holder->claimClusterReasons(sampleControls.isCurrentlyReversed());
++		}
++	}
++}
++
+ // Only to be called if already determined that oscType == OscType::SAMPLE
+ void Source::setReversed(bool newReversed) {
+ 	sampleControls.reversed = newReversed;
+@@ -220,6 +260,8 @@ void Source::doneReadingFromFile(Sound* sound) {
+ 			else {
+ 				range->sampleHolder.recalculateFineTuner();
+ 			}
++			// AUTOSLICE: the holders keep every slice start in RAM once the sample loads
++			range->sampleHolder.sliceCount = isActualSampleOscillator ? sliceCount : 0;
+ 		}
+ 	}
+ 
 diff --git a/src/deluge/processing/source.h b/src/deluge/processing/source.h
-index 20b6b2894..c652802b1 100644
+index 20b6b2894..952c4d286 100644
 --- a/src/deluge/processing/source.h
 +++ b/src/deluge/processing/source.h
 @@ -18,6 +18,8 @@
@@ -78515,7 +79445,7 @@ index 20b6b2894..c652802b1 100644
  #include "model/sample/sample_controls.h"
  #include "storage/multi_range/multi_range_array.h"
  #include "util/phase_increment_fine_tuner.h"
-@@ -40,15 +42,44 @@ public:
+@@ -40,15 +42,50 @@ public:
  	// These are not valid for Samples
  	int16_t transpose;
  	int8_t cents;
@@ -78556,7 +79486,13 @@ index 20b6b2894..c652802b1 100644
 +	}
 +
  	int8_t timeStretchAmount;
-+	bool offsetWraps{true}; // When true, start offset wraps the playhead around the sample; when false, it clamps
++	bool offsetWraps : 1 {true}; // When true, start offset wraps the playhead around the sample; when false, it clamps
++	/// AUTOSLICE: 0 = off, else how many even slices osc 1's sample region is split into (2 to 64). The start offset
++	/// param then picks the slice. In the offset byte's spare bits: a kit row's Sound has no room to spare.
++	uint8_t sliceCount : 7 {0};
++	[[nodiscard]] bool isSliced() const { return sliceCount >= 2; }
++	/// Set the slice count and tell the sample holders, which keep the start of every slice in RAM
++	void setSliceCount(int32_t count);
  
  	int16_t defaultRangeI; // -1 means none yet
  
@@ -80613,10 +81549,10 @@ index 000000000..d801dfeea
 +	CHECK(Patch::isUsedBy(Patch::SNAPPY_DECAY, Engine::TIA));
 +}
 diff --git a/website/src/content/docs/features/community_features.mdx b/website/src/content/docs/features/community_features.mdx
-index 714e25fcf..d079b1bf4 100644
+index 714e25fcf..b5dea6d26 100644
 --- a/website/src/content/docs/features/community_features.mdx
 +++ b/website/src/content/docs/features/community_features.mdx
-@@ -788,6 +788,24 @@ Here is a list of features that have been added to the firmware as a list, group
+@@ -788,6 +788,45 @@ Here is a list of features that have been added to the firmware as a list, group
  
  - (#3213) <Badge text="c1.3" variant="tip" /> A new option, 'Launch Exclusively', isolates a clip section from all other launch activity. This option is found to the left of option 'Launch non-exclusively' when selecting the section's number of repetitions. As a complement to non-exclusive sections that arm and turn off when another section is launched, exclusive sections remain independant and continue playing.
  
@@ -80638,10 +81574,31 @@ index 714e25fcf..d079b1bf4 100644
 +  - Built on alphaminus's DelugeFirmwareAkaiStyle (GPL-3.0) and the upstream time stretch hop fixes (#5273, #5292) by
 +    m-m-adams. Not affiliated with Akai.
 +
++### 4.2.12 - AUTOSLICE (Bribeluge v1.75)
++
++- Split a sample into even slices inside one kit row (or a synth's OSC1 sample) and pick the slice per step, without
++  stopping playback and without the slicer's save step. Nothing is cut or written to the card.
++  - **SLICES**: SHIFT + the pulse width pad opens start offset as before; press the pad again for SLICES (the pad
++    blinks yellow). Turn SELECT to pick OFF or 2 to 64 (the first click up from OFF picks 16), press SELECT to slice.
++    BACK leaves the slicing as it was. Change it at any time, even while playing.
++  - **Custom 2 = SLICE**, one slice per click (7SEG `S 5`, OLED `Slice 5/16`). Hold a step and turn it to lock that
++    step to a slice; hold the row's audition pad and turn it to play through the slices. Locks are stored as a place
++    in the sample, so a step on slice 9 of 16 plays slice 5 of 8 after a reslice.
++  - **Custom 3 = slice start**: moves the start of the held step's slice (or the row's current slice), and every step
++    on that slice hears it. 1 ms a click turned slowly, 5 ms briskly, 20 ms spun fast, up to one slice either way
++    (7SEG `+12`, `+1.25` past a second). A new slice count, or a new file in the row, puts every start back.
++  - **Custom 1 = pitch**, one semitone a click, +-24. Hold a step for a pitch lock.
++  - Each slice plays to its own end; new steps on a sliced row are one slice long. STRETCH repeat mode ignores
++    slicing. Every slice start is kept loaded so any slice can start straight away.
++  - Songs and presets save `sliceCount` and `sliceStarts` only when used, so older files load and sound the same.
++    Stock firmware plays a sliced row's whole sample.
++  - CPU: a sliced row costs the same as a plain sample row (measured with 1 to 16 rows). Includes the upstream slicer
++    fixes #5452 and #5454.
++
  ## 4.3 - Instrument Clip View - General Features
  
  These features were added to the Instrument Clip View and affect Synth, Kit and MIDI instrument clip types.
-@@ -1046,7 +1064,6 @@ For a detailed description of this feature, please refer to the feature document
+@@ -1046,7 +1085,6 @@ For a detailed description of this feature, please refer to the feature document
      norns, turn off the Midigrid mod in the mod menu, or determine another method to pause the grid updating MIDI
      messages from norns.
    - The functionality of the grid changes with each norns script.
@@ -80649,7 +81606,7 @@ index 714e25fcf..d079b1bf4 100644
      1. Connect Deluge to norns with a USB cable for MIDI.
      2. Install [Midigrid](https://llllllll.co/t/midigrid-use-launchpads-midi-grid-controllers-with-norns/42336/) on your norns, turn on the mod, set to 128 grid size.
      3. Turn on two features in the `COMMUNITY FEATURES` menu (via `SETTINGS > COMMUNITY FEATURES`): "Highlight
-@@ -1321,6 +1338,18 @@ for the Lumi Keys Studio Edition, described below.
+@@ -1321,6 +1359,18 @@ for the Lumi Keys Studio Edition, described below.
    - While Lumi has limited options for MPE separation, it will be configured to align with the dominant MPE range
      defined on the Deluge (upper or lower dominant).
  
@@ -80668,7 +81625,7 @@ index 714e25fcf..d079b1bf4 100644
  ## 5. Community Features Menu (aka Runtime Settings)
  
  In the main menu of the Deluge (accessed by pressing both "SHIFT" + the "SELECT" encoder) there is
-@@ -1368,6 +1397,8 @@ Note: these settings are saved to `SETTINGS/CommunityFeatures.XML` on your SD ca
+@@ -1368,6 +1418,8 @@ Note: these settings are saved to `SETTINGS/CommunityFeatures.XML` on your SD ca
    - With the "7SEG" mode, the deluge will boot with the emulated display.
    - This option is technically available also on deluge with 7SEG hardware. But as you need an external display to
      render the OLED screen, it is of more limited use.
