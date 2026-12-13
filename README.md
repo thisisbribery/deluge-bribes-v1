@@ -1668,6 +1668,7 @@ At the bottom of the track and song views: the USB audio mode, whether the compu
 <details>
 <summary>Changelog</summary>
 
+- **v1.76:** on an [AUTOSLICE](#46-autoslice) row the gold knobs read the slice, the slice start in ms and the pitch in semitones; *fixed:* dragging them overshot.
 - **v1.72:** *Fixed:* after dragging the [BRASH101](#44-brash101) ENV sliders or graph, the amp envelope stopped following the Deluge. The delay Time knobs on the 303, BRIBERSAW and CHIP panels now go up for a longer delay, like BRASH101's. Glass learns from the Deluge how it numbers its filter and oscillator lists, so older firmware gets the right filter when you pick one (on v1.65 and older it works this out by itself). The BRIBELUGE CONNECTED animation waits for Bribeluge to answer, so a Deluge on other firmware doesn't get it, and it's skipped when your device asks for reduced motion.
 - **v1.71:** *Fixed:* picking OLED in the top bar swapped the Deluge's own display type, so a 7SEG Deluge went dark. Now the 7SEG keeps running and the Deluge draws the OLED picture for Glass alone, popups included. Close Glass or pull the cable and the picture just stops, with nothing to undo. Glass remembers which view you picked; on firmware before v1.71 it stays on 7SEG.
 - **v1.68.1:** *Fixed:* the delay amount moved the feedback too on sounds saved before the delay had its own feedback, which includes most presets; it moves only the amount now, and Fdbk shows the feedback you hear. BRASH101 has a card in the synth and engine pickers.
