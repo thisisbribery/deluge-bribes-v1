@@ -46259,8 +46259,58 @@ index 68735d042..2c7f6ebe5 100644
  	bool editingReverbSidechain();
  	MenuItem* getCurrentMenuItem();
  	bool inSettingsMenu();
+diff --git a/src/deluge/gui/ui/ui.cpp b/src/deluge/gui/ui/ui.cpp
+index 247cc854e..9b12b1bf8 100644
+--- a/src/deluge/gui/ui/ui.cpp
++++ b/src/deluge/gui/ui/ui.cpp
+@@ -368,22 +368,32 @@ void doAnyPendingGridRendering() {
+ 	}
+ }
+ 
+-void doAnyPendingOLEDRendering() {
+-	if (doesOLEDNeedRendering) {
+-		int32_t u = numUIsOpen - 1;
+-		while ((u > 0) && uiNavigationHierarchy[u]->oledShowsUIUnderneath) {
+-			u--;
+-		}
++static void renderOLEDStack() {
++	int32_t u = numUIsOpen - 1;
++	while ((u > 0) && uiNavigationHierarchy[u]->oledShowsUIUnderneath) {
++		u--;
++	}
+ 
+-		OLED::clearMainImage();
+-		u = std::max(u, 0L);
+-		for (; u < numUIsOpen; u++) {
+-			OLED::stopScrollingAnimation();
+-			uiNavigationHierarchy[u]->renderOLED(deluge::hid::display::OLED::main);
+-		}
++	OLED::clearMainImage();
++	u = std::max(u, 0L);
++	for (; u < numUIsOpen; u++) {
++		OLED::stopScrollingAnimation();
++		uiNavigationHierarchy[u]->renderOLED(deluge::hid::display::OLED::main);
++	}
+ 
+-		// Don't need to mark dirty because clearMainImage has already done that for us
++	// Don't need to mark dirty because clearMainImage has already done that for us
++}
+ 
++void doAnyPendingOLEDRendering() {
++	// Glass's OLED view on a 7SEG unit: render the OLED canvas for the mirror, the 7SEG carries on untouched
++	if (deluge::hid::display::shadow_oled::active()) {
++		deluge::hid::display::shadow_oled::routine(doesOLEDNeedRendering, renderOLEDStack);
++		doesOLEDNeedRendering = false;
++		return;
++	}
++
++	if (doesOLEDNeedRendering) {
++		renderOLEDStack();
+ 		doesOLEDNeedRendering = false;
+ 	}
+ 
 diff --git a/src/deluge/gui/ui_timer_manager.cpp b/src/deluge/gui/ui_timer_manager.cpp
-index 3122e5db3..04d788da7 100644
+index 3122e5db3..bdf85eea2 100644
 --- a/src/deluge/gui/ui_timer_manager.cpp
 +++ b/src/deluge/gui/ui_timer_manager.cpp
 @@ -21,7 +21,9 @@
@@ -46300,7 +46350,15 @@ index 3122e5db3..04d788da7 100644
  					setTimer(TimerName::GRAPHICS_ROUTINE, 15);
  					break;
  
-@@ -244,15 +252,38 @@ void UITimerManager::routine() {
+@@ -241,18 +249,46 @@ void UITimerManager::routine() {
+ 					if (display->haveOLED()) {
+ 						deluge::hid::display::OLED::scrollingAndBlinkingTimerEvent();
+ 					}
++					else if (deluge::hid::display::shadow_oled::active()) {
++						// Glass's OLED view: scroll long names and blink on the mirror too
++						deluge::hid::display::shadow_oled::runAs(
++						    [] { deluge::hid::display::OLED::scrollingAndBlinkingTimerEvent(); });
++					}
  					break;
  
  				case TimerName::SCREENSAVER:
@@ -54598,8 +54656,153 @@ index 21f193b96..3284a0f1a 100644
  			}
  			else {
  				UI* currentUI = getCurrentUI();
+diff --git a/src/deluge/hid/display/display.cpp b/src/deluge/hid/display/display.cpp
+index 50df05915..0cde1a36b 100644
+--- a/src/deluge/hid/display/display.cpp
++++ b/src/deluge/hid/display/display.cpp
+@@ -5,6 +5,7 @@
+ #include "hid/button.h"
+ #include "hid/display/oled.h"
+ #include "hid/display/seven_segment.h"
++#include "processing/engines/audio_engine.h"
+ 
+ extern "C" {
+ #include "RZA1/uart/sio_char.h"
+@@ -146,6 +147,132 @@ void swapDisplayType() {
+ 	doAnyPendingUIRendering();
+ }
+ 
++namespace shadow_oled {
++namespace {
++OLED* shadow = nullptr;
++bool on = false;
++bool dirty = true;
++bool rendering = false;
++uint32_t until = 0;
++uint32_t lastRender = 0;
++bool popupShown = false;
++
++// Only a real 7SEG unit showing its own 7SEG. On OLED hardware (even emulating a 7SEG) the OLED canvas is the
++// panel's, and while the display is swapped the real OLED object already renders.
++bool possible() {
++	return !have_oled_screen && ::display != nullptr && ::display->have7SEG();
++}
++
++// The 7SEG's popup, in English, on the OLED view; none when the 7SEG has none
++void syncPopup(SevenSegment* hw) {
++	int16_t index = -1;
++	std::string_view text = hw->companionPopupText(index);
++	if (text.empty()) {
++		if (popupShown) {
++			OLED::clearPopupKeepTimer();
++			popupShown = false;
++		}
++		return;
++	}
++	if (index >= 0) {
++		std::string_view english = l10n::getView(l10n::built_in::english, static_cast<l10n::String>(index));
++		if (!english.empty()) {
++			text = english;
++		}
++	}
++	char buffer[64];
++	size_t n = std::min(text.size(), sizeof(buffer) - 1);
++	memcpy(buffer, text.data(), n);
++	buffer[n] = '\0';
++	OLED::drawPopupKeepTimer(buffer);
++	popupShown = true;
++}
++} // namespace
++
++bool active() {
++	if (!on) {
++		return false;
++	}
++	if (static_cast<int32_t>(AudioEngine::audioSampleTimer - until) > 0 || !possible()) {
++		on = false;
++		return false;
++	}
++	return true;
++}
++
++void keepAlive() {
++	if (!possible()) {
++		return;
++	}
++	if (shadow == nullptr) {
++		// The OLED constructor moves the text language to English: keep the 7SEG's
++		auto const* language = l10n::chosenLanguage;
++		shadow = new OLED;
++		l10n::chosenLanguage = language;
++		if (shadow == nullptr) {
++			return;
++		}
++	}
++	if (!on) {
++		dirty = true;
++		popupShown = false;
++	}
++	on = true;
++	until = AudioEngine::audioSampleTimer + 2 * kSampleRate;
++}
++
++void stop() {
++	on = false;
++}
++
++bool inRender() {
++	return rendering;
++}
++
++void markDirty() {
++	dirty = true;
++}
++
++void runAs(void (*fn)()) {
++	if (shadow == nullptr || rendering) {
++		return;
++	}
++	Display* hw = ::display;
++	auto const* language = l10n::chosenLanguage;
++	::display = shadow;
++	l10n::chosenLanguage = &l10n::built_in::english;
++	rendering = true;
++	fn();
++	rendering = false;
++	::display = hw;
++	l10n::chosenLanguage = language;
++}
++
++void routine(bool requested, void (*renderBody)()) {
++	const uint32_t now = AudioEngine::audioSampleTimer;
++	const uint32_t since = now - lastRender;
++	if (!(dirty || requested || since >= kSampleRate / 10)) {
++		return;
++	}
++	if (since < kSampleRate / 40) {
++		dirty = true; // too soon: the next pass picks it up
++		return;
++	}
++	dirty = false;
++	lastRender = now;
++	static SevenSegment* hw;
++	static void (*body)();
++	hw = static_cast<SevenSegment*>(::display);
++	body = renderBody;
++	runAs([] {
++		body();
++		syncPopup(hw);
++		OLED::markChanged();
++		OLED::sendMainImage();
++	});
++}
++} // namespace shadow_oled
++
+ } // namespace deluge::hid::display
+ 
+ extern "C" void freezeWithError(char const* error) {
 diff --git a/src/deluge/hid/display/display.h b/src/deluge/hid/display/display.h
-index 2480febb7..e5dbc293a 100644
+index 2480febb7..23ecc91a3 100644
 --- a/src/deluge/hid/display/display.h
 +++ b/src/deluge/hid/display/display.h
 @@ -103,6 +103,18 @@ public:
@@ -54621,6 +54824,33 @@ index 2480febb7..e5dbc293a 100644
  	virtual NumericLayerScrollingText* setScrollingText(char const* newText, int32_t startAtPos = 0,
  	                                                    int32_t initialDelay = 600, int count = -1,
  	                                                    uint8_t fixedDot = 255) {
+@@ -128,6 +140,26 @@ void swapDisplayType();
+ void wait_for_select_encoder_press();
+ // physical screen is oled
+ extern bool have_oled_screen;
++
++/// Glass's OLED view on a 7SEG Deluge. The hardware 7SEG stays the real display; a second OLED object renders the
++/// same UIs into the OLED canvas for the SysEx mirror only, swapped in for the length of one render. Nothing here
++/// ever touches the hardware display.
++namespace shadow_oled {
++/// True while Glass has asked for the OLED view (display sub-mode 05) in the last two seconds
++bool active();
++/// Display sub-mode 05: start or keep the OLED view. No effect on OLED hardware or when the display is swapped.
++void keepAlive();
++/// Display sub-mode 02/03: back to the 7SEG mirror
++void stop();
++/// True inside a shadow render, where `display` is the shadow OLED
++bool inRender();
++/// Something on the 7SEG or pads changed: render the OLED view soon
++void markDirty();
++/// Run `fn` with `display` = the shadow OLED and English text, then put the hardware display back
++void runAs(void (*fn)());
++/// From the UI loop: render if dirty, requested or due (10 Hz), at most every 25 ms
++void routine(bool requested, void (*renderBody)());
++} // namespace shadow_oled
+ } // namespace deluge::hid::display
+ 
+ extern "C" void consoleTextIfAllBootedUp(char const* text);
 diff --git a/src/deluge/hid/display/numeric_layer/numeric_layer.h b/src/deluge/hid/display/numeric_layer/numeric_layer.h
 index 63fad2517..f2227cc74 100644
 --- a/src/deluge/hid/display/numeric_layer/numeric_layer.h
@@ -54636,18 +54866,53 @@ index 63fad2517..f2227cc74 100644
 +	int16_t companionString = -1;
  };
 diff --git a/src/deluge/hid/display/oled.cpp b/src/deluge/hid/display/oled.cpp
-index 005cba944..504937cce 100644
+index 005cba944..119cc5de1 100644
 --- a/src/deluge/hid/display/oled.cpp
 +++ b/src/deluge/hid/display/oled.cpp
-@@ -678,6 +678,7 @@ void OLED::drawPermanentPopupLookingText(char const* text) {
+@@ -678,7 +678,27 @@ void OLED::drawPermanentPopupLookingText(char const* text) {
  }
  
  void OLED::popupText(char const* text, bool persistent, PopupType type) {
 +	HIDSysex::companionNoteOledPopup(text);
  
++	drawPopupKeepTimer(text, type);
++
++	if (!persistent) {
++		uiTimerManager.setTimer(TimerName::DISPLAY, 800);
++	}
++
++	// Or if persistent, make sure no previously set-up timeout occurs.
++	else {
++		uiTimerManager.unsetTimer(TimerName::DISPLAY);
++	}
++}
++
++void OLED::clearPopupKeepTimer() {
++	oledPopupWidth = 0;
++	popupType = PopupType::NONE;
++	markChanged();
++}
++
++void OLED::drawPopupKeepTimer(char const* text, PopupType type) {
  	TextLineBreakdown textLineBreakdown;
  	textLineBreakdown.maxCharsPerLine = 19;
-@@ -832,12 +833,26 @@ void OLED::displayNotification(std::string_view param_title, std::optional<std::
+ 
+@@ -708,14 +728,6 @@ void OLED::popupText(char const* text, bool persistent, PopupType type) {
+ 	}
+ 
+ 	markChanged();
+-	if (!persistent) {
+-		uiTimerManager.setTimer(TimerName::DISPLAY, 800);
+-	}
+-
+-	// Or if persistent, make sure no previously set-up timeout occurs.
+-	else {
+-		uiTimerManager.unsetTimer(TimerName::DISPLAY);
+-	}
+ }
+ 
+ // Draws a cyclic animation while the Deluge is working on a loading or saving operation
+@@ -832,12 +844,26 @@ void OLED::displayNotification(std::string_view param_title, std::optional<std::
  	const int32_t value_width =
  	    param_value.has_value() ? popup.getStringWidthInPixels(param_value.value().data(), kTextSpacingY) : 0;
  
@@ -54676,7 +54941,7 @@ index 005cba944..504937cce 100644
  	}
  
  	setupPopup(PopupType::NOTIFICATION, width - 1, height, start_x, start_y);
-@@ -846,9 +861,14 @@ void OLED::displayNotification(std::string_view param_title, std::optional<std::
+@@ -846,9 +872,14 @@ void OLED::displayNotification(std::string_view param_title, std::optional<std::
  	const bool no_inversion = FlashStorage::accessibilityMenuHighlighting == MenuHighlighting::NO_INVERSION;
  	constexpr uint8_t title_start_x = padding_left;
  	const uint8_t title_start_y = no_inversion ? start_y : start_y + 1;
@@ -54693,6 +54958,20 @@ index 005cba944..504937cce 100644
  		popup.drawChar(':', title_start_x + title_width, title_start_y, kTextSpacingX, kTextSpacingY);
  		popup.drawString(param_value.value().data(), title_start_x + title_width + 8, title_start_y, kTextSpacingX,
  		                 kTextSpacingY);
+diff --git a/src/deluge/hid/display/oled.h b/src/deluge/hid/display/oled.h
+index abb232215..573ab8863 100644
+--- a/src/deluge/hid/display/oled.h
++++ b/src/deluge/hid/display/oled.h
+@@ -66,6 +66,9 @@ public:
+ 	static void setupPopup(PopupType type, int32_t width, int32_t height, std::optional<int32_t> startX = std::nullopt,
+ 	                       std::optional<int32_t> startY = std::nullopt);
+ 	static void removePopup();
++	/// Draw / clear a popup without touching TimerName::DISPLAY, which the 7SEG's popups also use (Glass OLED view)
++	static void drawPopupKeepTimer(char const* text, PopupType type = PopupType::GENERAL);
++	static void clearPopupKeepTimer();
+ 	static void popupText(char const* text, bool persistent = false, PopupType type = PopupType::GENERAL);
+ 	static bool isPopupPresent();
+ 	static bool isPopupPresentOfType(PopupType type = PopupType::GENERAL);
 diff --git a/src/deluge/hid/display/screensaver.cpp b/src/deluge/hid/display/screensaver.cpp
 index 0261bb9e0..359e4cf76 100644
 --- a/src/deluge/hid/display/screensaver.cpp
@@ -54832,7 +55111,7 @@ index 0261bb9e0..359e4cf76 100644
  		return;
  	}
 diff --git a/src/deluge/hid/display/seven_segment.cpp b/src/deluge/hid/display/seven_segment.cpp
-index 3bbeaefde..62dd4ed3e 100644
+index 3bbeaefde..32189a2ca 100644
 --- a/src/deluge/hid/display/seven_segment.cpp
 +++ b/src/deluge/hid/display/seven_segment.cpp
 @@ -32,9 +32,11 @@
@@ -54987,6 +55266,14 @@ index 3bbeaefde..62dd4ed3e 100644
  void SevenSegment::cancelPopup() {
  	if (popupActive) {
  		uiTimerManager.unsetTimer(TimerName::DISPLAY);
+@@ -666,6 +773,7 @@ void SevenSegment::render() {
+ 	else {
+ 		PIC::update7SEG(segments);
+ 	}
++	shadow_oled::markDirty();
+ 	HIDSysex::sendDisplayIfChanged();
+ 
+ 	if (layer->fixedDot != 255) {
 diff --git a/src/deluge/hid/display/seven_segment.h b/src/deluge/hid/display/seven_segment.h
 index 8ba4446a9..b40f41e82 100644
 --- a/src/deluge/hid/display/seven_segment.h
@@ -55022,7 +55309,7 @@ index 8ba4446a9..b40f41e82 100644
  	NumericLayer* topLayer = nullptr;
  	int8_t nextTransitionDirection = 0;
 diff --git a/src/deluge/hid/hid_sysex.cpp b/src/deluge/hid/hid_sysex.cpp
-index 51a40bfd2..5928a1cd8 100644
+index 51a40bfd2..a90fdeeea 100644
 --- a/src/deluge/hid/hid_sysex.cpp
 +++ b/src/deluge/hid/hid_sysex.cpp
 @@ -1,15 +1,83 @@
@@ -61563,16 +61850,75 @@ index 51a40bfd2..5928a1cd8 100644
  	default:
  		break;
  	}
-@@ -79,6 +6587,8 @@ void HIDSysex::sendDisplayIfChanged() {
+@@ -50,6 +6558,8 @@ void HIDSysex::requestOLEDDisplay(MIDICable& cable, uint8_t* data, int32_t len)
+ 	else if (data[2] == 2 || data[2] == 3) {
+ 		// bool force = (data[4] == 3);
+ 		bool force = (data[2] == 3);
++		// Glass back on the 7SEG view (or an older page): stop its OLED view
++		deluge::hid::display::shadow_oled::stop();
+ 		midiDisplayCable = &cable;
+ 		// two seconds
+ 		midiDisplayUntil = AudioEngine::audioSampleTimer + 2 * kSampleRate;
+@@ -68,6 +6578,30 @@ void HIDSysex::requestOLEDDisplay(MIDICable& cable, uint8_t* data, int32_t len)
+ 			send7SegData(cable);
+ 		}
+ 	}
++	// Bribes: Glass's OLED view without swapping. On a 7SEG unit the 7SEG keeps running and a shadow OLED render is
++	// mirrored; on an OLED unit this is the normal OLED mirror. Sent as the keepalive while the view is open.
++	else if (data[2] == 5) {
++		const bool wasActive = deluge::hid::display::shadow_oled::active();
++		deluge::hid::display::shadow_oled::keepAlive();
++		midiDisplayCable = &cable;
++		midiDisplayUntil = AudioEngine::audioSampleTimer + 2 * kSampleRate;
++		const bool oledView = display->haveOLED() || deluge::hid::display::shadow_oled::active();
++		if (oledView) {
++			if (oledDeltaImage == nullptr) {
++				oledDeltaImage = (uint8_t*)GeneralMemoryAllocator::get().allocMaxSpeed(
++				    sizeof(uint8_t[OLED_MAIN_HEIGHT_PIXELS >> 3][OLED_MAIN_WIDTH_PIXELS]));
++			}
++			if (!wasActive) {
++				oledDeltaForce = true;
++			}
++		}
++		if (!oledView || display->haveOLED()) {
++			sendDisplayIfChanged();
++		}
++		else if (!wasActive) {
++			renderUIsForOled(); // first frame of the view straight away
++		}
++	}
+ 	// else if (data[4] == 4) { // SWAP
+ 	else if (data[2] == 4) { // SWAP
+ 		deluge::hid::display::swapDisplayType();
+@@ -79,6 +6613,12 @@ void HIDSysex::sendDisplayIfChanged() {
  	// NB: timer is only used for throttling, under good conditions sending
  	// is driven by the display subsystem only
  	uiTimerManager.unsetTimer(TimerName::SYSEX_DISPLAY);
-+	// Every redraw passes through here, so this is where the companion screen hears about changes
-+	sendStateIfChanged();
++	const bool shadowRender = deluge::hid::display::shadow_oled::inRender();
++	// Every redraw passes through here, so this is where the companion screen hears about changes. Not from inside
++	// a Glass OLED view render: there `display` is the shadow, and the state comes from the 7SEG's own redraws.
++	if (!shadowRender) {
++		sendStateIfChanged();
++	}
  	if (midiDisplayCable == nullptr || AudioEngine::audioSampleTimer > midiDisplayUntil) {
  		return;
  	}
-@@ -236,3 +6746,514 @@ void HIDSysex::readBlock(MIDICable& cable) {
+@@ -89,10 +6629,12 @@ void HIDSysex::sendDisplayIfChanged() {
+ 		return;
+ 	}
+ 
+-	if (display->haveOLED()) {
++	const bool shadowView = shadowRender || deluge::hid::display::shadow_oled::active();
++	if ((display->haveOLED() || shadowView) && oledDeltaImage != nullptr
++	    && deluge::hid::display::OLED::oledCurrentImage != nullptr) {
+ 		sendOLEDDataDelta(*midiDisplayCable, false);
+ 	}
+-	if (display->have7SEG()) {
++	if (display->have7SEG() && !shadowView) {
+ 		send7SegData(*midiDisplayCable);
+ 	}
+ }
+@@ -236,3 +6778,514 @@ void HIDSysex::readBlock(MIDICable& cable) {
  	                                     // 		device->sendSysex(reply, packed + 7); //
  	cable.sendSysex(reply, packed + 10); //
  }
@@ -78616,7 +78962,7 @@ index 000000000..d801dfeea
 +	CHECK(Patch::isUsedBy(Patch::SNAPPY_DECAY, Engine::TIA));
 +}
 diff --git a/website/src/content/docs/features/community_features.mdx b/website/src/content/docs/features/community_features.mdx
-index 714e25fcf..e4ebd54bb 100644
+index 714e25fcf..29f445f43 100644
 --- a/website/src/content/docs/features/community_features.mdx
 +++ b/website/src/content/docs/features/community_features.mdx
 @@ -1046,7 +1046,6 @@ For a detailed description of this feature, please refer to the feature document
@@ -78646,6 +78992,15 @@ index 714e25fcf..e4ebd54bb 100644
  ## 5. Community Features Menu (aka Runtime Settings)
  
  In the main menu of the Deluge (accessed by pressing both "SHIFT" + the "SELECT" encoder) there is
+@@ -1368,6 +1379,8 @@ Note: these settings are saved to `SETTINGS/CommunityFeatures.XML` on your SD ca
+   - With the "7SEG" mode, the deluge will boot with the emulated display.
+   - This option is technically available also on deluge with 7SEG hardware. But as you need an external display to
+     render the OLED screen, it is of more limited use.
++  - Bribeluge: Glass's OLED view doesn't use this swap. On a 7SEG Deluge the hardware 7SEG keeps running and the
++    OLED picture is rendered for Glass only (display SysEx sub-mode 05), so the Deluge's own display never goes dark.
+ - `KB View Sidebar Menu Exit (EXIT)` <Badge text="c1.1" variant="tip" />
+   - When On, while in the `SETTINGS` or `SOUND` menu of `KEYBOARD VIEW`, pressing the top left sidebar pad will immediately exit the menu.
+ - `Launch Event Playhead (PLAY)` <Badge text="c1.2" variant="tip" />
 diff --git a/website/src/content/docs/features/drum_synth.mdx b/website/src/content/docs/features/drum_synth.mdx
 new file mode 100644
 index 000000000..8a6c4c2a0
