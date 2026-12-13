@@ -37317,10 +37317,10 @@ index a64647f0b..af0896b56 100644
  		// not relevant for cv
 diff --git a/src/deluge/gui/menu_item/cv/mono.h b/src/deluge/gui/menu_item/cv/mono.h
 new file mode 100644
-index 000000000..464e22253
+index 000000000..a04efac28
 --- /dev/null
 +++ b/src/deluge/gui/menu_item/cv/mono.h
-@@ -0,0 +1,84 @@
+@@ -0,0 +1,85 @@
 +/*
 + * Copyright © 2026 Synthstrom Audible Limited
 + *
@@ -37364,6 +37364,7 @@ index 000000000..464e22253
 +	void writeCurrentValue() override {
 +		InstrumentClip* clip = getCurrentInstrumentClip();
 +		clip->monoMode = this->getValue();
++		clip->monoParked = false; // Set by hand, so nothing comes back by itself
 +		if (clip->monoMode) {
 +			// The 8 rows are the scale's steps from its root
 +			clip->ensureMonoScaleMode(currentSong);
@@ -48167,7 +48168,7 @@ index 663b5da50..8b06dfd4d 100644
  	                                          int32_t numParams);
  	void getLastSelectedNonGlobalParamArrayPosition(Clip* clip);
 diff --git a/src/deluge/gui/views/instrument_clip_view.cpp b/src/deluge/gui/views/instrument_clip_view.cpp
-index 75e1a7340..c6a2ec725 100644
+index 75e1a7340..5c4ab8ffa 100644
 --- a/src/deluge/gui/views/instrument_clip_view.cpp
 +++ b/src/deluge/gui/views/instrument_clip_view.cpp
 @@ -17,15 +17,22 @@
@@ -49300,6 +49301,15 @@ index 75e1a7340..c6a2ec725 100644
  
  				noteRow->clearMPEUpUntilNextNote(modelStackWithNoteRow, squareStart, wrapEditLevel, true);
  
+@@ -2712,7 +3463,7 @@ void InstrumentClipView::editPadAction(bool state, uint8_t yDisplay, uint8_t xDi
+ 
+ 			// Or if not deleting...
+ 			else {
+-				if (rootUI == this) {
++				if (rootUI == this && getCurrentInstrumentClip()->takesVelocityAsDefault(velocity)) {
+ 					instrument->defaultVelocity = velocity;
+ 				}
+ 			}
 @@ -2775,6 +3526,10 @@ void InstrumentClipView::endAllEditPadPresses() {
  
  void InstrumentClipView::checkIfAllEditPadPressesEnded(bool mayRenderSidebar) {
@@ -49311,6 +49321,15 @@ index 75e1a7340..c6a2ec725 100644
  		view.setModRegion();
  		exitUIMode(UI_MODE_NOTES_PRESSED);
  		actionLogger.closeAction(ActionType::NOTE_EDIT);
+@@ -2899,7 +3654,7 @@ void InstrumentClipView::adjustVelocity(int32_t velocityChange, bool display_val
+ 	}
+ 
+ 	// update instrument default velocity value
+-	if (velocityValue != 255) {
++	if (velocityValue != 255 && getCurrentInstrumentClip()->takesVelocityAsDefault(velocityValue)) {
+ 		getCurrentInstrument()->defaultVelocity = velocityValue;
+ 	}
+ 
 @@ -3704,6 +4459,10 @@ ModelStackWithNoteRow* InstrumentClipView::get_note_edit_row(ModelStackWithTimel
  }
  
@@ -63553,7 +63572,7 @@ index 0a87d46cb..24470a160 100644
  }
  
 diff --git a/src/deluge/model/clip/instrument_clip.cpp b/src/deluge/model/clip/instrument_clip.cpp
-index babfd8541..8e1a4995e 100644
+index babfd8541..1037e15ef 100644
 --- a/src/deluge/model/clip/instrument_clip.cpp
 +++ b/src/deluge/model/clip/instrument_clip.cpp
 @@ -27,13 +27,16 @@
@@ -63584,11 +63603,12 @@ index babfd8541..8e1a4995e 100644
  #include "processing/sound/sound_instrument.h"
  #include "storage/storage_manager.h"
  #include "util/const_functions.h"
-@@ -135,6 +140,11 @@ void InstrumentClip::copyBasicsFrom(Clip const* otherClip) {
+@@ -135,6 +140,12 @@ void InstrumentClip::copyBasicsFrom(Clip const* otherClip) {
  	yScroll = otherInstrumentClip->yScroll;
  	keyboardState = otherInstrumentClip->keyboardState;
  	sequenceDirectionMode = otherInstrumentClip->sequenceDirectionMode;
 +	monoMode = otherInstrumentClip->monoMode;
++	monoParked = otherInstrumentClip->monoParked;
 +	monoCustom = otherInstrumentClip->monoCustom;
 +	monoGatePercent = otherInstrumentClip->monoGatePercent;
 +	monoGridOctave = otherInstrumentClip->monoGridOctave;
@@ -63596,7 +63616,7 @@ index babfd8541..8e1a4995e 100644
  
  	affectEntire = otherInstrumentClip->affectEntire;
  
-@@ -893,6 +903,12 @@ doNewProbability:
+@@ -893,6 +904,12 @@ doNewProbability:
  					}
  				}
  
@@ -63609,7 +63629,7 @@ index babfd8541..8e1a4995e 100644
  				// probability, iterance and fill conditions have passed
  				if (conditionPassed) {
  					sendPendingNoteOn(modelStack, &pendingNoteOnList.pendingNoteOns[i]);
-@@ -905,6 +921,11 @@ doNewProbability:
+@@ -905,6 +922,11 @@ doNewProbability:
  				pendingNoteOnList.pendingNoteOns[i].noteRow->sequenced = false;
  			}
  		}
@@ -63621,7 +63641,7 @@ index babfd8541..8e1a4995e 100644
  	}
  
  	if (ticksTilNextNoteRowEvent < playbackHandler.swungTicksTilNextEvent) {
-@@ -931,13 +952,74 @@ void InstrumentClip::sendPendingNoteOn(ModelStackWithTimelineCounter* modelStack
+@@ -931,13 +953,74 @@ void InstrumentClip::sendPendingNoteOn(ModelStackWithTimelineCounter* modelStack
  	else {
  		ModelStackWithThreeMainThings* modelStackWithThreeMainThings =
  		    modelStackWithNoteRow->addOtherTwoThings(output->toModControllable(), &paramManager);
@@ -63699,7 +63719,7 @@ index babfd8541..8e1a4995e 100644
  void InstrumentClip::toggleNoteRowMute(ModelStackWithNoteRow* modelStack) {
  
  	// Record action
-@@ -1036,10 +1118,32 @@ ModelStackWithNoteRow* InstrumentClip::getNoteRowForDrum(ModelStackWithTimelineC
+@@ -1036,10 +1119,32 @@ ModelStackWithNoteRow* InstrumentClip::getNoteRowForDrum(ModelStackWithTimelineC
  }
  
  NoteRow* InstrumentClip::getNoteRowForDrum(Drum* drum, int32_t* getIndex) {
@@ -63733,7 +63753,7 @@ index babfd8541..8e1a4995e 100644
  			if (getIndex) {
  				*getIndex = i;
  			}
-@@ -1327,6 +1431,10 @@ void InstrumentClip::transpose(int32_t semitones, ModelStackWithTimelineCounter*
+@@ -1327,6 +1432,10 @@ void InstrumentClip::transpose(int32_t semitones, ModelStackWithTimelineCounter*
  
  	yScroll += semitones;
  	colourOffset -= semitones;
@@ -63744,7 +63764,7 @@ index babfd8541..8e1a4995e 100644
  }
  
  bool InstrumentClip::nudgeNotesVertically(int32_t direction, VerticalNudgeType type,
-@@ -1446,6 +1554,10 @@ bool InstrumentClip::nudgeNotesVertically(int32_t direction, VerticalNudgeType t
+@@ -1446,6 +1555,10 @@ bool InstrumentClip::nudgeNotesVertically(int32_t direction, VerticalNudgeType t
  	}
  
  	yScroll += change;
@@ -63755,7 +63775,25 @@ index babfd8541..8e1a4995e 100644
  	return true;
  }
  
-@@ -2309,10 +2421,10 @@ Error InstrumentClip::setAudioInstrument(Instrument* newInstrument, Song* song,
+@@ -1711,6 +1824,8 @@ Error InstrumentClip::changeInstrument(ModelStackWithTimelineCounter* modelStack
+ 
+ 	Instrument* oldInstrument = (Instrument*)output;
+ 	int32_t oldYScroll = yScroll;
++	// A mono line (a 303's included, which is mono without the flag) carries over to the next instrument
++	const bool wasMono = output->type != OutputType::KIT && isMono();
+ 
+ 	AudioEngine::routineWithClusterLoading();
+ 
+@@ -1893,6 +2008,8 @@ probablyApplyBendRangeMain:
+ 		modelStack->song->deleteOutputThatIsInMainList(oldInstrument);
+ 	}
+ 
++	keepMonoLineAfterSwap(wasMono, modelStack->song);
++
+ 	return Error::NONE;
+ }
+ 
+@@ -2309,10 +2426,10 @@ Error InstrumentClip::setAudioInstrument(Instrument* newInstrument, Song* song,
  
  	// Arp stuff, so long as not a Kit (but remember, Sound/Synth is the only other option in this function)
  	if (newInstrument->type == OutputType::SYNTH) {
@@ -63768,10 +63806,13 @@ index babfd8541..8e1a4995e 100644
  	}
  
  	if (shouldSetupPatching) {
-@@ -2392,6 +2504,16 @@ void InstrumentClip::writeDataToFile(Serializer& writer, Song* song) {
+@@ -2392,6 +2509,19 @@ void InstrumentClip::writeDataToFile(Serializer& writer, Song* song) {
  	writer.writeAttribute("drumsZoomLevel", keyboardState.drums.zoom_level);
  	writer.writeAttribute("inKeyScrollOffset", keyboardState.inKey.scrollOffset);
  	writer.writeAttribute("inKeyRowInterval", keyboardState.inKey.rowInterval);
++	if (monoParked) {
++		writer.writeAttribute("monoParked", 1);
++	}
 +	if (monoMode) {
 +		writer.writeAttribute("monoMode", 1);
 +		writer.writeAttribute("monoCustom", monoCustom);
@@ -63785,7 +63826,7 @@ index babfd8541..8e1a4995e 100644
  
  	writer.writeOpeningTagEnd();
  
-@@ -2589,6 +2711,20 @@ someError:
+@@ -2589,6 +2719,23 @@ someError:
  			keyboardState.inKey.scrollOffset = reader.readTagOrAttributeValueInt();
  		}
  
@@ -63793,6 +63834,9 @@ index babfd8541..8e1a4995e 100644
 +		// the rest of it (notes included) and every clip after it in the song (v1.2 to v1.22.2)
 +		else if (!strcmp(tagName, "monoMode")) {
 +			monoMode = reader.readTagOrAttributeValueInt() != 0;
++		}
++		else if (!strcmp(tagName, "monoParked")) {
++			monoParked = reader.readTagOrAttributeValueInt() != 0;
 +		}
 +		else if (!strcmp(tagName, "monoCustom")) {
 +			monoCustom = reader.readTagOrAttributeValueInt() != 0;
@@ -63806,7 +63850,7 @@ index babfd8541..8e1a4995e 100644
  		else if (!strcmp(tagName, "inKeyRowInterval")) {
  			keyboardState.inKey.rowInterval = reader.readTagOrAttributeValueInt();
  		}
-@@ -2711,10 +2847,10 @@ someError:
+@@ -2711,10 +2858,10 @@ someError:
  						}
  						outputTypeWhileLoading = output->type;
  						if (outputTypeWhileLoading == OutputType::SYNTH) {
@@ -63819,7 +63863,7 @@ index babfd8541..8e1a4995e 100644
  						}
  					}
  					reader.exitTag("referToTrackId");
-@@ -2748,10 +2884,10 @@ loadInstrument:
+@@ -2748,10 +2895,10 @@ loadInstrument:
  				}
  
  				if (outputTypeWhileLoading == OutputType::SYNTH) {
@@ -63832,7 +63876,7 @@ index babfd8541..8e1a4995e 100644
  				}
  
  				// Add the Instrument to the Song
-@@ -3663,6 +3799,162 @@ void InstrumentClip::ensureScrollWithinKitBounds() {
+@@ -3663,6 +3810,197 @@ void InstrumentClip::ensureScrollWithinKitBounds() {
  }
  
  // Make sure not a Kit before calling this
@@ -63847,6 +63891,41 @@ index babfd8541..8e1a4995e 100644
 +	return monoMode
 +	       && (output->type == OutputType::CV || output->type == OutputType::SYNTH
 +	           || output->type == OutputType::MIDI_OUT);
++}
++
++bool InstrumentClip::instrumentPlaysMono(Instrument const* instrument) {
++	switch (instrument->type) {
++	case OutputType::MIDI_OUT:
++	case OutputType::CV:
++		return true;
++	case OutputType::SYNTH: {
++		auto const* synth = static_cast<SoundInstrument const*>(instrument);
++		return synth->isTb303() || synth->polyphonic == PolyphonyMode::MONO
++		       || synth->polyphonic == PolyphonyMode::LEGATO;
++	}
++	default:
++		return false;
++	}
++}
++
++void InstrumentClip::keepMonoLineAfterSwap(bool wasMono, Song* song) {
++	if (output->type == OutputType::KIT || (!wasMono && !monoParked) || !containsAnyNotes()) {
++		return;
++	}
++	if (instrumentPlaysMono(static_cast<Instrument*>(output))) {
++		monoMode = true;
++		monoParked = false;
++		if (!wasMono) {
++			// Back from parked: set up as the Mono Seq menu does
++			ensureMonoScaleMode(song);
++			yScroll = getMonoYScroll(song);
++		}
++	}
++	else {
++		// A poly synth: the line parks. Its octaves and slides stay in the notes for when it comes back.
++		monoMode = false;
++		monoParked = true;
++	}
 +}
 +
 +bool InstrumentClip::isMonoCV() const {
@@ -63995,7 +64074,7 @@ index babfd8541..8e1a4995e 100644
  bool InstrumentClip::isScrollWithinRange(int32_t scrollAmount, int32_t newYNote) {
  
  	if (output->type == OutputType::SYNTH) {
-@@ -3776,48 +4068,54 @@ Instrument* InstrumentClip::changeOutputType(ModelStackWithTimelineCounter* mode
+@@ -3776,48 +4114,54 @@ Instrument* InstrumentClip::changeOutputType(ModelStackWithTimelineCounter* mode
  
  	// Synth / Kit
  	else {
@@ -64086,7 +64165,7 @@ index babfd8541..8e1a4995e 100644
  
  		display->displayLoadingAnimationText("Loading");
 diff --git a/src/deluge/model/clip/instrument_clip.h b/src/deluge/model/clip/instrument_clip.h
-index b6e15e334..b4d286fb7 100644
+index b6e15e334..839c89cec 100644
 --- a/src/deluge/model/clip/instrument_clip.h
 +++ b/src/deluge/model/clip/instrument_clip.h
 @@ -47,6 +47,12 @@ enum class VerticalNudgeType { ROW, OCTAVE };
@@ -64102,7 +64181,7 @@ index b6e15e334..b4d286fb7 100644
  	explicit InstrumentClip(Song* song = nullptr);
  	~InstrumentClip() override;
  	void increaseLengthWithRepeats(ModelStackWithTimelineCounter* modelStack, int32_t newLength,
-@@ -122,6 +128,58 @@ public:
+@@ -122,6 +128,67 @@ public:
  	bool wrapEditing;
  	uint32_t wrapEditLevel{};
  
@@ -64111,10 +64190,19 @@ index b6e15e334..b4d286fb7 100644
 +	static constexpr int32_t kMonoNumRows = 8;
 +	static constexpr int32_t kMonoMaxOctave = 4;
 +	bool monoMode = false;
++	/// A poly synth swapped in parked the mono line (mono off): the next mono synth, MIDI or CV brings it back
++	bool monoParked = false;
 +	bool monoCustom = false;
 +	uint8_t monoGatePercent = 100; // Each note sounds for this much of its length
 +	std::array<int16_t, kMonoNumRows> monoCustomMillivolts{0, 167, 333, 417, 583, 750, 917, 1000}; // A major scale
 +	bool isMono() const;
++	/// Whether this instrument plays a mono line: a 303, a synth set to MONO or LEGATO, or a MIDI or CV track
++	static bool instrumentPlaysMono(Instrument const* instrument);
++	/// Whether a note's velocity may become the instrument's default for new notes. On mono clips an accent never
++	/// does, so new steps come in plain whatever accented step was touched last.
++	bool takesVelocityAsDefault(int32_t velocity) const { return !isMono() || velocity < kMonoAccentVelocity; }
++	/// After a swap to another instrument: a line keeps the mono sequencer on a mono instrument and parks on a poly one
++	void keepMonoLineAfterSwap(bool wasMono, Song* song);
 +	bool isMonoCV() const;
 +	/// Synth and MIDI mono clips move a note by its octave in its note code. CV puts the octave in the voltage.
 +	bool monoShiftsNoteCode() const;
@@ -67804,10 +67892,27 @@ index 64f25db18..08fd38ebc 100644
  	FilterMode hpfMode;
  	FilterRoute filterRoute;
 diff --git a/src/deluge/model/note/note_row.cpp b/src/deluge/model/note/note_row.cpp
-index accabdcf2..2d0c59986 100644
+index accabdcf2..9fe944ae1 100644
 --- a/src/deluge/model/note/note_row.cpp
 +++ b/src/deluge/model/note/note_row.cpp
-@@ -1763,6 +1763,8 @@ Error NoteRow::changeNotesAcrossAllScreens(int32_t editPos, ModelStackWithNoteRo
+@@ -400,7 +400,15 @@ addNewNote:
+ 
+ 		Note* newNote = notes.getElement(i);
+ 
+-		newNote->setVelocity(((Instrument*)((Clip*)modelStack->getTimelineCounter())->output)->defaultVelocity);
++		{
++			auto* clip = static_cast<InstrumentClip*>(modelStack->getTimelineCounter());
++			int32_t velocity = static_cast<Instrument*>(clip->output)->defaultVelocity;
++			// A new mono step is always plain: accents are put on by hand
++			if (clip->output->type != OutputType::KIT && clip->isMono()) {
++				velocity = std::min<int32_t>(velocity, InstrumentClip::kMonoAccentVelocity - 1);
++			}
++			newNote->setVelocity(velocity);
++		}
+ 		newNote->setLift(kDefaultLiftValue);
+ 
+ 		newNote->setProbability(getDefaultProbability());
+@@ -1763,6 +1771,8 @@ Error NoteRow::changeNotesAcrossAllScreens(int32_t editPos, ModelStackWithNoteRo
  	}
  
  	uint32_t wrapEditLevel = ((InstrumentClip*)modelStack->getTimelineCounter())->getWrapEditLevel();
@@ -67816,7 +67921,7 @@ index accabdcf2..2d0c59986 100644
  
  	int32_t numScreens = (uint32_t)(modelStack->getLoopLength() - 1) / wrapEditLevel + 1;
  
-@@ -1822,6 +1824,18 @@ Error NoteRow::changeNotesAcrossAllScreens(int32_t editPos, ModelStackWithNoteRo
+@@ -1822,6 +1832,18 @@ Error NoteRow::changeNotesAcrossAllScreens(int32_t editPos, ModelStackWithNoteRo
  			case CORRESPONDING_NOTES_SET_FILL: {
  				thisNote->setFill(changeValue);
  			} break;
@@ -67835,7 +67940,7 @@ index accabdcf2..2d0c59986 100644
  			}
  		}
  	}
-@@ -2187,8 +2201,18 @@ noFurtherNotes:
+@@ -2187,8 +2209,18 @@ noFurtherNotes:
  
  			if (!notes.getNumElements()) {
  stopNote:
@@ -67855,7 +67960,7 @@ index accabdcf2..2d0c59986 100644
  			}
  			else {
  
-@@ -2217,7 +2241,7 @@ stopNote:
+@@ -2217,7 +2249,7 @@ stopNote:
  					if (posRelativeToNoteLeftEdge < 0) {
  						posRelativeToNoteLeftEdge += effectiveLength;
  					}
@@ -67864,7 +67969,7 @@ index accabdcf2..2d0c59986 100644
  						goto stopNote; // This is probably fine as either ">" or ">="
  					}
  				}
-@@ -2225,7 +2249,7 @@ stopNote:
+@@ -2225,7 +2257,7 @@ stopNote:
  				int32_t noteLateEdgePos = thisNote->pos; // Depending on play direction, this will be either the
  				                                         // left or right edge of the Note.
  				if (!playingReversedNow) {
@@ -67873,7 +67978,7 @@ index accabdcf2..2d0c59986 100644
  				}
  
  				if (wrapping) {
-@@ -2382,8 +2406,8 @@ gotValidNoteIndex:
+@@ -2382,8 +2414,8 @@ gotValidNoteIndex:
  						goto stopNote;
  					}
  
@@ -67884,7 +67989,7 @@ index accabdcf2..2d0c59986 100644
  				}
  
  				ticksTilNextNoteEvent = newTicksTil;
-@@ -2554,6 +2578,7 @@ storePendingNoteOn:
+@@ -2554,6 +2586,7 @@ storePendingNoteOn:
  					    thisNote->getProbability();
  					pendingNoteOnList->pendingNoteOns[pendingNoteOnList->count].iterance = thisNote->getIterance();
  					pendingNoteOnList->pendingNoteOns[pendingNoteOnList->count].fill = thisNote->getFill();
@@ -67892,7 +67997,7 @@ index accabdcf2..2d0c59986 100644
  					pendingNoteOnList->pendingNoteOns[pendingNoteOnList->count].sampleSyncLength =
  					    thisNote->getLength();
  					pendingNoteOnList->pendingNoteOns[pendingNoteOnList->count].ticksLate = ticksLate;
-@@ -2568,8 +2593,13 @@ storePendingNoteOn:
+@@ -2568,8 +2601,13 @@ storePendingNoteOn:
  					ModelStackWithThreeMainThings* modelStackWithThreeMainThings = modelStack->addOtherTwoThings(
  					    ((Clip*)modelStack->getTimelineCounter())->output->toModControllable(),
  					    &modelStack->getTimelineCounter()->paramManager);
@@ -67907,7 +68012,7 @@ index accabdcf2..2d0c59986 100644
  					               thisNote->velocity, thisNote->length, ticksLate, samplesLate);
  				}
  			}
-@@ -2585,8 +2615,13 @@ storePendingNoteOn:
+@@ -2585,8 +2623,13 @@ storePendingNoteOn:
  			ModelStackWithThreeMainThings* modelStackWithThreeMainThings =
  			    modelStack->addOtherTwoThings(((Clip*)modelStack->getTimelineCounter())->output->toModControllable(),
  			                                  &modelStack->getTimelineCounter()->paramManager);
@@ -74329,7 +74434,7 @@ index 000000000..5f60c27db
 +
 +} // namespace deluge::dsp::drum_synth
 diff --git a/src/deluge/processing/sound/sound.cpp b/src/deluge/processing/sound/sound.cpp
-index 5f4a82450..df21b0bd6 100644
+index 5f4a82450..28cf81f60 100644
 --- a/src/deluge/processing/sound/sound.cpp
 +++ b/src/deluge/processing/sound/sound.cpp
 @@ -18,9 +18,11 @@
@@ -74344,7 +74449,7 @@ index 5f4a82450..df21b0bd6 100644
  #include "gui/views/view.h"
  #include "hid/buttons.h"
  #include "hid/display/display.h"
-@@ -32,6 +34,7 @@
+@@ -32,11 +34,13 @@
  #include "model/action/action.h"
  #include "model/action/action_logger.h"
  #include "model/clip/instrument_clip.h"
@@ -74352,7 +74457,13 @@ index 5f4a82450..df21b0bd6 100644
  #include "model/instrument/kit.h"
  #include "model/model_stack.h"
  #include "model/sample/sample.h"
-@@ -67,10 +70,14 @@
+ #include "model/sample/sample_low_level_reader.h"
+ #include "model/settings/runtime_feature_settings.h"
++#include "model/song/clip_iterators.h"
+ #include "model/song/song.h"
+ #include "model/timeline_counter.h"
+ #include "model/voice/voice.h"
+@@ -67,10 +71,14 @@
  #include <limits>
  #include <ranges>
  
@@ -74367,7 +74478,7 @@ index 5f4a82450..df21b0bd6 100644
  }
  
  constexpr Patcher::Config kPatcherConfigForSound = {
-@@ -145,6 +152,7 @@ void Sound::initParams(ParamManager* paramManager) {
+@@ -145,6 +153,7 @@ void Sound::initParams(ParamManager* paramManager) {
  	    getParamFromUserValue(params::GLOBAL_VOLUME_POST_FX, kDefaultSoundVolumeUserValue));
  	patchedParams->params[params::GLOBAL_VOLUME_POST_REVERB_SEND].setCurrentValueBasicForSetup(0);
  	patchedParams->params[params::LOCAL_FOLD].setCurrentValueBasicForSetup(-2147483648);
@@ -74375,7 +74486,7 @@ index 5f4a82450..df21b0bd6 100644
  	patchedParams->params[params::LOCAL_HPF_RESONANCE].setCurrentValueBasicForSetup(-2147483648);
  	patchedParams->params[params::LOCAL_HPF_FREQ].setCurrentValueBasicForSetup(-2147483648);
  	patchedParams->params[params::LOCAL_HPF_MORPH].setCurrentValueBasicForSetup(-2147483648);
-@@ -177,6 +185,8 @@ void Sound::initParams(ParamManager* paramManager) {
+@@ -177,6 +186,8 @@ void Sound::initParams(ParamManager* paramManager) {
  	patchedParams->params[params::GLOBAL_LFO_FREQ_2].setCurrentValueBasicForSetup(
  	    getParamFromUserValue(params::GLOBAL_LFO_FREQ_2, 30));
  	patchedParams->params[params::LOCAL_PAN].setCurrentValueBasicForSetup(0);
@@ -74384,7 +74495,7 @@ index 5f4a82450..df21b0bd6 100644
  	patchedParams->params[params::LOCAL_NOISE_VOLUME].setCurrentValueBasicForSetup(-2147483648);
  	patchedParams->params[params::GLOBAL_MOD_FX_DEPTH].setCurrentValueBasicForSetup(0);
  	patchedParams->params[params::GLOBAL_MOD_FX_RATE].setCurrentValueBasicForSetup(0);
-@@ -221,6 +231,114 @@ void Sound::setupAsSample(ParamManagerForTimeline* paramManager) {
+@@ -221,6 +232,114 @@ void Sound::setupAsSample(ParamManagerForTimeline* paramManager) {
  	doneReadingFromFile();
  }
  
@@ -74499,7 +74610,7 @@ index 5f4a82450..df21b0bd6 100644
  void Sound::setupAsDefaultSynth(ParamManager* paramManager) {
  
  	PatchedParamSet* patchedParams = paramManager->getPatchedParamSet();
-@@ -259,7 +377,34 @@ void Sound::setupAsDefaultSynth(ParamManager* paramManager) {
+@@ -259,7 +378,34 @@ void Sound::setupAsDefaultSynth(ParamManager* paramManager) {
  	doneReadingFromFile();
  }
  
@@ -74534,7 +74645,7 @@ index 5f4a82450..df21b0bd6 100644
  
  	if (song_firmware_version < FirmwareVersion::official({4, 0, 0, "beta"})) {
  
-@@ -325,6 +470,328 @@ void Sound::setupAsBlankSynth(ParamManager* paramManager, bool is_dx) {
+@@ -325,6 +471,328 @@ void Sound::setupAsBlankSynth(ParamManager* paramManager, bool is_dx) {
  	doneReadingFromFile();
  }
  
@@ -74863,7 +74974,7 @@ index 5f4a82450..df21b0bd6 100644
  ModFXType Sound::getModFXType() {
  	return modFXType_;
  }
-@@ -332,8 +799,18 @@ ModFXType Sound::getModFXType() {
+@@ -332,8 +800,18 @@ ModFXType Sound::getModFXType() {
  // Returns false if not enough ram
  bool Sound::setModFXType(ModFXType newType) {
  
@@ -74883,7 +74994,7 @@ index 5f4a82450..df21b0bd6 100644
  		modfx.setupBuffer();
  		disableGrain();
  	}
-@@ -435,6 +912,9 @@ Error Sound::readTagFromFileOrError(Deserializer& reader, char const* tagName, P
+@@ -435,6 +913,9 @@ Error Sound::readTagFromFileOrError(Deserializer& reader, char const* tagName, P
  		if (synthMode != SynthMode::RINGMOD) { // Compatibility with old XML files
  			synthMode = stringToSynthMode(contents);
  		}
@@ -74893,7 +75004,7 @@ index 5f4a82450..df21b0bd6 100644
  		// Uart::print("synth mode set to: ");
  		// Uart::println(synthMode);
  		reader.exitTag("mode");
-@@ -638,6 +1118,27 @@ Error Sound::readTagFromFileOrError(Deserializer& reader, char const* tagName, P
+@@ -638,6 +1119,27 @@ Error Sound::readTagFromFileOrError(Deserializer& reader, char const* tagName, P
  		reader.exitTag("unison", true);
  	}
  
@@ -74921,7 +75032,7 @@ index 5f4a82450..df21b0bd6 100644
  	else if (!strcmp(tagName, "oscAPitchAdjust")) {
  		ENSURE_PARAM_MANAGER_EXISTS
  		patchedParams->readParam(reader, patchedParamsSummary, params::LOCAL_OSC_A_PITCH_ADJUST, readAutomationUpToPos);
-@@ -1249,6 +1750,39 @@ Error Sound::readTagFromFileOrError(Deserializer& reader, char const* tagName, P
+@@ -1249,6 +1751,39 @@ Error Sound::readTagFromFileOrError(Deserializer& reader, char const* tagName, P
  		reader.exitTag("envelope3", true);
  	}
  
@@ -74961,7 +75072,7 @@ index 5f4a82450..df21b0bd6 100644
  	else if (!strcmp(tagName, "polyphonic")) {
  		polyphonic = stringToPolyphonyMode(reader.readTagOrAttributeValue());
  		reader.exitTag("polyphonic");
-@@ -1280,6 +1814,11 @@ Error Sound::readTagFromFileOrError(Deserializer& reader, char const* tagName, P
+@@ -1280,6 +1815,11 @@ Error Sound::readTagFromFileOrError(Deserializer& reader, char const* tagName, P
  		patchedParams->readParam(reader, patchedParamsSummary, params::LOCAL_FOLD, readAutomationUpToPos);
  		reader.exitTag("waveFold");
  	}
@@ -74973,7 +75084,7 @@ index 5f4a82450..df21b0bd6 100644
  	else if (!strcmp(tagName, "midiOutput")) {
  		reader.match('{');
  		while (*(tagName = reader.readNextTagOrAttributeName())) {
-@@ -1347,6 +1886,13 @@ PatchCableAcceptance Sound::maySourcePatchToParam(PatchSource s, uint8_t p, Para
+@@ -1347,6 +1887,13 @@ PatchCableAcceptance Sound::maySourcePatchToParam(PatchSource s, uint8_t p, Para
  		return PatchCableAcceptance::DISALLOWED; // Can't patch local source to global param
  	}
  
@@ -74987,7 +75098,7 @@ index 5f4a82450..df21b0bd6 100644
  	PatchedParamSet* patchedParams = paramManager->getPatchedParamSet();
  
  	switch (p) {
-@@ -1378,7 +1924,9 @@ PatchCableAcceptance Sound::maySourcePatchToParam(PatchSource s, uint8_t p, Para
+@@ -1378,7 +1925,9 @@ PatchCableAcceptance Sound::maySourcePatchToParam(PatchSource s, uint8_t p, Para
  		                                                                      : PatchCableAcceptance::EDITABLE;
  
  	case params::LOCAL_CARRIER_0_FEEDBACK:
@@ -74998,7 +75109,7 @@ index 5f4a82450..df21b0bd6 100644
  			return PatchCableAcceptance::DISALLOWED;
  		}
  		return (isSourceActiveEver(0, paramManager)
-@@ -1402,7 +1950,9 @@ PatchCableAcceptance Sound::maySourcePatchToParam(PatchSource s, uint8_t p, Para
+@@ -1402,7 +1951,9 @@ PatchCableAcceptance Sound::maySourcePatchToParam(PatchSource s, uint8_t p, Para
  		                                                                      : PatchCableAcceptance::EDITABLE;
  
  	case params::LOCAL_CARRIER_1_FEEDBACK:
@@ -75009,7 +75120,7 @@ index 5f4a82450..df21b0bd6 100644
  			return PatchCableAcceptance::DISALLOWED;
  		}
  		return (isSourceActiveEver(1, paramManager)
-@@ -1514,7 +2064,8 @@ void Sound::noteOn(ModelStackWithThreeMainThings* modelStack, ArpeggiatorBase* a
+@@ -1514,7 +2065,8 @@ void Sound::noteOn(ModelStackWithThreeMainThings* modelStack, ArpeggiatorBase* a
  
  	ModelStackWithSoundFlags* modelStackWithSoundFlags = modelStack->addSoundFlags();
  
@@ -75019,7 +75130,7 @@ index 5f4a82450..df21b0bd6 100644
  	      || (modelStackWithSoundFlags->checkSourceEverActive(1))
  	      || (paramManager->getPatchedParamSet()->params[params::LOCAL_NOISE_VOLUME].containsSomething(-2147483648))))
  	    [[unlikely]] {
-@@ -1609,21 +2160,25 @@ void Sound::noteOnPostArpeggiator(ModelStackWithSoundFlags* modelStack, int32_t
+@@ -1609,21 +2161,25 @@ void Sound::noteOnPostArpeggiator(ModelStackWithSoundFlags* modelStack, int32_t
  
  	auto* paramManager = static_cast<ParamManagerForTimeline*>(modelStack->paramManager);
  
@@ -75049,7 +75160,7 @@ index 5f4a82450..df21b0bd6 100644
  			    || std::ranges::any_of(std::views::iota(0, kNumSources),
  			                           [&](int32_t s) {
  				                           return isSourceActiveCurrently(s, paramManager)
-@@ -1646,7 +2201,17 @@ void Sound::noteOnPostArpeggiator(ModelStackWithSoundFlags* modelStack, int32_t
+@@ -1646,7 +2202,17 @@ void Sound::noteOnPostArpeggiator(ModelStackWithSoundFlags* modelStack, int32_t
  		}
  	}
  
@@ -75068,7 +75179,7 @@ index 5f4a82450..df21b0bd6 100644
  		(*voiceForLegato)->changeNoteCode(modelStack, noteCodePreArp, noteCodePostArp, fromMIDIChannel, mpeValues);
  	}
  	else {
-@@ -1654,6 +2219,11 @@ void Sound::noteOnPostArpeggiator(ModelStackWithSoundFlags* modelStack, int32_t
+@@ -1654,6 +2220,11 @@ void Sound::noteOnPostArpeggiator(ModelStackWithSoundFlags* modelStack, int32_t
  			const ActiveVoice& voice = voiceToReuse != nullptr ? *voiceToReuse : this->acquireVoice();
  			int32_t envelopePositions[kNumEnvelopes];
  
@@ -75080,7 +75191,7 @@ index 5f4a82450..df21b0bd6 100644
  			if (voiceToReuse != nullptr) [[unlikely]] {
  				// The osc phases and stuff will remain
  				for (int32_t e = 0; e < kNumEnvelopes; e++) {
-@@ -1692,6 +2262,8 @@ void Sound::noteOnPostArpeggiator(ModelStackWithSoundFlags* modelStack, int32_t
+@@ -1692,6 +2263,8 @@ void Sound::noteOnPostArpeggiator(ModelStackWithSoundFlags* modelStack, int32_t
  
  	lastNoteCode = noteCodePostArp; // Store for porta. We store that at both note-on and note-off.
  
@@ -75089,7 +75200,7 @@ index 5f4a82450..df21b0bd6 100644
  	// Send midi out for sound drums
  	if (outputMidiChannel != MIDI_CHANNEL_NONE) {
  		int32_t outputNoteCode = noteCodePostArp;
-@@ -1708,9 +2280,9 @@ void Sound::noteOnPostArpeggiator(ModelStackWithSoundFlags* modelStack, int32_t
+@@ -1708,9 +2281,9 @@ void Sound::noteOnPostArpeggiator(ModelStackWithSoundFlags* modelStack, int32_t
  		midiEngine.sendNote(this, true, outputNoteCode, velocity, outputMidiChannel, 0);
  
  		// If the note doesn't have a tail (for ONCE samples for example and if ARP is OFF), we will never get a noteOff
@@ -75101,7 +75212,7 @@ index 5f4a82450..df21b0bd6 100644
  		}
  	}
  }
-@@ -1778,6 +2350,8 @@ void Sound::allNotesOff(ModelStackWithThreeMainThings* modelStack, ArpeggiatorBa
+@@ -1778,6 +2351,8 @@ void Sound::allNotesOff(ModelStackWithThreeMainThings* modelStack, ArpeggiatorBa
  
  // noteCode = ALL_NOTES_OFF (default) means stop *any* voice, regardless of noteCode
  void Sound::noteOffPostArpeggiator(ModelStackWithSoundFlags* modelStack, int32_t noteCode) {
@@ -75110,7 +75221,7 @@ index 5f4a82450..df21b0bd6 100644
  	// Send midi note offs out for specific notes,
  	// but only if the type of sound allows note tails (if not, note off was already sent right after its note on)
  	if (outputMidiChannel != MIDI_CHANNEL_NONE && allowNoteTails(modelStack, true)) {
-@@ -1865,6 +2439,16 @@ void Sound::noteOffPostArpeggiator(ModelStackWithSoundFlags* modelStack, int32_t
+@@ -1865,6 +2440,16 @@ void Sound::noteOffPostArpeggiator(ModelStackWithSoundFlags* modelStack, int32_t
  		midiEngine.sendAllNotesOff(this, outputMidiChannel, kMIDIOutputFilterNoMPE);
  	}
  
@@ -75127,7 +75238,7 @@ index 5f4a82450..df21b0bd6 100644
  	if (voices_.empty()) {
  		return;
  	}
-@@ -1927,6 +2511,11 @@ justSwitchOff:
+@@ -1927,6 +2512,11 @@ justSwitchOff:
  bool Sound::allowNoteTails(ModelStackWithSoundFlags* modelStack, bool disregardSampleLoop) {
  	// Return yes unless all active sources are play-once samples, or envelope 0 has no sustain
  
@@ -75139,7 +75250,7 @@ index 5f4a82450..df21b0bd6 100644
  	// If arp on, then definitely yes
  	ArpeggiatorSettings* arpSettings = getArpSettings((InstrumentClip*)modelStack->getTimelineCounterAllowNull());
  	if ((arpSettings != nullptr) && arpSettings->mode != ArpMode::OFF) {
-@@ -2176,7 +2765,7 @@ void Sound::reassessRenderSkippingStatus(ModelStackWithSoundFlags* modelStack, b
+@@ -2176,7 +2766,7 @@ void Sound::reassessRenderSkippingStatus(ModelStackWithSoundFlags* modelStack, b
  	// A note that couldn't get a voice yet is only ever started from render(), so we must keep rendering while one is
  	// pending - otherwise it'd stay pending forever (issue #2262)
  	bool skippingStatusNow =
@@ -75148,7 +75259,7 @@ index 5f4a82450..df21b0bd6 100644
  	     && ((arpSettings == nullptr) || !getArp()->hasAnyInputNotesActive() || arpSettings->mode == ArpMode::OFF)
  	     && !getArp()->hasPendingNotes(arpSettings));
  
-@@ -2381,9 +2970,38 @@ void Sound::process_postarp_notes(ModelStackWithSoundFlags* modelStackWithSoundF
+@@ -2381,9 +2971,38 @@ void Sound::process_postarp_notes(ModelStackWithSoundFlags* modelStackWithSoundF
  	}
  }
  
@@ -75187,7 +75298,7 @@ index 5f4a82450..df21b0bd6 100644
  
  	if (skippingRendering) {
  		compressor.gainReduction = 0;
-@@ -2392,6 +3010,9 @@ void Sound::render(ModelStackWithThreeMainThings* modelStack, std::span<StereoSa
+@@ -2392,6 +3011,9 @@ void Sound::render(ModelStackWithThreeMainThings* modelStack, std::span<StereoSa
  
  	ParamManagerForTimeline* paramManager = (ParamManagerForTimeline*)modelStack->paramManager;
  
@@ -75197,7 +75308,7 @@ index 5f4a82450..df21b0bd6 100644
  	// Do global LFO
  	if (paramManager->getPatchCableSet()->isSourcePatchedToSomething(PatchSource::LFO_GLOBAL_1)) {
  		const auto patchSourceLFOGlobalUnderlying = util::to_underlying(PatchSource::LFO_GLOBAL_1);
-@@ -2496,18 +3117,31 @@ void Sound::render(ModelStackWithThreeMainThings* modelStack, std::span<StereoSa
+@@ -2496,18 +3118,31 @@ void Sound::render(ModelStackWithThreeMainThings* modelStack, std::span<StereoSa
  
  	// Setup delay
  	Delay::State delayWorkingState{};
@@ -75232,7 +75343,7 @@ index 5f4a82450..df21b0bd6 100644
  
  	// FIXME(@stellar-aria): if we have simulataneous sounds rendering, they'll overwrite
  	// each other in this buffer. It probably should be object or thread-local
-@@ -2517,12 +3151,24 @@ void Sound::render(ModelStackWithThreeMainThings* modelStack, std::span<StereoSa
+@@ -2517,12 +3152,24 @@ void Sound::render(ModelStackWithThreeMainThings* modelStack, std::span<StereoSa
  	std::span sound_mono{sound_memory, output.size()};
  	std::span sound_stereo{(StereoSample*)sound_memory, output.size()};
  
@@ -75260,7 +75371,7 @@ index 5f4a82450..df21b0bd6 100644
  
  		// Setup filters
  		bool thisHasFilters = hasFilters();
-@@ -2538,12 +3184,20 @@ void Sound::render(ModelStackWithThreeMainThings* modelStack, std::span<StereoSa
+@@ -2538,12 +3185,20 @@ void Sound::render(ModelStackWithThreeMainThings* modelStack, std::span<StereoSa
  		    thisHasFilters
  		    && (paramManager->getPatchCableSet()->doesParamHaveSomethingPatchedToIt(params::LOCAL_HPF_FREQ)
  		        || (hpfFreq != std::numeric_limits<q31_t>::min()) || (hpfMorph > std::numeric_limits<q31_t>::min()));
@@ -75281,7 +75392,7 @@ index 5f4a82450..df21b0bd6 100644
  			if (!stillGoing) {
  				this->checkVoiceExists(voice, "E201");
  				this->freeActiveVoice(voice, modelStackWithSoundFlags, false);
-@@ -2605,9 +3259,27 @@ void Sound::render(ModelStackWithThreeMainThings* modelStack, std::span<StereoSa
+@@ -2605,9 +3260,27 @@ void Sound::render(ModelStackWithThreeMainThings* modelStack, std::span<StereoSa
  	int32_t modFXDepth = paramFinalValues[params::GLOBAL_MOD_FX_DEPTH - params::FIRST_GLOBAL];
  	int32_t modFXRate = paramFinalValues[params::GLOBAL_MOD_FX_RATE - params::FIRST_GLOBAL];
  
@@ -75310,7 +75421,7 @@ index 5f4a82450..df21b0bd6 100644
  	processStutter(sound_stereo, paramManager);
  
  	processReverbSendAndVolume(sound_stereo, reverbBuffer, postFXVolume, postReverbVolume, reverbSendAmount, 0, true);
-@@ -2615,7 +3287,7 @@ void Sound::render(ModelStackWithThreeMainThings* modelStack, std::span<StereoSa
+@@ -2615,7 +3288,7 @@ void Sound::render(ModelStackWithThreeMainThings* modelStack, std::span<StereoSa
  	q31_t compThreshold = paramManager->getUnpatchedParamSet()->getValue(params::UNPATCHED_COMPRESSOR_THRESHOLD);
  	compressor.setThreshold(compThreshold);
  	if (compThreshold > 0) {
@@ -75319,7 +75430,7 @@ index 5f4a82450..df21b0bd6 100644
  	}
  	else {
  		compressor.reset();
-@@ -2893,21 +3565,35 @@ const uint8_t patchedParamsWhichShouldBeZeroIfNoKnobAssigned[] = {
+@@ -2893,21 +3566,35 @@ const uint8_t patchedParamsWhichShouldBeZeroIfNoKnobAssigned[] = {
      params::LOCAL_PITCH_ADJUST, params::LOCAL_OSC_A_PITCH_ADJUST, params::LOCAL_OSC_B_PITCH_ADJUST,
      params::LOCAL_MODULATOR_0_PITCH_ADJUST, params::LOCAL_MODULATOR_1_PITCH_ADJUST};
  
@@ -75355,7 +75466,7 @@ index 5f4a82450..df21b0bd6 100644
  		ModelStackWithParamId* modelStackWithParamId =
  		    modelStackWithParamCollection->addParamId(patchedParamsWhichShouldBeZeroIfNoKnobAssigned[i]);
  		ModelStackWithAutoParam* modelStackWithAutoParam = modelStackWithParamId->paramCollection->getAutoParamFromId(
-@@ -2985,6 +3671,15 @@ void Sound::doneReadingFromFile() {
+@@ -2985,6 +3672,15 @@ void Sound::doneReadingFromFile() {
  	for (int32_t m = 0; m < kNumModulators; m++) {
  		recalculateModulatorTransposer(m, nullptr);
  	}
@@ -75371,7 +75482,7 @@ index 5f4a82450..df21b0bd6 100644
  }
  
  // Set cents for master transpose
-@@ -3042,6 +3737,32 @@ void Sound::setupUnisonStereoSpread() {
+@@ -3042,6 +3738,32 @@ void Sound::setupUnisonStereoSpread() {
  	}
  }
  
@@ -75404,7 +75515,7 @@ index 5f4a82450..df21b0bd6 100644
  void Sound::calculateEffectiveVolume() {
  	// volumeNeutralValueForUnison = (float)getParamNeutralValue(params::LOCAL_VOLUME) / sqrt(numUnison);
  	volumeNeutralValueForUnison = (float)134217728 / sqrtf(numUnison);
-@@ -3053,8 +3774,20 @@ void Sound::setSynthMode(SynthMode value, Song* song) {
+@@ -3053,8 +3775,36 @@ void Sound::setSynthMode(SynthMode value, Song* song) {
  	killAllVoices(); // This saves a lot of potential problems, to do with samples playing. E002 was being caused
  
  	SynthMode oldSynthMode = synthMode;
@@ -75420,12 +75531,28 @@ index 5f4a82450..df21b0bd6 100644
 +	}
 +	else if (synthMode != SynthMode::TB303 && oldSynthMode == SynthMode::TB303) {
 +		setTb303Knobs(false);
++		// The 303 made its clips mono without their flag. A line keeps the mono sequencer on whatever engine comes
++		// next: no preset was chosen, so polyphony doesn't decide it here.
++		if (song != nullptr) {
++			for (Clip* clip : AllClips::everywhere(song)) {
++				if (clip->type != ClipType::INSTRUMENT || clip->output == nullptr
++				    || clip->output->type != OutputType::SYNTH
++				    || static_cast<Sound*>(static_cast<SoundInstrument*>(clip->output)) != this) {
++					continue;
++				}
++				auto* instrumentClip = static_cast<InstrumentClip*>(clip);
++				if (instrumentClip->containsAnyNotes()) {
++					instrumentClip->monoMode = true;
++					instrumentClip->monoParked = false;
++				}
++			}
++		}
 +	}
 +
  	// Change mod knob functions over. Switching *to* FM...
  	if (synthMode == SynthMode::FM && oldSynthMode != SynthMode::FM) {
  		for (int32_t f = 0; f < kNumModButtons; f++) {
-@@ -3099,6 +3832,181 @@ void Sound::setSynthMode(SynthMode value, Song* song) {
+@@ -3099,6 +3849,181 @@ void Sound::setSynthMode(SynthMode value, Song* song) {
  	setupPatchingForAllParamManagers(song);
  }
  
@@ -75607,7 +75734,7 @@ index 5f4a82450..df21b0bd6 100644
  void Sound::setModulatorTranspose(int32_t m, int32_t value, ModelStackWithSoundFlags* modelStack) {
  	modulatorTranspose[m] = value;
  	recalculateAllVoicePhaseIncrements(modelStack);
-@@ -3212,7 +4120,7 @@ bool Sound::anyNoteIsOn() {
+@@ -3212,7 +4137,7 @@ bool Sound::anyNoteIsOn() {
  		return (getArp()->hasAnyInputNotesActive());
  	}
  
@@ -75616,7 +75743,7 @@ index 5f4a82450..df21b0bd6 100644
  }
  
  bool Sound::hasFilters() {
-@@ -3401,6 +4309,7 @@ Error Sound::readSourceFromFile(Deserializer& reader, int32_t s, ParamManagerFor
+@@ -3401,6 +4326,7 @@ Error Sound::readSourceFromFile(Deserializer& reader, int32_t s, ParamManagerFor
  				return Error::INSUFFICIENT_RAM;
  			}
  			int len = reader.readTagOrAttributeValueHexBytes(patch->params, 156);
@@ -75624,7 +75751,7 @@ index 5f4a82450..df21b0bd6 100644
  			reader.exitTag("dx7patch");
  		}
  		else if (!strcmp(tagName, "dx7randomdetune")) {
-@@ -3411,6 +4320,21 @@ Error Sound::readSourceFromFile(Deserializer& reader, int32_t s, ParamManagerFor
+@@ -3411,6 +4337,21 @@ Error Sound::readSourceFromFile(Deserializer& reader, int32_t s, ParamManagerFor
  			patch->random_detune = reader.readTagOrAttributeValueInt();
  			reader.exitTag("dx7randomdetune");
  		}
@@ -75646,7 +75773,7 @@ index 5f4a82450..df21b0bd6 100644
  		else if (!strcmp(tagName, "dx7enginemode")) {
  			DxPatch* patch = source->ensureDxPatch();
  			if (patch == nullptr) {
-@@ -3433,6 +4357,45 @@ Error Sound::readSourceFromFile(Deserializer& reader, int32_t s, ParamManagerFor
+@@ -3433,6 +4374,45 @@ Error Sound::readSourceFromFile(Deserializer& reader, int32_t s, ParamManagerFor
  			source->timeStretchAmount = reader.readTagOrAttributeValueInt();
  			reader.exitTag("timeStretchAmount");
  		}
@@ -75692,7 +75819,7 @@ index 5f4a82450..df21b0bd6 100644
  		else if (!strcmp(tagName, "linearInterpolation")) {
  			if (reader.readTagOrAttributeValueInt()) {
  				source->sampleControls.interpolationMode = InterpolationMode::LINEAR;
-@@ -3634,6 +4597,33 @@ void Sound::writeSourceToFile(Serializer& writer, int32_t s, char const* tagName
+@@ -3634,6 +4614,33 @@ void Sound::writeSourceToFile(Serializer& writer, int32_t s, char const* tagName
  
  	if (synthMode != SynthMode::FM) {
  		writer.writeAttribute("type", oscTypeToString(source->oscType));
@@ -75726,7 +75853,7 @@ index 5f4a82450..df21b0bd6 100644
  	}
  
  	// If (multi)sample...
-@@ -3643,6 +4633,9 @@ void Sound::writeSourceToFile(Serializer& writer, int32_t s, char const* tagName
+@@ -3643,6 +4650,9 @@ void Sound::writeSourceToFile(Serializer& writer, int32_t s, char const* tagName
  		writer.writeAttribute("reversed", source->sampleControls.reversed);
  		writer.writeAttribute("timeStretchEnable", source->sampleControls.pitchAndSpeedAreIndependent);
  		writer.writeAttribute("timeStretchAmount", source->timeStretchAmount);
@@ -75736,7 +75863,7 @@ index 5f4a82450..df21b0bd6 100644
  		if (source->sampleControls.interpolationMode == InterpolationMode::LINEAR) {
  			writer.writeAttribute("linearInterpolation", 1);
  		}
-@@ -3767,6 +4760,11 @@ void Sound::writeSourceToFile(Serializer& writer, int32_t s, char const* tagName
+@@ -3767,6 +4777,11 @@ void Sound::writeSourceToFile(Serializer& writer, int32_t s, char const* tagName
  			}
  			goto justCloseTag;
  		}
@@ -75748,7 +75875,7 @@ index 5f4a82450..df21b0bd6 100644
  		else {
  justCloseTag:
  			writer.closeTag();
-@@ -3856,6 +4854,18 @@ bool Sound::readParamTagFromFile(Deserializer& reader, char const* tagName, Para
+@@ -3856,6 +4871,18 @@ bool Sound::readParamTagFromFile(Deserializer& reader, char const* tagName, Para
  		patchedParams->readParam(reader, patchedParamsSummary, params::LOCAL_FOLD, readAutomationUpToPos);
  		reader.exitTag("waveFold");
  	}
@@ -75767,7 +75894,7 @@ index 5f4a82450..df21b0bd6 100644
  
  	else if (!strcmp(tagName, "envelope1")) {
  		reader.match('{');
-@@ -4038,9 +5048,20 @@ bool Sound::readParamTagFromFile(Deserializer& reader, char const* tagName, Para
+@@ -4038,9 +5065,20 @@ bool Sound::readParamTagFromFile(Deserializer& reader, char const* tagName, Para
  		reader.exitTag("delayRate");
  	}
  	else if (!strcmp(tagName, "delayFeedback")) {
@@ -75788,7 +75915,7 @@ index 5f4a82450..df21b0bd6 100644
  	else if (!strcmp(tagName, "reverbAmount")) {
  		patchedParams->readParam(reader, patchedParamsSummary, params::GLOBAL_REVERB_AMOUNT, readAutomationUpToPos);
  		reader.exitTag("reverbAmount");
-@@ -4120,6 +5141,11 @@ void Sound::writeParamsToFile(Serializer& writer, ParamManager* paramManager, bo
+@@ -4120,6 +5158,11 @@ void Sound::writeParamsToFile(Serializer& writer, ParamManager* paramManager, bo
  
  	patchedParams->writeParamAsAttribute(writer, "delayRate", params::GLOBAL_DELAY_RATE, writeAutomation);
  	patchedParams->writeParamAsAttribute(writer, "delayFeedback", params::GLOBAL_DELAY_FEEDBACK, writeAutomation);
@@ -75800,7 +75927,7 @@ index 5f4a82450..df21b0bd6 100644
  
  	patchedParams->writeParamAsAttribute(writer, "reverbAmount", params::GLOBAL_REVERB_AMOUNT, writeAutomation);
  
-@@ -4133,6 +5159,10 @@ void Sound::writeParamsToFile(Serializer& writer, ParamManager* paramManager, bo
+@@ -4133,6 +5176,10 @@ void Sound::writeParamsToFile(Serializer& writer, ParamManager* paramManager, bo
  	patchedParams->writeParamAsAttribute(writer, "hpfMorph", params::LOCAL_HPF_MORPH, writeAutomation);
  
  	patchedParams->writeParamAsAttribute(writer, "waveFold", params::LOCAL_FOLD, writeAutomation);
@@ -75811,7 +75938,7 @@ index 5f4a82450..df21b0bd6 100644
  
  	writer.writeOpeningTagEnd();
  
-@@ -4182,6 +5212,16 @@ void Sound::writeToFile(Serializer& writer, bool savingSong, ParamManager* param
+@@ -4182,6 +5229,16 @@ void Sound::writeToFile(Serializer& writer, bool savingSong, ParamManager* param
  	}
  
  	writer.writeAttribute("mode", (char*)synthModeToString(synthMode));
@@ -75828,7 +75955,7 @@ index 5f4a82450..df21b0bd6 100644
  
  	if (transpose != 0) {
  		writer.writeAttribute("transpose", transpose);
-@@ -4255,6 +5295,14 @@ void Sound::writeToFile(Serializer& writer, bool savingSong, ParamManager* param
+@@ -4255,6 +5312,14 @@ void Sound::writeToFile(Serializer& writer, bool savingSong, ParamManager* param
  	writer.writeAttribute("spread", unisonStereoSpread, false);
  	writer.closeTag();
  
@@ -75843,7 +75970,7 @@ index 5f4a82450..df21b0bd6 100644
  	if (paramManager) {
  		writer.writeOpeningTagBeginning("defaultParams", true);
  		Sound::writeParamsToFile(writer, paramManager, false);
-@@ -4441,6 +5489,22 @@ ModelStackWithAutoParam* Sound::getParamFromModEncoder(int32_t whichModEncoder,
+@@ -4441,6 +5506,22 @@ ModelStackWithAutoParam* Sound::getParamFromModEncoder(int32_t whichModEncoder,
  	if (isUIModeActive(UI_MODE_MACRO_SETTING_UP)) {
  		return modelStack->addParam(nullptr, nullptr, 0, nullptr); // "none"
  	}
@@ -75866,7 +75993,7 @@ index 5f4a82450..df21b0bd6 100644
  	return getParamFromModEncoderDeeper(whichModEncoder, modelStack, allowCreation);
  }
  
-@@ -4818,10 +5882,25 @@ bool Sound::renderingVoicesInStereo(ModelStackWithSoundFlags* modelStack) {
+@@ -4818,10 +5899,25 @@ bool Sound::renderingVoicesInStereo(ModelStackWithSoundFlags* modelStack) {
  		return true;
  	}
  
@@ -75892,7 +76019,7 @@ index 5f4a82450..df21b0bd6 100644
  	uint32_t mustExamineSourceInEachVoice = 0;
  
  	// Have a look at what samples, if any, are in each Source
-@@ -4948,6 +6027,9 @@ void Sound::killAllVoices() {
+@@ -4948,6 +6044,9 @@ void Sound::killAllVoices() {
  		voice->setAsUnassigned(nullptr);
  	}
  	voices_.clear();
@@ -78460,10 +78587,10 @@ index 714e25fcf..e4ebd54bb 100644
  In the main menu of the Deluge (accessed by pressing both "SHIFT" + the "SELECT" encoder) there is
 diff --git a/website/src/content/docs/features/drum_synth.mdx b/website/src/content/docs/features/drum_synth.mdx
 new file mode 100644
-index 000000000..f124a6804
+index 000000000..8a6c4c2a0
 --- /dev/null
 +++ b/website/src/content/docs/features/drum_synth.mdx
-@@ -0,0 +1,653 @@
+@@ -0,0 +1,657 @@
 +---
 +title: Drum Synth
 +---
@@ -78739,6 +78866,10 @@ index 000000000..f124a6804
 +**Drive (changed in v1.22.1)** is an overdrive after the filter, on all three filters, like a pedal after a 303. It runs oversampled so it doesn't alias. The lows are cut going into the clipper and put back after it, so the bass stays full without turning to mush. The clip is soft and a little lopsided, accents bite first, and a tone lowpass closes from 12 kHz to 4 kHz as it goes up to keep the fizz down. Up to 30 dB goes in, and the level comes out about 3 dB louder at the top, with the resonance's squelch kept. 0 is clean. In v1.22 Drive pushed DIRT's own clipper, which squashed the resonance and got much louder; DIRT's grit now stays at its drive-0 amount.
 +
 +**Accent steps (v1.68).** The 303 accents any note with velocity 100 or more. In the mono sequencer, hold a step and click the left/right knob (press and let go without turning) to accent it: its notes go to velocity 127 and the pad leans yellow. Click again to put them back to the default velocity (99 at most, so they always go plain). The display shows **ACC** or **OFF**. Holding several steps sets them all, a ratchet's notes change together, and press and turn still nudges. On other synths an accent plays louder; over MIDI it sends 127.
++
++From v1.69 a new step on a mono clip always comes in plain (velocity 99 at most), and touching an accented step no longer makes accents the default for new steps.
++
++**Swapping synths under a line (v1.69).** A mono clip with notes keeps the mono sequencer when you swap its synth to another mono one: a 303, a synth set to MONO or LEGATO, or a MIDI or CV track. Its octaves, slides and accents carry over, so a 303 line can be heard on BRASH101, BROOG or any mono preset. A poly preset (POLY, AUTO or CHOKE) parks the line: the clip leaves the mono sequencer, and the next mono synth brings it back exactly. Changing SYNTH MODE away from the 303 keeps the line mono. Turning Mono Seq on or off in the clip menu ends a park.
 +
 +**Shikaka Piranha (new in v1.51).** Nine more controls for the 303, after the classic TB-303 mods, in **303 SETTINGS > SHIKAKA PIRANHA** (7SEG **SHIK**), on the OSC2 column's pads and on the Companion's 303 panel. Every one starts at the stock 303, so songs saved before v1.51 sound the same.
 +
