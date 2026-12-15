@@ -1,6 +1,6 @@
 <a id="readme-top"></a>
 
-# BRIBELUGE: Deluge Bribes FW v1.77
+# BRIBELUGE: Deluge Bribes FW v1.78
 
 > **Contributing and beta testing:** anyone is welcome to contribute and beta test. Please send bug reports and feature requests through the [Issues](https://github.com/thisisbribery/deluge-bribes-v1/issues) tab, and code changes through [Pull requests](https://github.com/thisisbribery/deluge-bribes-v1/pulls). Fair warning: I'm not overly responsive, and this won't turn into a wild free-for-all feature set. It's designed to be a contained set of instruments. Open to input though! This repo is for Bribeluge only: to contribute to the Deluge firmware itself, go to the [community firmware](https://github.com/SynthstromAudible/DelugeFirmware) ([delugecommunity.com](https://delugecommunity.com/)).
 
@@ -10,7 +10,7 @@ I build Bribeluge for those who want more wonk, more destruction options, more s
 
 **Built on the community firmware:** Bribeluge is a set of additions. The firmware underneath is the work of Rohan Hill and Synthstrom Audible, who made the Deluge and open sourced its firmware, and of the volunteers who have built the [Deluge Community Firmware](https://delugecommunity.com/) since. Anything Bribeluge does that isn't in the numbered list below is theirs, not mine: see the community firmware's own [feature list](https://github.com/SynthstromAudible/DelugeFirmware/blob/v1.3.0/docs/community_features.md). More in [Design and credit](#design-and-credit).
 
-**Source code (GPL-3.0):** the complete source, with the community firmware's full history and contributors, is at [thisisbribery/DelugeFirmware](https://github.com/thisisbribery/DelugeFirmware), a fork of the community firmware. This release is tag [`bribes-v1.77`](https://github.com/thisisbribery/DelugeFirmware/tree/bribes-v1.77), the exact commit the bin was built from, and a full source download on the [v1.77 release](https://github.com/thisisbribery/deluge-bribes-v1/releases/tag/v1.77). See [Source code](#source-code).
+**Source code (GPL-3.0):** the complete source, with the community firmware's full history and contributors, is at [thisisbribery/DelugeFirmware](https://github.com/thisisbribery/DelugeFirmware), a fork of the community firmware. This release is tag [`bribes-v1.78`](https://github.com/thisisbribery/DelugeFirmware/tree/bribes-v1.78), the exact commit the bin was built from, and a full source download on the [v1.78 release](https://github.com/thisisbribery/deluge-bribes-v1/releases/tag/v1.78). See [Source code](#source-code).
 
 What Bribeluge adds:
 
@@ -25,7 +25,7 @@ What Bribeluge adds:
 9. **[303 synth](#9-303-synth):** A TB-303 voice from Open303 with accent and slide from the mono sequencer, three filters (303, LP18, DIRT), an overdrive after them, and Shikaka Piranha: nine more controls after the classic 303 mods, from accent decay and filter FM to a self-oscillating filter. Oversampling 2x or 1x for less CPU.
 10. **[Delay feedback and tone](#10-delay-feedback-and-tone):** Delay amount and feedback on separate controls, plus a DJ filter in the loop, one SHIFT layer down.
 11. **[Affect all](#11-affect-all):** SHIFT + AFFECT ENTIRE takes a snapshot you can wreck and then drop back in time. In any clip (kit, synth, MIDI, CV, audio) it covers that track, and a kit's knobs move all its sound rows at once. In song view it covers the whole song, and every knob moves that control on every track together.
-12. **[Pad Guides](#12-pad-guides):** SHIFT makes a drum synth's setting pads pulse pink (purple on BRINGS, BROPHET, BRUNO106, BROOG, BRIBERSAW, CHIP, BRASH101 and the 303, whose Shikaka Piranha pads and BRIBERSAW's stack settings pulse Bribery pink), with the Shortcut Overlay on or off, gold knob buttons flash theirs, shortcut pads blink their gold knob's button, and a held shortcut pad scrolls its name on the 7-segment display.
+12. **[Pad Guides](#12-pad-guides):** SHIFT makes a drum synth's setting pads pulse pink (one purple on BRINGS, BROPHET, BRUNO106, BROOG, BRIBERSAW, CHIP, BRASH101 and the 303), with the Shortcut Overlay on or off, gold knob buttons flash theirs, shortcut pads blink their gold knob's button, and a held shortcut pad scrolls its name on the 7-segment display.
 13. **[Synth browser](#13-synth-browser):** SHIFT + SYNTH: pick a type (SUBT, FM, WAVE, RING, BRINGS, DX7, BROPHET, BRUNO106, 303, BROOG, BRIBERSAW, CHIP, BRASH101, INIT), then a category, then play through the presets. The audition pads play each type's init synth (or your own patch) the whole way, and **INIT**, first in every category list, keeps it. 99 wavetable, 288 DX7, 37 BRINGS, 536 BROPHET, 212 BRUNO106, 22 BROOG, 32 BRIBERSAW, 32 CHIP and 24 BRASH101 presets included.
 14. **[Instrument Picker](#14-instrument-picker):** The kit and synth type every new track starts as, on its top preset.
 15. **[Gate out](#15-gate-out):** A kit's bottom four rows fire the four gate outputs. GATE and MIDI out sit at the top of each row's menu.
@@ -60,6 +60,7 @@ What Bribeluge adds:
 44. **[BRASH101](#44-brash101):** A one oscillator monosynth after the SH-101: pulse, saw, a sub locked to it (one or two octaves down, or a thin pulse) and noise on a source mixer, into the SH-101's filter voicing, which sings over the note as the resonance comes up. Everything else is the Deluge's own LFO, envelopes and glide, and its Glass panel is laid out as the instrument, levers and all. About 4% of the CPU per track.
 45. **[CHOP](#45-chop):** An old-sampler time stretch for samples and audio clips: instead of hiding the stretch, it repeats or skips a fixed slice, so slowed loops chatter and sped-up ones stutter. A third PITCH/SPEED setting, with the slice length on the same pad.
 46. **[AUTOSLICE](#46-autoslice):** Slice a sample into even pieces inside one kit row, while it plays, and pick the slice per step with a gold knob. The other two custom knobs move each slice's start and set the pitch in semitones. Nothing is cut or saved to the card.
+47. **[Bribesynth pads](#47-bribesynth-pads):** Every Bribe synth on one pad layout: its own controls on pad columns 3 to 6, tuning on row 2, every other pad the stock shortcut. Engine switches automate, lock and patch like knobs, and BRUNO106 and BRASH101 get a PWM source switch.
 
 **On the web:** [feature overview](https://www.thisisbribery.com/bribeluge/) and this [manual](https://www.thisisbribery.com/bribeluge/manual/) at thisisbribery.com.
 
@@ -73,9 +74,9 @@ Names in **bold capitals** in brackets are what the 7-segment display shows.
 
 **Everything in one zip:** the firmware, every preset below and the steps for putting them on the SD card download together from [thisisbribery.com/bribeluge](https://www.thisisbribery.com/bribeluge/#download). The files here are the same ones, piece by piece.
 
-[`firmware/deluge-bribes-v1.77.bin`](firmware/deluge-bribes-v1.77.bin)
+[`firmware/deluge-bribes-v1.78.bin`](firmware/deluge-bribes-v1.78.bin)
 
-SHA-256: `499b133d661305b1a14205e8c7fdba08c70ae69e359743183114ef7efea47156`
+SHA-256: `ecb0edd08f2d2a7e6003c27456a3ccefab3bd4cf2f4668d5254cbc2bd8cce77c`
 
 Presets (optional), copied to the same place on the SD card:
 
@@ -111,7 +112,7 @@ Presets (optional), copied to the same place on the SD card:
 
 ## Install
 
-1. Copy `deluge-bribes-v1.77.bin` to the top level of the Deluge's SD card. Remove any other `.bin` files from the top level.
+1. Copy `deluge-bribes-v1.78.bin` to the top level of the Deluge's SD card. Remove any other `.bin` files from the top level.
 2. Turn the Deluge off.
 3. Hold **SHIFT** and switch the Deluge on. Let go once it starts loading the new firmware.
 
@@ -747,14 +748,14 @@ A 303 track always plays from the mono sequencer, so its grid becomes the 8 fixe
 |---|---|---|
 | **Cutoff** (**CUT**) | Gold knob Cutoff/Res (top), SHIFT + LPF FREQUENCY pad | Filter cutoff, 314 to 2394 Hz as on the 303 |
 | **Resonance** (**RES**) | Gold knob Cutoff/Res (bottom), SHIFT + LPF RESONANCE pad | Filter resonance |
-| **Env mod** (**ENV**) | Gold knob Mod rate/depth (bottom), SHIFT + MOD1 LEVEL or MOD FX DEPTH pad | How far the envelope opens the filter |
-| **Decay** (**DCAY**) | Gold knob Mod rate/depth (top), SHIFT + MOD2 LEVEL, MOD FX RATE or ENV2 DECAY pad | The filter envelope's decay. The knob sets how much of the envelope is left at the end of a 16th at 130 bpm, about 30 ms at the bottom to 2.8 s at the top, so it changes a pattern evenly across its travel, and it acts as you turn it. It shapes the filter only, so turn up Env mod to hear it |
-| **Drive** (**DRIV**) | Gold knob Attack/Release (top), SHIFT + OSC1 FEEDBACK or LPF MORPH pad | An overdrive after the filter, on all three filters. At 2x [oversampling](#oversampling) it doesn't alias, thins the lows going into the clip and puts them back after so the bass stays full, adds a little lopsided warmth, and darkens from 12 kHz to 4 kHz as it goes up to keep the fizz down. Accents bite first, the resonance keeps its squelch, and it ends about 3 dB louder than clean. 0 is clean |
-| **Amp decay** (**ADEC**) | Gold knob Attack/Release (bottom), SHIFT + OSC1 WAVE INDEX or ENV1 DECAY pad | How long each note's level dies away while held: 60 ms, Open303's own 1230 ms at the centre (where older 303s sit), holding at the top |
-| **Accent** (**ACC**) | SHIFT + OSC1 RETRIGGER pad | How hard accented notes hit |
-| **Saw-square** (**WAVE**) | Gold knob CUSTOM 3, SHIFT + OSC1 PULSE WIDTH or OSC2 FEEDBACK pad | Fades from saw (0) to square (50) |
-| **Slide time** (**SLID**) | Gold knob Portamento (bottom), SHIFT + MOD1 FEEDBACK pad | How long a slide takes to arrive |
-| **Filter** (**FILT**) | SHIFT + LPF MODE or MOD2 FEEDBACK pad, the LPF MODE menu | **DIRT**, the TB-303 filter with saturation where the note meets the resonance; **303**, Open303's clean model of the TB-303's filter; or **LP18**, Open303's plainer 18 dB lowpass. A new 303 starts on DIRT, and so does a 303 saved without a filter setting |
+| **Env mod** (**ENV**) | Gold knob Mod rate/depth (bottom), SHIFT + OSC1 row 4 pad | How far the envelope opens the filter |
+| **Decay** (**DCAY**) | Gold knob Mod rate/depth (top), SHIFT + ENV2 DECAY pad | The filter envelope's decay. The knob sets how much of the envelope is left at the end of a 16th at 130 bpm, about 30 ms at the bottom to 2.8 s at the top, so it changes a pattern evenly across its travel, and it acts as you turn it. It shapes the filter only, so turn up Env mod to hear it |
+| **Drive** (**DRIV**) | Gold knob Attack/Release (top), SHIFT + LPF MORPH pad | An overdrive after the filter, on all three filters. At 2x [oversampling](#oversampling) it doesn't alias, thins the lows going into the clip and puts them back after so the bass stays full, adds a little lopsided warmth, and darkens from 12 kHz to 4 kHz as it goes up to keep the fizz down. Accents bite first, the resonance keeps its squelch, and it ends about 3 dB louder than clean. 0 is clean |
+| **Amp decay** (**ADEC**) | Gold knob Attack/Release (bottom), SHIFT + ENV1 DECAY pad | How long each note's level dies away while held: 60 ms, Open303's own 1230 ms at the centre (where older 303s sit), holding at the top |
+| **Accent** (**ACC**) | SHIFT + OSC1 row 1 pad | How hard accented notes hit |
+| **Saw-square** (**WAVE**) | Gold knob CUSTOM 3, SHIFT + OSC1 row 3 pad | Fades from saw (0) to square (50) |
+| **Slide time** (**SLID**) | Gold knob Portamento (bottom), SHIFT + OSC1 row 5 pad | How long a slide takes to arrive |
+| **Filter** (**FILT**) | SHIFT + LPF MODE or OSC2 row 3 pad, the LPF MODE menu | **DIRT**, the TB-303 filter with saturation where the note meets the resonance; **303**, Open303's clean model of the TB-303's filter; or **LP18**, Open303's plainer 18 dB lowpass. A new 303 starts on DIRT, and so does a 303 saved without a filter setting |
 
 They're all in the sound menu under **303** too. Every one except Filter is a Deluge parameter, so it can be parameter locked (hold a step and turn) and automated.
 
@@ -771,19 +772,19 @@ Open303 itself runs at 4x, which cost about 20% of the Deluge for one 303 voice 
 
 ### Shikaka Piranha
 
-Nine more controls, after the classic TB-303 mods, in the sound menu under **303 > Shikaka Piranha** (**SHIK**), on the OSC2 column's shortcut pads and on Glass's [303 panel](#33-engine-panels). Every one starts where the 303 sits, so songs saved before v1.51 sound the same.
+Nine more controls, after the classic TB-303 mods, in the sound menu under **303 > Shikaka Piranha** (**SHIK**), on the OSC2 and FM MOD 1 columns' shortcut pads (from v1.78) and on Glass's [303 panel](#33-engine-panels). Every one starts where the 303 sits, so songs saved before v1.51 sound the same.
 
 | Control | Where | What it does |
 |---|---|---|
-| **Acc decay** (**ACDY**) | SHIFT + OSC2 WAVE INDEX pad | The filter envelope's decay on accented notes. The centre is the 303's, half of Decay; it goes from an eighth of that to 8 times it, so accents can snap shut or bloom |
-| **Soft atk** (**SOFT**) | SHIFT + NOISE pad | Plain notes fade in over 0.3 to 30 ms, for a softer, rounder line. Off at the bottom. Accents stay instant |
-| **Tracking** (**TRAK**) | SHIFT + OSC2 RETRIGGER pad | The cutoff follows the note, through slides too. Off at the centre, up to 150% to the right; to the left it goes the other way, so low notes get brighter |
-| **Filter FM** (**FFM**) | Gold knob CUSTOM 2, SHIFT + OSC2 PULSE WIDTH pad | The 303's output moves its own cutoff at audio rate, so it bites harder on accents and turns metallic, then chaotic, as it goes up. Off at the centre, a different flavour each side |
-| **Clipper** (**CLIP**) | SHIFT + OSC SYNC pad | **OFF**, **SOFT** or **HARD**: clips everything above about 200 Hz after the amp and leaves the bass alone. Plain notes barely touch it; accents and Drive buzz |
-| **Sweep** (**SWP**) | SHIFT + OSC2 TRANSPOSE pad | The accent sweep: **NORM** is the 303's. **SLOW** builds up over a run of accents and lingers into the notes after; **FAST** kicks hard from rest, less with each accent close behind |
-| **Acc sweep** (**ASWP**) | SHIFT + OSC2 LEVEL pad | **ON** as on a 303. **OFF**: accents no longer lift the cutoff or the level, they only change the filter decay |
-| **Hi reso** (**HRES**) | SHIFT + OSC2 TYPE pad | Extra resonance, growing to twice as much at the top of the Resonance knob, so the filter whistles and self-oscillates from the middle frequencies up. It has its own limiter, so the whistle sits on top of the note instead of swamping it, with Drive too |
-| **Range** (**RANG**) | SHIFT + OSC1 TYPE pad | **303** or **SHIK**: the cutoff from 100 Hz to 5 kHz instead of 314 to 2394 Hz, Env mod from none at all to well past the 303's most, and a fuller bottom end |
+| **Acc decay** (**ACDY**) | SHIFT + OSC2 row 1 pad | The filter envelope's decay on accented notes. The centre is the 303's, half of Decay; it goes from an eighth of that to 8 times it, so accents can snap shut or bloom |
+| **Soft atk** (**SOFT**) | SHIFT + OSC2 row 5 pad | Plain notes fade in over 0.3 to 30 ms, for a softer, rounder line. Off at the bottom. Accents stay instant |
+| **Tracking** (**TRAK**) | SHIFT + OSC2 row 6 pad | The cutoff follows the note, through slides too. Off at the centre, up to 150% to the right; to the left it goes the other way, so low notes get brighter |
+| **Filter FM** (**FFM**) | Gold knob CUSTOM 2, SHIFT + OSC2 row 4 pad | The 303's output moves its own cutoff at audio rate, so it bites harder on accents and turns metallic, then chaotic, as it goes up. Off at the centre, a different flavour each side |
+| **Clipper** (**CLIP**) | SHIFT + FM MOD 1 row 1 pad | **OFF**, **SOFT** or **HARD**: clips everything above about 200 Hz after the amp and leaves the bass alone. Plain notes barely touch it; accents and Drive buzz |
+| **Sweep** (**SWP**) | SHIFT + FM MOD 1 row 6 pad | The accent sweep: **NORM** is the 303's. **SLOW** builds up over a run of accents and lingers into the notes after; **FAST** kicks hard from rest, less with each accent close behind |
+| **Acc sweep** (**ASWP**) | SHIFT + FM MOD 1 row 3 pad | **ON** as on a 303. **OFF**: accents no longer lift the cutoff or the level, they only change the filter decay |
+| **Hi reso** (**HRES**) | SHIFT + FM MOD 1 row 4 pad | Extra resonance, growing to twice as much at the top of the Resonance knob, so the filter whistles and self-oscillates from the middle frequencies up. It has its own limiter, so the whistle sits on top of the note instead of swamping it, with Drive too |
+| **Range** (**RANG**) | SHIFT + FM MOD 1 row 5 pad | **303** or **SHIK**: the cutoff from 100 Hz to 5 kHz instead of 314 to 2394 Hz, Env mod from none at all to well past the 303's most, and a fuller bottom end |
 
 The four knobs are Deluge parameters, so they can be parameter locked and automated; the five switches are settings of the sound.
 
@@ -936,11 +937,9 @@ Bribeluge's own overlay for its kits and synths: the pads where a drum engine or
   - **Overlay off, or not shown in the clip:** the pads fade in and out of whatever is on them, so notes still show.
 - Press one and the pads stay lit while you edit that setting, with SHIFT still held or let go. Empty pads in those columns grey out with the rest of the grid.
 - Let go of SHIFT on the clip and the pads go straight back. Select another row with SHIFT held and the pulse follows it.
-- On the synth engines, [BRINGS](#21-bribering-mode), [BROPHET](#24-brophet), [BRUNO106](#26-bruno106) and [BROOG](#34-broog), the pulse is **purple**, and it lights their pads on the OSC1, OSC2, FM MOD 1 and FM MOD 2 columns.
-- On the [303](#9-303-synth) it lights every 303 shortcut pad in **purple**, and the [Shikaka Piranha](#shikaka-piranha) pads in **Bribery pink**.
-- On a synth with a [BRIBERSAW](#41-bribersaw) oscillator it lights the oscillator's DETUNE, SHAPE and SHIFT pads in **purple**, and its SUB, SUB SHAPE, DENSITY and WIDTH pads in **Bribery pink**.
-- On a [BRASH101](#44-brash101) synth it lights, in **purple**, the pulse level, tune, pulse width and noise on OSC1, the saw on OSC2, the sub level and SUB MODE on FM MOD 1 and the slop on FM MOD 2.
-- On a synth with a [CHIP](#43-chip) oscillator it lights, all in **purple**, the oscillator's whole column, its MACRO, SPEED, MODEL and VOL STEPS pads, and the LPF pads (where the CHIP filter is).
+- On every Bribe synth ([BRINGS](#21-bribering-mode), [BROPHET](#24-brophet), [BRUNO106](#26-bruno106), [BROOG](#34-broog), [BRASH101](#44-brash101), the [303](#9-303-synth), [BRIBERSAW](#41-bribersaw) and [CHIP](#43-chip)) the pulse is one **purple**, on its pads in the OSC1, OSC2, FM MOD 1 and FM MOD 2 columns: the [Bribesynth pads](#47-bribesynth-pads) layout.
+- On a synth with a [BRIBERSAW](#41-bribersaw) oscillator it lights the oscillator's DETUNE, SHAPE and SHIFT pads and its SUB, SUB SHAPE, DENSITY and WIDTH pads.
+- On a synth with a [CHIP](#43-chip) oscillator it lights the oscillator's whole column, its MACRO, SPEED, MODEL and VOL STEPS pads, and the LPF pads (where the CHIP filter is).
 - No pulse with **AFFECT ENTIRE** on in a kit, where SHIFT + pad edits the kit's FX.
 
 ### Gold knob pads
@@ -974,6 +973,7 @@ Drum synth rows' gold knobs follow the shared pad layout (see [Gold knobs](#gold
 <details>
 <summary>Changelog</summary>
 
+- **v1.78:** one purple on every Bribe synth (the 303's Shikaka Piranha pads and BRIBERSAW's stack were Bribery pink).
 - **v1.51:** the 303 pulses too, its Shikaka Piranha pads in Bribery pink.
 - **v1.39.2:** the SHIFT glow became the persistent overlay: the pads pulse on the two-beat breath and show with the Shortcut Overlay on or off (it used to hide them). *Fixed:* a freeze with the overlay on Menu + Clip.
 - **v1.29:** knob buttons: a shortcut pad blinks its gold knob's button.
@@ -1262,17 +1262,17 @@ A new BRIBERING sound starts at the note played (no transpose), with envelope 1 
 
 | Control | Display | Pad (SHIFT + pad) | Gold knob | What it does |
 |---|---|---|---|---|
-| **Structure** | **STRU** | FM MOD 1 TRANSPOSE (row 2) | CUSTOM 3 | Modal: the partials' spacing, from harmonic to bell and plate. Sympathetic: the intervals the other strings are tuned to. String: dispersion, a curved bridge at the bottom, clean around a quarter, stiff and inharmonic towards the top. FM: the frequency ratio. Chord: which chord |
-| **Brightness** | **BRIT** | FM MOD 1 row 3 | CUSTOM 2 | How bright the strike is and how long the high partials last. FM: the modulation depth |
-| **Damping** | **DAMP** | FM MOD 1 FEEDBACK (row 6) | Attack / Release (bottom) | How long it rings: a short knock at the bottom, many seconds near the top. From about 121 it fades towards ringing forever, which it does at 127 |
-| **Position** | **POSI** | FM MOD 1 RETRIG PHASE (row 5) | Mod depth | Where the resonator is struck and heard from: near the end is bright and full, the middle is hollow and comb-like. FM: feedback |
-| **Bow** | **BOW** | FM MOD 2 LEVEL (row 1) | Mod rate | A continuous noise excitation, bowing or blowing the resonator for as long as the note sounds, on top of each strike. 0 is off: struck only |
-| **Drive** | **DRIV** | FM MOD 1 LEVEL (row 1) | Attack / Release (top) | A soft clip on the output. 0 is clean |
+| **Structure** | **STRU** | OSC1 row 4 | CUSTOM 3 | Modal: the partials' spacing, from harmonic to bell and plate. Sympathetic: the intervals the other strings are tuned to. String: dispersion, a curved bridge at the bottom, clean around a quarter, stiff and inharmonic towards the top. FM: the frequency ratio. Chord: which chord |
+| **Brightness** | **BRIT** | OSC1 row 7 | CUSTOM 2 | How bright the strike is and how long the high partials last. FM: the modulation depth |
+| **Damping** | **DAMP** | OSC1 row 6 | Attack / Release (bottom) | How long it rings: a short knock at the bottom, many seconds near the top. From about 121 it fades towards ringing forever, which it does at 127 |
+| **Position** | **POSI** | OSC1 row 5 | Mod depth | Where the resonator is struck and heard from: near the end is bright and full, the middle is hollow and comb-like. FM: feedback |
+| **Bow** | **BOW** | OSC1 row 8 | Mod rate | A continuous noise excitation, bowing or blowing the resonator for as long as the note sounds, on top of each strike. 0 is off: struck only |
+| **Drive** | **DRIV** | OSC2 row 6 | Attack / Release (top) | A soft clip on the output. 0 is clean |
 | **Pitch** | | OSC1 TRANSPOSE (row 2) | CUSTOM 1 (tune) | The Deluge's own transpose and tune |
-| **Model** | **MODL** | OSC1 TYPE (row 3) | | **MODA**, **SYMP**, **STRG**, **FM** or **CHRD** |
-| **Poly** | **POLY** | FM MOD 2 row 3 | | Sympathetic and chord only: **4** voices or **2** (see below) |
+| **Model** | **MODL** | OSC1 row 3 | | **MODA**, **SYMP**, **STRG**, **FM** or **CHRD** |
+| **Poly** | **POLY** | OSC2 row 3 | | Sympathetic and chord only: **4** voices or **2** (see below) |
 
-The pads follow the Deluge's own labels, as on any synth: **OSC1 LEVEL** is the level and **OSC1 TRANSPOSE** the pitch, and the resonator is on FM MOD 1. Hold **SHIFT** and they pulse purple.
+From v1.78 the pads are in the [Bribesynth pads](#47-bribesynth-pads) layout: the resonator on OSC1 (level and transpose at the bottom, as on any synth), Poly and Drive on OSC2. Hold **SHIFT** and they pulse purple.
 
 They're all in the sound menu under **Drum synth**, and in the drum synth pad editor (BRIBERING has its own page: the model, poly, its knobs, then transpose, release and the filters). Every one except Model and Poly is a Deluge parameter, so it can be parameter locked (hold a step and turn), automated, MIDI learned and modulated from the mod matrix: an LFO on Position, an envelope on Brightness, velocity on Structure.
 
@@ -1390,27 +1390,27 @@ A two-oscillator polyphonic synth engine: the voice of Pro-54, Cmajor's open sou
 
 ### Controls
 
-The pads follow the Deluge's own labels: osc A on OSC1, osc B on OSC2, and only what has no pad of its own on FM MOD 1 and 2. Hold **SHIFT** and they pulse purple.
+From v1.78 the pads are in the [Bribesynth pads](#47-bribesynth-pads) layout: osc A on OSC1, osc B on OSC2, the poly mod on FM MOD 1. Osc A wave, osc B wave and sync are parameters (automate, lock, patch). Hold **SHIFT** and they pulse purple.
 
 | Control | Display | Pad (SHIFT + pad) | Gold knob | What it does |
 |---|---|---|---|---|
-| **Osc A wave** | **AWAV** | OSC1 TYPE | | **SAW**, **PULS** or **SAPU** (both) |
-| **Osc A pulse width** | **APW** | OSC1 PULSE WIDTH | CUSTOM 3 | |
-| **Osc A level** | **ALVL** | OSC1 LEVEL | | Osc A in the mixer |
-| **Pitch** | | OSC1 TRANSPOSE | | The Deluge's own transpose: osc A, and osc B with it while it's on the keys |
-| **Noise** | **NOIS** | OSC1 NOISE | | Noise in the mixer |
-| **Osc B wave** | **BWAV** | OSC2 TYPE | | **SAW**, **TRIA**, **PULS**, or two or all three together: **SATR**, **SAPU**, **TRPU**, **ALL** |
-| **Osc B frequency** | **BFRQ** | OSC2 TRANSPOSE | | In semitones against osc A, two octaves either way (64 is unison). Off the keys, four octaves either side of middle C |
-| **Osc B pulse width** | **BPW** | OSC2 PULSE WIDTH | | |
-| **Osc B level** | **BLVL** | OSC2 LEVEL | | Osc B in the mixer |
-| **Sync** | **SYNC** | OSC2 SYNC | | Osc A restarts with every cycle of osc B |
-| **Poly mod osc B** | **PMOB** | FM MOD 1 LEVEL | | Osc B modulating osc A at audio rate: growls, clangs and bells |
-| **Osc B fine** | **BFIN** | FM MOD 1 TRANSPOSE | CUSTOM 2 | About half a semitone either way |
-| **Osc B low** | **BLOW** | FM MOD 1 row 3 | | Drops osc B about 91 semitones, into LFO range, for poly mod and sync |
-| **Osc B keyboard** | **BKEY** | FM MOD 1 row 4 | | **ON**: osc B follows the keys. **OFF**: it stays put, around middle C |
-| **Poly mod env** | **PMEN** | FM MOD 2 LEVEL | | Envelope 2 sweeping osc A: with Sync on, the classic sync sweep |
-| **Analog** | **ANLG** | FM MOD 2 TRANSPOSE | | Each note's random drift: osc A and B detune a little differently every note, and the poly mod depth with them. About a cent at the default, up to about a quarter tone at the top |
-| **Poly mod dest** | **PMDS** | FM MOD 2 DESTINATION | | What poly mod moves: **FRQA** (osc A's pitch), **PWA** (its pulse width) or **BOTH** |
+| **Osc A wave** | **AWAV** | OSC1 row 3 | | **SAW**, **PULS** or **SAPU** (both) |
+| **Osc A pulse width** | **APW** | OSC1 row 4 | CUSTOM 3 | |
+| **Osc A level** | **ALVL** | OSC1 row 1 | | Osc A in the mixer |
+| **Pitch** | | OSC1 row 2 | | The Deluge's own transpose: osc A, and osc B with it while it's on the keys |
+| **Noise** | **NOIS** | OSC1 row 8 | | Noise in the mixer |
+| **Osc B wave** | **BWAV** | OSC2 row 3 | | **SAW**, **TRIA**, **PULS**, or two or all three together: **SATR**, **SAPU**, **TRPU**, **ALL** |
+| **Osc B frequency** | **BFRQ** | OSC2 row 2 | | In semitones against osc A, two octaves either way (64 is unison). Off the keys, four octaves either side of middle C |
+| **Osc B pulse width** | **BPW** | OSC2 row 4 | | |
+| **Osc B level** | **BLVL** | OSC2 row 1 | | Osc B in the mixer |
+| **Sync** | **SYNC** | OSC2 row 8 | | Osc A restarts with every cycle of osc B |
+| **Poly mod osc B** | **PMOB** | FM MOD 1 row 2 | | Osc B modulating osc A at audio rate: growls, clangs and bells |
+| **Osc B fine** | **BFIN** | OSC2 row 5 | CUSTOM 2 | About half a semitone either way |
+| **Osc B low** | **BLOW** | OSC2 row 6 | | Drops osc B about 91 semitones, into LFO range, for poly mod and sync |
+| **Osc B keyboard** | **BKEY** | OSC2 row 7 | | **ON**: osc B follows the keys. **OFF**: it stays put, around middle C |
+| **Poly mod env** | **PMEN** | FM MOD 1 row 1 | | Envelope 2 sweeping osc A: with Sync on, the classic sync sweep |
+| **Analog** | **ANLG** | OSC1 row 6 | | Each note's random drift: osc A and B detune a little differently every note, and the poly mod depth with them. About a cent at the default, up to about a quarter tone at the top |
+| **Poly mod dest** | **PMDS** | FM MOD 1 row 3 | | What poly mod moves: **FRQA** (osc A's pitch), **PWA** (its pulse width) or **BOTH** |
 
 The Attack and Release gold knobs stay on envelope 1, and Mod rate and Mod depth are the Deluge's vibrato (LFO 1's rate, and LFO 1 to pitch), as on any synth. Every control except the waves and switches is a Deluge parameter, so it can be parameter locked, automated, MIDI learned and patched from the mod matrix. They're also in the sound menu under **Drum synth** and on BROPHET's page of the drum synth pad editor.
 
@@ -1495,23 +1495,24 @@ A Juno-style polyphonic synth engine: the voice of Ultramaster KR-106, Karl LaRo
 
 ### Controls
 
-The pads follow the Deluge's own labels: the DCO on OSC1, its pulse and sub on OSC2, and the HPF and chorus on FM MOD 1. Hold **SHIFT** and they pulse purple.
+From v1.78 the pads are in the [Bribesynth pads](#47-bribesynth-pads) layout: the DCO on OSC1, the sub, saw and HPF on OSC2. BRUNO CHORUS is a MOD FX type: its mode, rate and depth are in the MOD FX menu, not on these pads. Hold **SHIFT** and they pulse purple.
 
 | Control | Display | Pad (SHIFT + pad) | Gold knob | What it does |
 |---|---|---|---|---|
-| **Saw** | **SAW** | OSC1 TYPE | | Saw on or off |
-| **Pulse width** | **PW** | OSC1 or OSC2 PULSE WIDTH | CUSTOM 3 | 0 is a square, up to a narrow 95% pulse. Patch LFO 1 or an envelope to it for PWM |
-| **Level** | | OSC1 LEVEL | | The Deluge's own oscillator level |
-| **Pitch** | | OSC1 TRANSPOSE | | The Deluge's own transpose: 12 down for the Juno's 16', 12 up for 4' |
-| **Noise** | **NOIS** | OSC1 NOISE | | Noise level, on the Juno-106's slider curve |
-| **Sub level** | **SUB** | OSC2 LEVEL | CUSTOM 2 | The square sub an octave down, a little louder than the saw at the top |
-| **Pulse** | **PULS** | OSC2 TYPE | | Pulse on or off |
-| **HPF** | **HPF** | FM MOD 1 LEVEL | | The Juno-106's slider: **BOST** (bass boost), **FLAT**, **236** or **754** Hz |
-| **Chorus** | **CHOR** | FM MOD 1 TRANSPOSE | | BRUNO CHORUS on or off. Each SHIFT + pad press flips it |
-| **Chorus mode** | **CMOD** | FM MOD 1 row 3 | | **I**, **II** or **I-II**, while the chorus is on |
-| **Slop** | **SLOP** | FM MOD 2 TRANSPOSE | | How much each note differs from the last, as the parts of a real voice do: tuning (about 12 cents at the top), the pulse width's range and the level |
+| **Saw** | **SAW** | OSC2 row 3 | | Saw on or off (a parameter: automate, lock, patch) |
+| **Pulse width** | **PW** | OSC1 row 4 | CUSTOM 3 | 0 is a square, up to a narrow 95% pulse. With PWM source on LFO, how far LFO 1 sweeps it |
+| **PWM source** | **PWMS** | OSC1 row 5 | | **MAN** (the slider is the width) or **LFO** (LFO 1 sweeps it from square to the slider), as the Juno-106's switch (new in v1.78) |
+| **Level** | | OSC1 row 1 | | The Deluge's own oscillator level |
+| **Pitch** | | OSC1 row 2 | | The Deluge's own transpose: 12 down for the Juno's 16', 12 up for 4' |
+| **Noise** | **NOIS** | OSC1 row 8 | | Noise level, on the Juno-106's slider curve |
+| **Sub level** | **SUB** | OSC2 row 1 | CUSTOM 2 | The square sub an octave down, a little louder than the saw at the top |
+| **Pulse** | **PULS** | OSC1 row 3 | | Pulse on or off (a parameter) |
+| **HPF** | **HPF** | OSC2 row 6 | | The Juno-106's slider: **BOST** (bass boost), **FLAT**, **236** or **754** Hz |
+| **Chorus** | | MOD FX TYPE | | BRUNO CHORUS: pick it as the MOD FX type (from v1.78 it has no pad of its own) |
+| **Chorus mode**, **rate**, **depth** | **CMOD** | MOD FX menu | | **I**, **II** or **I-II**, and from v1.78 its rate and depth (64 is the mode's own), while BRUNO CHORUS is the MOD FX type |
+| **Slop** | **SLOP** | OSC1 row 6 | | How much each note differs from the last, as the parts of a real voice do: tuning (about 12 cents at the top), the pulse width's range and the level |
 
-The Attack and Release gold knobs stay on envelope 1, and Mod rate and Mod depth are the Deluge's vibrato (LFO 1's rate, and LFO 1 to pitch), as on any synth. One LFO for vibrato and PWM is how the Juno does it too. Every control except the switches is a Deluge parameter, so it can be parameter locked, automated, MIDI learned and patched from the mod matrix. They're also in the sound menu under **Drum synth** and on BRUNO106's page of the drum synth pad editor.
+The Attack and Release gold knobs stay on envelope 1, and Mod rate and Mod depth are the Deluge's vibrato (LFO 1's rate, and LFO 1 to pitch), as on any synth. One LFO for vibrato and PWM is how the Juno does it too. Every control except PWM source is a Deluge parameter (Saw, Pulse and HPF from v1.78), so it can be parameter locked, automated, MIDI learned and patched from the mod matrix. They're also in the sound menu under **Drum synth** and on BRUNO106's page of the drum synth pad editor.
 
 ### The Bruno106 filter
 
@@ -1943,28 +1944,28 @@ A three oscillator monosynth after the 1970s Minimoog Model D. Its sound comes f
 
 ### Controls
 
-The pads follow the Deluge's own labels: oscillators 1 and 2 on OSC1 and OSC2, oscillator 3 (the modulator) on FM MOD 1, the modulation on FM MOD 2. Hold **SHIFT** and they pulse purple.
+From v1.78 the pads are in the [Bribesynth pads](#47-bribesynth-pads) layout: oscillators 1, 2 and 3 on OSC1, OSC2 and FM MOD 1, each the same way up (level, tuning or frequency, wave, range), and the modulation on FM MOD 2. Hold **SHIFT** and they pulse purple.
 
 | Control | Display | Pad (SHIFT + pad) | Gold knob | What it does |
 |---|---|---|---|---|
-| **Osc 1 level**, **Osc 2 level** | **LVL1**, **LVL2** | OSC1, OSC2 LEVEL | | Each oscillator's mixer volume, on the Model D's pot law |
-| **Pitch** | | OSC1 TRANSPOSE | | The Deluge's own transpose |
-| **Osc 2 freq** | **FRQ2** | OSC2 TRANSPOSE | CUSTOM 2 | Oscillator 2's FREQUENCY dial: about 8.5 semitones each way, in tune at the centre |
-| **Osc 1 wave**, **Osc 2 wave** | **WAV1**, **WAV2** | OSC1, OSC2 TYPE | | Triangle, shark tooth, sawtooth, square, wide or narrow rectangle |
-| **Osc 1 range**, **Osc 2 range** | **RNG1**, **RNG2** | OSC1, OSC2 PULSE WIDTH | | **LO** (about seven octaves under 8'), **32**, **16**, **8**, **4**, **2** |
-| **Noise level** | **NOIS** | OSC1 NOISE | | The noise's mixer volume |
-| **Sync 2>1** | **SYNC** | OSC SYNC | | Oscillator 2 hard synced to oscillator 1 (a Bribe mod) |
-| **Osc 3 level**, **freq**, **wave**, **range** | **LVL3**, **FRQ3**, **WAV3**, **RNG3** | FM MOD 1 LEVEL, TRANSPOSE, row 3, row 4 | | Oscillator 3, whose third waveform is a reverse sawtooth |
-| **Osc 3 keys** | **KEY3** | FM MOD 1 PHASE | | Off: oscillator 3 stops following the keys, for an LFO (on LO) or a drone, and its FREQ covers its whole range |
-| **FM 3>1** | **FM31** | FM MOD 1 FEEDBACK | | Oscillator 3 frequency modulating oscillator 1, linear (a Bribe mod) |
-| **Mod amount** | **MAMT** | FM MOD 2 LEVEL | CUSTOM 3 | The MODULATION wheel: the mod wheel is cabled to it, so the wheel and this knob add |
-| **Slop** | **SLOP** | FM MOD 2 TRANSPOSE | | Each oscillator a little off its key and slowly wandering, as real ones are (a Bribe mod) |
-| **Mod mix** | **MMIX** | FM MOD 2 row 3 | | MODULATION MIX: oscillator 3 at 0, noise at the top |
-| **Noise colour** | **NCOL** | FM MOD 2 row 4 | | **WHIT** or **PINK** |
-| **Filter mod** | **FMOD** | FM MOD 2 FEEDBACK | | The modulation moves the cutoff, at audio rate |
-| **Osc mod** | **OMOD** | FM MOD 2 MOD DEST | | The modulation moves the oscillators' pitch |
+| **Osc 1 level**, **Osc 2 level** | **LVL1**, **LVL2** | OSC1, OSC2 row 1 | | Each oscillator's mixer volume, on the Model D's pot law |
+| **Pitch** | | OSC1 row 2 | | The Deluge's own transpose |
+| **Osc 2 freq** | **FRQ2** | OSC2 row 2 | CUSTOM 2 | Oscillator 2's FREQUENCY dial: about 8.5 semitones each way, in tune at the centre |
+| **Osc 1 wave**, **Osc 2 wave** | **WAV1**, **WAV2** | OSC1, OSC2 row 3 | | Triangle, shark tooth, sawtooth, square, wide or narrow rectangle |
+| **Osc 1 range**, **Osc 2 range** | **RNG1**, **RNG2** | OSC1, OSC2 row 4 | | **LO** (about seven octaves under 8'), **32**, **16**, **8**, **4**, **2** |
+| **Noise level** | **NOIS** | OSC1 row 8 | | The noise's mixer volume |
+| **Sync 2>1** | **SYNC** | OSC2 row 8 | | Oscillator 2 hard synced to oscillator 1 (a Bribe mod) |
+| **Osc 3 level**, **freq**, **wave**, **range** | **LVL3**, **FRQ3**, **WAV3**, **RNG3** | FM MOD 1 rows 1 to 4 | | Oscillator 3, whose third waveform is a reverse sawtooth |
+| **Osc 3 keys** | **KEY3** | FM MOD 1 row 6 | | Off: oscillator 3 stops following the keys, for an LFO (on LO) or a drone, and its FREQ covers its whole range |
+| **FM 3>1** | **FM31** | FM MOD 1 row 5 | | Oscillator 3 frequency modulating oscillator 1, linear (a Bribe mod) |
+| **Mod amount** | **MAMT** | FM MOD 2 row 1 | CUSTOM 3 | The MODULATION wheel: the mod wheel is cabled to it, so the wheel and this knob add |
+| **Slop** | **SLOP** | OSC1 row 6 | | Each oscillator a little off its key and slowly wandering, as real ones are (a Bribe mod) |
+| **Mod mix** | **MMIX** | FM MOD 2 row 6 | | MODULATION MIX: oscillator 3 at 0, noise at the top |
+| **Noise colour** | **NCOL** | OSC1 row 7 | | **WHIT** or **PINK** |
+| **Filter mod** | **FMOD** | FM MOD 2 row 4 | | The modulation moves the cutoff, at audio rate |
+| **Osc mod** | **OMOD** | FM MOD 2 row 3 | | The modulation moves the oscillators' pitch |
 
-Every control except the switches is a Deluge parameter, so it can be parameter locked, automated, MIDI learned and patched from the mod matrix. They're also in the sound menu under **Drum synth** and on BROOG's page of the drum synth pad editor. The Attack and Release gold knobs stay on envelope 1, and Mod rate and Mod depth are the Deluge's vibrato, as on BROPHET and BRUNO106.
+Every control except the ranges, Osc 3 keys, noise colour, filter mod, osc mod and the decay switch is a Deluge parameter (the waves and sync from v1.78), so it can be parameter locked, automated, MIDI learned and patched from the mod matrix. They're also in the sound menu under **Drum synth** and on BROOG's page of the drum synth pad editor. The Attack and Release gold knobs stay on envelope 1, and Mod rate and Mod depth are the Deluge's vibrato, as on BROPHET and BRUNO106.
 
 ### The Broog filter
 
@@ -2223,7 +2224,7 @@ And four are settings of the oscillator, in its menu:
 
 - Hold **SHIFT**: DETUNE, SHAPE and SHIFT are on the oscillator's own WAVE INDEX, PULSE WIDTH and FEEDBACK pads.
 - Oscillator 1's SUB, SUB SHAPE, DENSITY and WIDTH are on the bottom four pads of the **FM MOD 1** column, from the bottom up, and oscillator 2's on the **FM MOD 2** column.
-- [Pad Guides](#12-pad-guides) pulse the first three **purple** and the stack's four **Bribery pink**.
+- [Pad Guides](#12-pad-guides) pulse all seven **purple** (the stack's four were Bribery pink before v1.78).
 - The presets put DETUNE (top) and SHIFT (bottom) on **CUSTOM 3**'s gold knobs, and glide (top) and SHAPE (bottom) on **CUSTOM 2**'s.
 
 ### The presets
@@ -2414,7 +2415,7 @@ One oscillator, four levels, all running off the same phase so nothing drifts ap
 
 - **PULSE** (**PULS**), its width on **PULSE WIDTH** (**PW**, gold knob Custom 3).
 - **SAW**.
-- **SUB** (gold knob Custom 2), with **SUB MODE** (**SUBM**): **1 oct down** (**-1OC**), **2 oct down** (**-2OC**) or **2 oct thin** (**THIN**), a narrow pulse two octaves down.
+- **SUB** (gold knob Custom 2), with **SUB MODE** (**SUBM**, a parameter from v1.78: automate, lock, patch): **1 oct down** (**-1OC**), **2 oct down** (**-2OC**) or **2 oct thin** (**THIN**), a narrow pulse two octaves down.
 - **NOISE** (**NOIS**): white noise.
 
 **SLOP** adds a little analog pitch wander. The oscillator keeps running between notes, as the 101's does, so every note starts somewhere different.
@@ -2429,7 +2430,7 @@ LPF MODE **BRASH101**, after CHIP in every LPF list, is the [BRUNO106](#26-bruno
 |---|---|
 | MODULATOR (rate, wave) | LFO 1 |
 | VCO MOD | LFO 1 cabled to pitch |
-| PWM LFO / MAN / ENV | PULSE WIDTH, or LFO 1 or envelope 2 cabled to it |
+| PWM LFO / MAN / ENV | **PWM SOURCE** (**PWMS**, new in v1.78) on OSC1 row 5 or in the menu: MAN, LFO (LFO 1) or ENV (envelope 2). On LFO and ENV, PULSE WIDTH is how far the sweep goes from square, as on Glass |
 | VCF ENV, MOD, KYBD | envelope 2, LFO 1 and the note cabled to the cutoff |
 | ENV | envelope 2 |
 | VCA ENV / GATE | envelope 1 following envelope 2, or set as a gate |
@@ -2439,7 +2440,7 @@ Glass sets the cables and envelopes for you; on the Deluge they're the usual pat
 
 ### Pads
 
-- Hold **SHIFT**: OSC1 holds the pulse level, tune, pulse width and noise; OSC2 the saw; **FM MOD 1** the sub level and SUB MODE; **FM MOD 2** the slop.
+- Hold **SHIFT**: OSC1 holds the pulse level, tune, pulse width, PWM source, slop and noise; OSC2 the saw; **FM MOD 1** the sub level and SUB MODE. See [Bribesynth pads](#47-bribesynth-pads).
 - [Pad Guides](#12-pad-guides) pulse them **purple**.
 
 ### The presets
@@ -2527,6 +2528,64 @@ On a sliced row the last two gold knob modes change jobs:
 - Songs and presets save the slice count and slice starts only when used, so older songs load and sound the same. Older firmware plays a sliced row's whole sample.
 - **Glass** (v1.76): the gold knobs read **Slice of 16** with the slice you're on, **Slice 5 start ms** with that slice's move, and **Pitch (semitones)**. Drag them on the tablet and they move whole slices, milliseconds and semitones, as the knobs on the Deluge do.
 - Includes two community firmware fixes to the kit slicer by gismya ([#5452](https://github.com/SynthstromAudible/DelugeFirmware/pull/5452), [#5454](https://github.com/SynthstromAudible/DelugeFirmware/pull/5454)).
+
+[Back to top](#readme-top)
+
+## 47. Bribesynth pads
+
+From v1.78 every Bribe synth follows one pad layout, and every control it has is on the Deluge as well as on [Glass](#27-bribeluge-glass). The stock synth types (SUBT, FM, WAVE, RING, DX7) are unchanged.
+
+**Jump to:** [The layout](#the-layout) · [Switches you can automate](#switches-you-can-automate) · [PWM source](#pwm-source) · [The pad editor](#the-pad-editor) · [Old songs](#old-songs)
+
+### The layout
+
+- A synth's own controls sit on pad columns 3 to 6 (OSC1, OSC2, FM MOD 1, FM MOD 2): the engine on columns 3 and 4, extras on 5 and 6.
+- Row 2 is always the oscillator's tuning (transpose, or osc B / osc 2 / osc 3 frequency).
+- Every other pad is the stock shortcut: envelopes, LFOs, filters, FX, all as on any synth. No second presses, no pads taken from other columns.
+- Anything without a pad is in the sound menu under **Drum synth** and on the synth's Glass panel.
+- [Pad Guides](#12-pad-guides) pulse the pads in one purple. Rows count from the bottom.
+
+| Synth | Column 3 (OSC1) | Column 4 (OSC2) | Column 5 (FM MOD 1) | Column 6 (FM MOD 2) |
+|---|---|---|---|---|
+| [BRINGS](#21-bribering-mode) | Volume, Transpose, Model, Structure, Position, Damping, Brightness, Bow | row 3 Poly, row 6 Drive | | |
+| [BROPHET](#24-brophet) | Mix A, Transpose, Wave A, PW A, -, Analog, -, Noise | Mix B, Freq B, Wave B, PW B, Fine B, Low B, Keys B, Sync | PM env, PM osc B, PM dest | |
+| [BRUNO106](#26-bruno106) | Volume, Transpose, Pulse, PW, PWM source, Slop, -, Noise | Sub, -, Saw, -, -, HPF | | |
+| [BROOG](#34-broog) | Mix 1, Transpose, Wave 1, Range 1, -, Slop, Pink, Noise | Mix 2, Freq 2, Wave 2, Range 2, -, -, -, Sync | Mix 3, Freq 3, Wave 3, Range 3, FM 3>1, Osc 3 keys | Mod amount, -, Osc mod, Filter mod, Decay switch, Mod mix |
+| [BRASH101](#44-brash101) | Pulse, Transpose, -, PW, PWM source, Slop, -, Noise | Saw | Sub, -, Sub mode | |
+| [303](#9-303-synth) | Accent, -, Wave, Env mod, Slide | Acc decay, -, Filter, Filter FM, Soft atk, Tracking | Clipper, -, Acc sweep, Hi reso, Range, Sweep | |
+| [BRIBERSAW](#41-bribersaw) | the stock osc pads: DETUNE on wave index, SHAPE on pulse width, SHIFT on feedback | the same for osc 2 | osc 1: Sub, Sub shape, Density, Width | osc 2: the same |
+| [CHIP](#43-chip) | the stock osc pads: WAVE, DUTY, SYNC | the same for osc 2 | osc 1: Macro, Speed, Model, Vol steps | osc 2: the same |
+
+On the 303, cutoff and resonance stay on the stock LPF pads, and three stock pads drive its own knobs: the amp envelope's DECAY is Amp decay, the filter envelope's DECAY is Decay, and LPF DRIVE is Drive. BRUNO CHORUS is a MOD FX type, so it has no pads: its mode, rate and depth are in the MOD FX menu.
+
+### Switches you can automate
+
+These engine switches are Deluge parameters from v1.78: automate them, lock them to a step, patch a cable to them, and snapshots, scenes and LINK take them in.
+
+- BROPHET: Wave A, Wave B, Sync.
+- BRUNO106: Pulse, Saw, HPF.
+- BROOG: Waves 1 to 3, Sync.
+- BRASH101: Sub mode.
+
+A switch changed in the middle of a note can click, as on the real thing. The other choices stay settings of the sound: PWM source, BROPHET Low B, Keys B and PM dest, BROOG's ranges, Osc 3 keys, Osc mod, Filter mod, Pink and Decay switch, BRINGS Model and Poly, the 303's switches, BRIBERSAW's Sub, Width and Density, and CHIP's Macro and Speed.
+
+### PWM source
+
+**PWM SOURCE** (**PWMS**) on BRUNO106 (**MAN**, **LFO**) and BRASH101 (**MAN**, **LFO**, **ENV**), on OSC1 row 5 and in the menu.
+
+- **MAN:** the PW control is the pulse width.
+- **LFO:** LFO 1 sweeps the width, and PW sets how far from square it goes.
+- **ENV:** envelope 2 does the same, once per note.
+
+It sets the same patch cables as the PWM lever on the Glass panel, so the two always agree.
+
+### The pad editor
+
+The **Drum synth** item's pad editor shows each synth's engine controls only, in the same order as its Glass panel, with the switches as columns you can tap through.
+
+### Old songs
+
+Songs and presets from before v1.78 load and sound the same: each switch plays what was saved until you move it. Nothing new is saved unless you change it.
 
 [Back to top](#readme-top)
 
@@ -2660,6 +2719,7 @@ My approach to Bribeluge isn't to stack features on top of the Deluge's existing
 
 Newest first: what changed in each release, why, and what it taught me.
 
+- **v1.78: Bribesynth pads.** Every Bribe synth (BRINGS, BROPHET, BRUNO106, BROOG, BRASH101, the 303, BRIBERSAW, CHIP) is on [one pad layout](#47-bribesynth-pads): its own controls on pad columns 3 to 6, tuning on row 2, every other pad the stock shortcut, and every control in the sound menu as well as on Glass. The engine switches (BROPHET's waves and sync, BRUNO106's pulse, saw and HPF, BROOG's waves and sync, BRASH101's sub mode) are parameters, so they automate, lock to steps and take patch cables. A PWM SOURCE switch on BRUNO106 and BRASH101 matches Glass's PWM lever. The pad editor shows each synth's engine controls in its Glass panel's order, BRUNO CHORUS gets rate and depth in the MOD FX menu, and Pad Guides are one purple on every Bribe synth. The stock synths are unchanged. Thanks to vhs for spotting that BRASH101's PWM source and some BRUNO106 settings were only on Glass. *Why:* each synth had grown its own pad map, some reaching into the envelope and filter columns, and some controls could only be reached from Glass. One layout means learning it once, and the stock shortcuts always do what they say. *Learned:* the switches could become parameters without breaking old songs by keeping the saved setting as the fallback: a parameter at zero follows it, so songs saved before v1.78 sound the same. Same CPU as v1.77 (the voices only read the switch once per block); 0.8 KB more fast on-chip memory.
 - **v1.77: USB audio, the community version.** [USB audio](#37-usb-multitrack-audio) is now the community firmware's exactly as merged: the same driver, menus and song format. It runs fully on DMA, with no USB audio interrupts while the Deluge renders, and brings the community's fixes with it: the computer's volume control works for the Deluge, USB MIDI stops sending once a device is unplugged, and every interrupt saves the floating-point registers. In MULTITRACK, channels 1-2 carry the main mix and each track picks a **USB BUS** (**USBB**): MAIN MIX, or 3/4, 5/6 or 7/8, which takes it out of the main mix. This replaces v1.55's SEND and MAIN: no more both at once, single-channel sends (pan a track hard left or right on a bus instead) or delay compensation. Songs routed on v1.55 to v1.76 open with each track on the bus that carried it, and your USB settings carry over. [Glass](#27-bribeluge-glass) picks a track's bus with one tap. Also in: the v1.76.1 AUTOSLICE fix for OLED. Thanks to ilovesteak for pointing out that Bribeluge was running an early experiment, not the merged version, and to m-m-adams for the work itself. *Why:* USB audio was reported as buggy, and the fixes had all gone into the community's merged version. Running theirs as it is means their fixes land here as they are, and a song moves between the two firmwares the same. *Learned:* measured on my Deluge with a test song that routes three tracks to the buses: the same CPU as v1.76 in STEREO and MULTITRACK, and the computer recording all eight channels costs nothing measurable. MULTITRACK holds about 130 KB of fast on-chip memory, STEREO none.
 - **v1.76.1: AUTOSLICE on OLED Deluges.** *Fixed:* on an OLED Deluge, [AUTOSLICE](#46-autoslice)'s SLICES number never got past 16, jumped back to OFF, and pressing SELECT left the row unsliced. Thanks to bushradio for the report and the steps. *Why:* nobody with an OLED could slice at all. *Learned:* on OLED the community firmware shows the OSC1 settings side by side on one page, and that page reads every setting back from the sound each time it redraws. SLICES waits for SELECT before it changes the sound, so each redraw put the number back to OFF. It now keeps the number you're picking until you press SELECT. I test on a 7-segment Deluge, which never shows those pages, so I missed it; OLED side-by-side pages are now a check on everything I build.
 - **v1.76: AUTOSLICE in Glass.** On a sliced row, [Glass](#27-bribeluge-glass)'s gold knobs now say what they do: **Slice of 16** with the slice you're on, **Slice 5 start ms** with that slice's start move, and **Pitch (semitones)**. *Fixed:* dragging those knobs in Glass on v1.75 overshot, four slices at a time on 16 slices; now a drag moves whole slices, milliseconds and semitones, as the hardware knobs do. Every sound is the same as v1.75. *Why:* Glass showed a sliced row's knobs as a raw start offset, bitcrush and pitch, which told you nothing about the slices. *Learned:* Glass sends a knob position and the Deluge turns it into clicks, so a knob whose clicks are slices or semitones has to translate the position itself; the labels alone wouldn't have fixed the drag. The Glass page didn't change: the Deluge sends the names and numbers.
