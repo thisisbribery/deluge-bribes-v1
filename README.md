@@ -1,6 +1,6 @@
 <a id="readme-top"></a>
 
-# BRIBELUGE: Deluge Bribes FW v1.79
+# BRIBELUGE: Deluge Bribes FW v1.80
 
 > **Contributing and beta testing:** anyone is welcome to contribute and beta test. Please send bug reports and feature requests through the [Issues](https://github.com/thisisbribery/deluge-bribes-v1/issues) tab, and code changes through [Pull requests](https://github.com/thisisbribery/deluge-bribes-v1/pulls). Fair warning: I'm not overly responsive, and this won't turn into a wild free-for-all feature set. It's designed to be a contained set of instruments. Open to input though! This repo is for Bribeluge only: to contribute to the Deluge firmware itself, go to the [community firmware](https://github.com/SynthstromAudible/DelugeFirmware) ([delugecommunity.com](https://delugecommunity.com/)).
 
@@ -10,7 +10,7 @@ I build Bribeluge for those who want more wonk, more destruction options, more s
 
 **Built on the community firmware:** Bribeluge is a set of additions. The firmware underneath is the work of Rohan Hill and Synthstrom Audible, who made the Deluge and open sourced its firmware, and of the volunteers who have built the [Deluge Community Firmware](https://delugecommunity.com/) since. Anything Bribeluge does that isn't in the numbered list below is theirs, not mine: see the community firmware's own [feature list](https://github.com/SynthstromAudible/DelugeFirmware/blob/v1.3.1/docs/community_features.md). More in [Design and credit](#design-and-credit).
 
-**Source code (GPL-3.0):** the complete source, with the community firmware's full history and contributors, is at [thisisbribery/DelugeFirmware](https://github.com/thisisbribery/DelugeFirmware), a fork of the community firmware. This release is tag [`bribes-v1.79`](https://github.com/thisisbribery/DelugeFirmware/tree/bribes-v1.79), the exact commit the bin was built from, and a full source download on the [v1.79 release](https://github.com/thisisbribery/deluge-bribes-v1/releases/tag/v1.79). See [Source code](#source-code).
+**Source code (GPL-3.0):** the complete source, with the community firmware's full history and contributors, is at [thisisbribery/DelugeFirmware](https://github.com/thisisbribery/DelugeFirmware), a fork of the community firmware. This release is tag [`bribes-v1.80`](https://github.com/thisisbribery/DelugeFirmware/tree/bribes-v1.80), the exact commit the bin was built from, and a full source download on the [v1.80 release](https://github.com/thisisbribery/deluge-bribes-v1/releases/tag/v1.80). See [Source code](#source-code).
 
 What Bribeluge adds:
 
@@ -54,10 +54,10 @@ What Bribeluge adds:
 38. **[Boot smiley](#38-boot-smiley):** A pink acid smiley forms on the pads and blows apart when the Deluge starts, and comes back as a slow, dim screensaver while it sits stopped, on 7-segment Deluges too.
 39. **[LINK](#39-link):** A track's clips share one sound. Turn a knob or change a setting in one clip and every other clip of the track moves with it, automation included. AFFECT ENTIRE + CLIP links a track or a whole kit, and kit rows can be linked or left out one by one.
 40. **[BR-OTT](#40-br-ott):** A compressor mode that smashes on purpose: three bands crushed flat on the hits and dragged back up between them, so everything pumps hard and tails, room and noise come right up. On every compressor, from a single kit row to the whole song.
-41. **[BRIBERSAW](#41-bribersaw):** A hypersaw oscillator: up to nine detuned saws in one oscillator, from a gentle chorus to an octave wide wall, squared up by SHAPE and synced by SHIFT, with stereo WIDTH and a sub. About the CPU of a BRUNO106 voice. A BRIBERSAW synth type with 32 trance and rave presets and a Glass panel.
+41. **[BRIBERSAW](#41-bribersaw):** A hypersaw oscillator: up to nine detuned saws in one oscillator, from a gentle chorus to an octave wide wall, squared up by SHAPE and synced by SHIFT, with stereo WIDTH and a sub. With all nine saws a voice costs about 7% more CPU than a stock saw. A BRIBERSAW synth type with 32 trance and rave presets and a Glass panel.
 42. **[Scenes](#42-scenes):** Eight scenes per song, after the Octatrack's. A scene locks whatever you change, on any track, and two scenes sit on a fader: slide it and every locked setting moves between them. AFFECT ENTIRE + SONG turns scene mode on. Hold AFFECT ENTIRE and whatever you change goes into the scene while the track stays as it was. Let go and you are playing the song as normal.
 43. **[CHIP](#43-chip):** A chiptune synth: one oscillator with five families of old sound chips (SID-style combined waves and ring mod, NES-style stepped triangle and noises, 4-bit wavetables, POKEY-style polynomial squares, AY-style buzz), tracker arps and drum macros at a frame rate you set, stepped volume, a CHIP filter mode after the SID's that sweeps low, band, high pass and notch, 32 presets and a Glass panel. Cheaper than a BRIBERSAW voice.
-44. **[BRASH101](#44-brash101):** A one oscillator monosynth after the SH-101: pulse, saw, a sub locked to it (one or two octaves down, or a thin pulse) and noise on a source mixer, into the SH-101's filter voicing, which sings over the note as the resonance comes up. Everything else is the Deluge's own LFO, envelopes and glide, and its Glass panel is laid out as the instrument, levers and all. About 4% of the CPU per track.
+44. **[BRASH101](#44-brash101):** A one oscillator monosynth after the SH-101: pulse, saw, a sub locked to it (one or two octaves down, or a thin pulse) and noise on a source mixer, into the SH-101's filter voicing, which sings over the note as the resonance comes up. Everything else is the Deluge's own LFO, envelopes and glide, and its Glass panel is laid out as the instrument, levers and all. A voice costs less CPU than a stock synth's.
 45. **[CHOP](#45-chop):** An old-sampler time stretch for samples and audio clips: instead of hiding the stretch, it repeats or skips a fixed slice, so slowed loops chatter and sped-up ones stutter. A third PITCH/SPEED setting, with the slice length on the same pad.
 46. **[AUTOSLICE](#46-autoslice):** Slice a sample into even pieces inside one kit row, while it plays, and pick the slice per step with a gold knob. The other two custom knobs move each slice's start and set the pitch in semitones. Nothing is cut or saved to the card.
 47. **[Bribesynth pads](#47-bribesynth-pads):** Every Bribe synth on one pad layout: its own controls on pad columns 3 to 6, tuning on row 2, every other pad the stock shortcut. Engine switches automate, lock and patch like knobs, and BRUNO106 and BRASH101 get a PWM source switch.
@@ -74,9 +74,9 @@ Names in **bold capitals** in brackets are what the 7-segment display shows.
 
 **Everything in one zip:** the firmware, every preset below and the steps for putting them on the SD card download together from [thisisbribery.com/bribeluge](https://www.thisisbribery.com/bribeluge/#download). The files here are the same ones, piece by piece.
 
-[`firmware/deluge-bribes-v1.79.bin`](firmware/deluge-bribes-v1.79.bin)
+[`firmware/deluge-bribes-v1.80.bin`](firmware/deluge-bribes-v1.80.bin)
 
-SHA-256: `086e7708352002f9547c0e63e3b1b6fa8e8cc435f868eeabd649b3d81b0478d0`
+SHA-256: `a96299690082546b1b083318c5879d555f2d4c30b40688cbbca0970dd0469858`
 
 Presets (optional), copied to the same place on the SD card:
 
@@ -112,7 +112,7 @@ Presets (optional), copied to the same place on the SD card:
 
 ## Install
 
-1. Copy `deluge-bribes-v1.79.bin` to the top level of the Deluge's SD card. Remove any other `.bin` files from the top level.
+1. Copy `deluge-bribes-v1.80.bin` to the top level of the Deluge's SD card. Remove any other `.bin` files from the top level.
 2. Turn the Deluge off.
 3. Hold **SHIFT** and switch the Deluge on. Let go once it starts loading the new firmware.
 
@@ -610,7 +610,7 @@ Its twelve continuous settings (everything on MOD1 and MOD2 except Pitch, Click 
 | 16 | ANNIHILATE | C2 to C1 | Everything up, crushed, dropping an octave fast |
 
 - **808 lines:** on a synth track, set polyphony to **LEGATO**, add some portamento and set Decay to 127 (it holds while the note does), then overlap notes to slide.
-- **CPU:** measured on a computer at about 1.4 times a Cyc Kik voice at the defaults and under 1.8 times with everything on. Each stage switches off once it's done.
+- **CPU:** a kit of ULTRAKIK sounds uses slightly less than recordings of the same sounds: 44.2% against 46.3% on my test song (v1.80). Each stage switches off once it's done.
 - **Known issue:** on some rows of the Deluge's sample kits ULTRAKIK can stay silent when picked in SYNTH MODE. It plays on LXR, Cycles and GIN kit rows and on most sample kit rows.
 
 ### Snappy decay
@@ -621,6 +621,8 @@ Its twelve continuous settings (everything on MOD1 and MOD2 except Pitch, Click 
 
 - The full settings list and a pad-per-setting editor (GIN has its own) are in the sound menu under **Drum synth** (**DRUM**). In the pad editor, turn the horizontal encoder or press **SCALE** (left) and **CROSS SCREEN** (right) to move between settings; both buttons are lit while it's open. **Load preset** (**PRST**) there has the seven kit sounds and each DXIA and DIIA variant.
 - **SHIFT + press SELECT > CPU load** (**LOAD**) shows the audio engine's load, for checking how many drum synth voices you can run.
+- **Settings > Render headroom** (**HEAD**), the community firmware's page, new in v1.80: the fewest samples left waiting to play (**MIN**), how often it came close to running out (**NEAR**) and how often it did (**UNDR**). It counts from when you open it.
+- **CPU:** from v1.80 a kit on any of these engines uses less than the same kit played from recordings of its sounds. The figures are on the [performance page](https://www.thisisbribery.com/bribeluge/performance/).
 - **One voice per row:** a kit row on a drum engine plays one voice, like a drum machine. A new hit cuts the last one and starts again, whatever the row's gate length or polyphony setting, so ratchets, Autofill fills and long notes never pile voices up. Choke groups work as normal.
 - **Settings > Defaults > High CPU Indicator** (**CPU**) set to **ON** makes the **PLAY** button blink whenever the Deluge runs out of CPU and cuts notes to keep up (voice stealing). It's off until you turn it on.
 - **As loud as a sample:** every drum engine plays at the level a sample row does. Up to v1.55 they all came out 12 dB quieter, so a song or kit saved on an earlier version plays its drum engine rows 12 dB louder now: turn those rows down if the balance was set around the old level.
@@ -765,10 +767,10 @@ The last item in the sound menu under **303**, **Oversampling** (**OVER**): how 
 
 | Setting | CPU, one 303 | Sound |
 |---|---|---|
-| **2x** (the default) | about 11% of the Deluge | Clean to 18 kHz, rolling off gently to 22 kHz: anything the drive and DIRT add above that is filtered off before it can fold back. The cutoff reaches 15 kHz |
-| **1x** | about 8% | Drive, DIRT and the clipper fizz in the top end as they fold back, the oscillator's top octave is duller, and the cutoff tops out at 7.5 kHz, so bright accents and big sweeps can't open all the way |
+| **2x** (the default) | about 6% of the Deluge, the same as one note on a stock synth | Clean to 18 kHz, rolling off gently to 22 kHz: anything the drive and DIRT add above that is filtered off before it can fold back. The cutoff reaches 15 kHz |
+| **1x** | less than 2x | Drive, DIRT and the clipper fizz in the top end as they fold back, the oscillator's top octave is duller, and the cutoff tops out at 7.5 kHz, so bright accents and big sweeps can't open all the way |
 
-Open303 itself runs at 4x, which cost about 20% of the Deluge for one 303 voice (measured on the same song, see [Measuring CPU and memory](#measuring-cpu-and-memory)). I couldn't hear 4x pay for itself, so it's gone: every 303, saved before v1.53 or not, plays at 2x unless you pick 1x.
+Open303 itself runs at 4x, which cost about 20% of the Deluge for one 303 voice when I measured it for v1.53 (see [Measuring CPU and memory](#measuring-cpu-and-memory)). I couldn't hear 4x pay for itself, so it's gone: every 303, saved before v1.53 or not, plays at 2x unless you pick 1x.
 
 ### Shikaka Piranha
 
@@ -800,7 +802,7 @@ The four knobs are Deluge parameters, so they can be parameter locked and automa
 - Transpose, Fine tune and the arpeggiator all work. It's mono, so it plays one note at a time.
 - Songs and presets save the 303 setting. Firmware without it loads the sound as a normal subtractive synth.
 - In automation view the 303's controls sit on the pads they're saved on, so OSC1 FEEDBACK there is Accent and MOD2 FEEDBACK is Drive, unlike the shortcut pads. Shikaka Piranha's knobs are on OSC1 PULSE WIDTH (Tracking), OSC2 PULSE WIDTH (Filter FM), OSC2 WAVE INDEX (Acc decay) and NOISE (Soft atk).
-- **CPU:** when the Deluge is overloaded it cuts other voices, never the 303, so the 303 still uses CPU the other voices compete for. It works out its filter every 4 samples, gliding in between, to keep its cost down, and [Oversampling](#oversampling) 1x takes about a third off again.
+- **CPU:** when the Deluge is overloaded it cuts other voices, never the 303, so the 303 still uses CPU the other voices compete for. It works out its filter every 4 samples, gliding in between, to keep its cost down, and [Oversampling](#oversampling) 1x takes more off. DRIVE adds about 0.7% of the Deluge, Shikaka Piranha about 1%.
 
 <details>
 <summary>Changelog</summary>
@@ -1297,7 +1299,7 @@ Poly sets the sound's Max voices to match (4 or 2), so a note past the limit let
 
 ### Good to know
 
-- **CPU:** Modal and String are the lightest models and FM the heaviest; all three play up to 8 voices. Sympathetic and Chord are held to 4 or 2 voices by Poly, so they can't run away with the CPU. In a busy song, watch the LOAD menu if you hold big FM chords.
+- **CPU:** BRINGS is the dearest Bribe synth: a voice costs about 1.7 times a stock one. Modal and String are the lightest models and FM the heaviest; all three play up to 8 voices. Sympathetic and Chord are held to 4 or 2 voices by Poly, so they can't run away with the CPU. In a busy song, watch the LOAD menu if you hold big FM chords.
 - On a kit row it plays at the row's note (C3), for tuned percussion, bells and plucks in a kit.
 - The lowest a string goes is about 21.5 Hz, so on notes below about F1 the octave-down string of a chord stops at that.
 - Rings' stereo outputs and its reverb model aren't used: the voice is mono into the Deluge's stereo, and the Deluge's own reverb is there instead.
@@ -1436,7 +1438,7 @@ The Attack and Release gold knobs stay on envelope 1, and Mod rate and Mod depth
 
 ### Good to know
 
-- **CPU:** about 5.8% of the Deluge a voice (around 1300 ns on LOAD's **VNS**), about twice a stock voice. An 8-note chord fits with room for the rest of a song; two busy BROPHET tracks plus a full song will start cutting voices.
+- **CPU:** about 2% of the Deluge a voice (around 440 ns on LOAD's **VNS**), about the same as a stock synth voice, and less than one with the resonance up. Up to v1.79 it was several times that.
 - On a kit row it plays at the row's note.
 - Glass shows BROPHET as a panel of knobs, both ways (see [BROPHET panel](#brophet-panel)).
 - Songs and presets save every setting. Firmware without BROPHET doesn't know it.
@@ -1550,7 +1552,7 @@ The Juno's two-line BBD chorus, as a **Mod FX** type (**BRUNO CHORUS**) on any t
 
 ### Good to know
 
-- **CPU:** about the same as BROPHET a voice: around 1300 ns on LOAD's **VNS** with an 8-note chord held. It reads higher with one or two notes and while an envelope sweeps the filter, as the Deluge's fixed costs per buffer weigh more then.
+- **CPU:** about 1.7% of the Deluge a voice (around 380 ns on LOAD's **VNS**), less than a stock synth voice. An envelope on the filter adds some, as it does on any synth.
 - On a kit row it plays at the row's note.
 - Songs and presets save every setting. Firmware without BRUNO106 doesn't know it or BRUNO CHORUS.
 
@@ -1820,7 +1822,7 @@ Pitch (MOD1, row 3) is the Deluge's own transpose. The kick, snare and tom put t
 
 ### Good to know
 
-- No TRIBE voice uses more CPU than its Cyc counterpart (kick against Cyc Kik, snare against Cyc Snr, clap against clap eng, tom and rim against Cyc Perc, hat, cymbal and cowbell against Cyc Metal) at any setting, with Punch, Drive and modulation on or off. The metal voices run at about a third of Cyc Metal.
+- No TRIBE voice uses more CPU than its Cyc counterpart (kick against Cyc Kik, snare against Cyc Snr, clap against clap eng, tom and rim against Cyc Perc, hat, cymbal and cowbell against Cyc Metal) at any setting, with Punch, Drive and modulation on or off. On my test song the 808 kit reads 31.7% against 36.1% for recordings of its own sounds (v1.80).
 - Every voice peaks about 1.5 dB under the engine's full scale at its centred knobs, at any 808 > 909 setting. Since v1.56 that full scale matches a sample row's.
 - The 909 never had a cowbell: TRIBE's 909 end of it is built the 909's way. The 909 cymbal's long tail is set by ear, as the recordings stop short.
 
@@ -1982,7 +1984,7 @@ Glass lays BROOG out as the instrument, in one wide band: the controllers (glide
 
 ### Good to know
 
-- **CPU:** three oscillators and the ladder cost about a fifth more per voice than BRUNO106, measured on a computer. As a monosynth it usually plays one voice.
+- **CPU:** with one oscillator up, about 2% of the Deluge a voice (around 440 ns on LOAD's **VNS**): slightly more than a stock synth with the filter open, less with the resonance up. Noise, sync and the modulation switches add to it.
 - Songs and presets save BROOG. Firmware without it loads the sound as a drum synth row it can't play.
 
 [Back to top](#readme-top)
@@ -2105,7 +2107,7 @@ The computer's own volume control works for the Deluge: the Deluge turns the com
 - Bribeluge keeps its USB AUDIO settings in a different place in the Deluge's memory from the community firmware's, so they don't carry over if you go back and forth.
 - Kits are routed as a whole, not row by row.
 - **Windows:** MULTITRACK shows up as an ordinary 8-channel (7.1) input and a 4-channel (quad) output; the channels are really the stereo pairs above. The Windows side hasn't been confirmed on a Windows machine yet: reports welcome in [Issues](https://github.com/thisisbribery/deluge-bribes-v1/issues).
-- The full details, including latency and recording from the computer, are on the [USB audio page](https://github.com/thisisbribery/DelugeFirmware/blob/bribes-v1.79/website/src/content/docs/features/usb_audio.mdx) in the source.
+- The full details, including latency and recording from the computer, are on the [USB audio page](https://github.com/thisisbribery/DelugeFirmware/blob/bribes-v1.80/website/src/content/docs/features/usb_audio.mdx) in the source.
 
 USB audio is the community firmware's, by m-m-adams, merged after v1.3.0 and in Bribeluge ahead of a community release. Its multitrack mode grew out of sticknobills' [USB Multitrack Audio 2.0](https://github.com/sticknobills/DelugeFirmware/releases/tag/USB-Multitrack-Audio). See [Design and credit](#design-and-credit).
 
@@ -2244,7 +2246,7 @@ It shows on a SUBTRACTIVE synth with BRIBERSAW on oscillator 1. Every control wo
 
 ### Good to know
 
-- **CPU:** one voice of seven saws costs about 1.55 microseconds a sample on the Deluge, against 1.28 for a plain saw: about what a BRUNO106 or BROPHET voice costs. WIDTH makes the voice stereo, which adds about 0.45. Nine saws with SHIFT and WIDTH all on came to 2.36.
+- **CPU:** 16 notes of nine saws read 51.7% on my test song, against 48.4% for one stock saw and 64.1% for a stock saw with 8 unison (v1.80). WIDTH and SHIFT add to it.
 - When the Deluge runs out of CPU, a BRIBERSAW note that starts then plays three saws for its whole length, before the Deluge starts cutting voices. SHIFT always plays.
 - *v1.70 fixed:* under a heavy load (most often on the LEAD presets: nine saws, WIDTH, chords) SHIFT dropped in and out every eighth of a second, so turning it up didn't hold. The CPU fallback switched SHIFT off as the load climbed, and SHIFT itself adds load, so it kept turning itself back on. The knob and Glass showed the right value the whole time.
 - Songs and presets save it. Older firmware plays a BRIBERSAW oscillator as a triangle.
@@ -2393,7 +2395,7 @@ LPF MODE **CHIP**, after BROOG in every LPF list, is a 12 dB filter after the SI
 
 ### Good to know
 
-- **CPU:** a CHIP voice costs about 0.87 microseconds a sample on the Deluge, a BRIBERSAW voice 0.97 and a plain saw 0.60. STEP, POLY and noise are cheapest, both oscillators on CHIP about 1.15. MACRO and VOL STEPS add about 1%, the CHIP filter about a fifth. Sixteen CHIP notes through the CHIP filter came to 81% on my bench song, with no notes cut.
+- **CPU:** 16 CHIP notes read 50.3% on my test song, against 48.4% for a stock saw (v1.80). STEP, POLY and noise are cheapest, and MACRO and VOL STEPS add about 1%.
 - Songs and presets save it. Older firmware plays a CHIP oscillator as a triangle and the CHIP filter as its default.
 
 [Back to top](#readme-top)
@@ -2453,7 +2455,7 @@ Glass sets the cables and envelopes for you; on the Deluge they're the usual pat
 
 ### Good to know
 
-- **CPU:** measured on the Deluge, each mono BRASH101 track adds about 4% of the CPU (about 1 microsecond a voice sample). Twelve tracks of fast 16th lines read 82% with no notes lost; at sixteen the Deluge drops a few notes and holds 87%. A mono track stays one voice with overlapping notes.
+- **CPU:** a voice costs about 1.8% of the Deluge (around 370 ns on LOAD's **VNS**), less than a stock synth voice. Each track has its own cost on top. A mono track stays one voice with overlapping notes.
 - Songs and presets save it. Older firmware plays a BRASH101 synth as a plain subtractive and the BRASH101 filter as its default.
 - After the SH-101; not affiliated with or endorsed by Roland.
 
@@ -2719,6 +2721,7 @@ My approach to Bribeluge isn't to stack features on top of the Deluge's existing
 
 Newest first: what changed in each release, why, and what it taught me.
 
+- **v1.80: Performance.** The Bribe synths and drum engines cost a lot less CPU, and busy songs hold more voices. On my Deluge, against the community firmware's 1.3.0 on the same song, sampled kits use about 22% less CPU, stock synths 10 to 15% less, and a mix of two kits and a synth holds 41 voices where it held 32. BRUNO106, BRASH101, BROPHET, BROOG and CHIP now hold more voices than the stock synth in a fast 64th-note arp. When a chord asks for more than the Deluge can start at once, the extra notes wait a moment instead of being cut. *New:* **SETTINGS > RENDER HEADROOM** (**HEAD**), from the community firmware, counts how close the audio comes to dropping out. *Fixed:* [mono sequencer](#4-mono-sequencer) and 303 lines wider than the grid came back blank after a reload, and undo after a transpose could leave wrong notes; clicks when the low-pass filter comes in mid-note, when START OFFSET jumps and when SATURATE is turned off; and Autofill's pitched hits starting late. *Changed:* the Cyc engines, BRIBERSAW's stereo filter and a few BRUNO106 presets (Resonance Funk, FX Rise 2, Pulsating Thump, Wacky LFO Resonance) sound slightly different. Your songs load as they were. **Still heavy:** DX7 holds about half the voices of the other synths, and BRINGS fewer again. BROOG, BROPHET, BRUNO106 and BRASH101 with a basic patch are now close to a stock synth, or under it, and every drum kit costs less than recordings of its own sounds. Thanks to vhs for the mixed-song reports, to ilovesteak for pushing me to test against the nightly, and to m-m-adams, whose community firmware work on voice starting, filters and oscillators is a big part of this. *Why:* the engines used too much CPU to fit in a full song. *Learned:* timing changes on a computer didn't predict the Deluge (one was 42% faster on a Mac and 6% faster on the Deluge), so every figure here was measured on my own unit. How I tested, and all the numbers, are on the [performance page](https://www.thisisbribery.com/bribeluge/performance/).
 - **v1.79: Stability.** No new features. Bribeluge is now built on the community firmware's 1.3.1 release, with its memory fixes and the crash fixes that came after it. *Fixed:* pressing buttons or pads while the Deluge starts up could freeze it on a black screen; a song with a setting this firmware doesn't know froze it, and now it skips the setting and loads; about 90 places that could read or write past their own memory; crashes in the automation overview, on parameter locks held on a longer row, on pasting automation in the arranger, and on learning pitch bend to a kit; arp notes that could be left hanging; one audio clip handing over to another; and CV and gate notes waiting behind the screen on OLED Deluges. [AUTOSLICE](#46-autoslice)'s SLICES now works on OLED: v1.76.1 said it did, and it didn't. *Changed:* the gold knobs stop at the centre on the way across and jump less far on a fast spin. On a MIDI clip, TRANSPOSE is now under SELECT > ACTIONS, not at the end of the channels. Slicing a recording with a loop asks **LOOP ONLY** or **WHOLE FILE**. Saving a kit that has unused sounds in it can empty the undo history, as those old steps pointed at sounds that were gone. Songs saved here still open on v1.78. *Why:* testers asked me to slow down and make it solid, and the community had fixed a lot that Bribeluge didn't have yet. *Learned:* I now run every build on an emulated OLED Deluge as well as my own 7-segment one. It showed in a morning that my v1.76.1 fix had never worked. The arp and audio clip bugs never showed up in my tests on v1.78 either, so if you still get either one, please tell me. 3.7 KB more fast on-chip memory. The fixes are by Mark Adams, Sean Ditny, Lars Johansson, Rob MacDonald, Katherine Whitlock and the community, listed in [Design and credit](#design-and-credit).
 - **v1.78: Bribesynth pads.** Every Bribe synth (BRINGS, BROPHET, BRUNO106, BROOG, BRASH101, the 303, BRIBERSAW, CHIP) is on [one pad layout](#47-bribesynth-pads): its own controls on pad columns 3 to 6, tuning on row 2, every other pad the stock shortcut, and every control in the sound menu as well as on Glass. The engine switches (BROPHET's waves and sync, BRUNO106's pulse, saw and HPF, BROOG's waves and sync, BRASH101's sub mode) are parameters, so they automate, lock to steps and take patch cables. A PWM SOURCE switch on BRUNO106 and BRASH101 matches Glass's PWM lever. The pad editor shows each synth's engine controls in its Glass panel's order, BRUNO CHORUS gets rate and depth in the MOD FX menu, and Pad Guides are one purple on every Bribe synth. The stock synths are unchanged. Thanks to vhs for spotting that BRASH101's PWM source and some BRUNO106 settings were only on Glass. *Why:* each synth had grown its own pad map, some reaching into the envelope and filter columns, and some controls could only be reached from Glass. One layout means learning it once, and the stock shortcuts always do what they say. *Learned:* the switches could become parameters without breaking old songs by keeping the saved setting as the fallback: a parameter at zero follows it, so songs saved before v1.78 sound the same. Same CPU as v1.77 (the voices only read the switch once per block); 0.8 KB more fast on-chip memory.
 - **v1.77: USB audio, the community version.** [USB audio](#37-usb-multitrack-audio) is now the community firmware's exactly as merged: the same driver, menus and song format. It runs fully on DMA, with no USB audio interrupts while the Deluge renders, and brings the community's fixes with it: the computer's volume control works for the Deluge, USB MIDI stops sending once a device is unplugged, and every interrupt saves the floating-point registers. In MULTITRACK, channels 1-2 carry the main mix and each track picks a **USB BUS** (**USBB**): MAIN MIX, or 3/4, 5/6 or 7/8, which takes it out of the main mix. This replaces v1.55's SEND and MAIN: no more both at once, single-channel sends (pan a track hard left or right on a bus instead) or delay compensation. Songs routed on v1.55 to v1.76 open with each track on the bus that carried it, and your USB settings carry over. [Glass](#27-bribeluge-glass) picks a track's bus with one tap. Also in: the v1.76.1 AUTOSLICE fix for OLED. Thanks to ilovesteak for pointing out that Bribeluge was running an early experiment, not the merged version, and to m-m-adams for the work itself. *Why:* USB audio was reported as buggy, and the fixes had all gone into the community's merged version. Running theirs as it is means their fixes land here as they are, and a song moves between the two firmwares the same. *Learned:* measured on my Deluge with a test song that routes three tracks to the buses: the same CPU as v1.76 in STEREO and MULTITRACK, and the computer recording all eight channels costs nothing measurable. MULTITRACK holds about 130 KB of fast on-chip memory, STEREO none.
@@ -2882,6 +2885,7 @@ The additions described here were designed by [thisisbribery](https://github.com
 - **The Cycles presets** are my own Model:Cycles kits, made on my own machine and converted for the Cyc engines.
 - **The LXR presets** are sixteen kits by **Hrtl**, released free by Erica Synths for the LXR-02 ([Fresh kits and patterns for the LXR-02 from Hrtl!](https://www.ericasynths.lv/news/fresh-kits-and-patterns-lxr-02-hrtl/), [Hrtl on SoundCloud](https://soundcloud.com/hrtl)), ten kits by **EntropiaLabs** from [ELABS RLX](https://github.com/mcamaradev/ELABS-RLX-02-LXR02-CLONE-VST) (GPL-3.0), both converted for the drum synth, and sixteen kits made for this build. Credit for those sounds goes to Hrtl and EntropiaLabs.
 - **CHOP's** stretch is ported from [alphaminus](https://github.com/alphaminus)'s [DelugeFirmwareAkaiStyle](https://github.com/alphaminus/DelugeFirmwareAkaiStyle) fork of the community firmware (GPL-3.0), renamed, made per sample and switchable while playing, with its length as a parameter. It needs two community firmware time stretch fixes by [m-m-adams](https://github.com/m-m-adams), merged after v1.3.0 and ported here: [#5273](https://github.com/SynthstromAudible/DelugeFirmware/pull/5273) and [#5292](https://github.com/SynthstromAudible/DelugeFirmware/pull/5292).
+- **Performance (v1.80)** builds on the community firmware's own speedups, all by [m-m-adams](https://github.com/m-m-adams) and brought in in full or in part, some of them in earlier versions: the voice queue and start budget ([#5340](https://github.com/SynthstromAudible/DelugeFirmware/pull/5340)), predicting overload before dropping voices ([#5277](https://github.com/SynthstromAudible/DelugeFirmware/pull/5277), [#5280](https://github.com/SynthstromAudible/DelugeFirmware/pull/5280), [#5347](https://github.com/SynthstromAudible/DelugeFirmware/pull/5347)), the ladder filters and cached filter settings ([#5160](https://github.com/SynthstromAudible/DelugeFirmware/pull/5160), [#5248](https://github.com/SynthstromAudible/DelugeFirmware/pull/5248)), the oscillator loop and unison spread ([#5216](https://github.com/SynthstromAudible/DelugeFirmware/pull/5216), [#5375](https://github.com/SynthstromAudible/DelugeFirmware/pull/5375)), skipping effects and reverb while silent ([#5247](https://github.com/SynthstromAudible/DelugeFirmware/pull/5247), [#5385](https://github.com/SynthstromAudible/DelugeFirmware/pull/5385)), delay, Freeverb and effect loops ([#5148](https://github.com/SynthstromAudible/DelugeFirmware/pull/5148), [#5269](https://github.com/SynthstromAudible/DelugeFirmware/pull/5269)), rarely used code moved out of fast memory ([#5387](https://github.com/SynthstromAudible/DelugeFirmware/pull/5387)) and the Render headroom page ([#5384](https://github.com/SynthstromAudible/DelugeFirmware/pull/5384)).
 - **Stability (v1.79)** is the community firmware's work, each fix brought in as its own commit, under its author's name where it went in whole: the [1.3.1 release](https://github.com/SynthstromAudible/DelugeFirmware/compare/v1.3.0...v1.3.1), then, merged after it, fixes by [m-m-adams](https://github.com/m-m-adams) ([#5376](https://github.com/SynthstromAudible/DelugeFirmware/pull/5376), [#5377](https://github.com/SynthstromAudible/DelugeFirmware/pull/5377), [#5500](https://github.com/SynthstromAudible/DelugeFirmware/pull/5500), [#5501](https://github.com/SynthstromAudible/DelugeFirmware/pull/5501), [#5508](https://github.com/SynthstromAudible/DelugeFirmware/pull/5508), [#5509](https://github.com/SynthstromAudible/DelugeFirmware/pull/5509), [#5513](https://github.com/SynthstromAudible/DelugeFirmware/pull/5513), [#5514](https://github.com/SynthstromAudible/DelugeFirmware/pull/5514), [#5515](https://github.com/SynthstromAudible/DelugeFirmware/pull/5515), [#5524](https://github.com/SynthstromAudible/DelugeFirmware/pull/5524)), [seangoodvibes](https://github.com/seangoodvibes) ([#5147](https://github.com/SynthstromAudible/DelugeFirmware/pull/5147), [#5426](https://github.com/SynthstromAudible/DelugeFirmware/pull/5426), [#5428](https://github.com/SynthstromAudible/DelugeFirmware/pull/5428), [#5436](https://github.com/SynthstromAudible/DelugeFirmware/pull/5436), [#5439](https://github.com/SynthstromAudible/DelugeFirmware/pull/5439), [#5442](https://github.com/SynthstromAudible/DelugeFirmware/pull/5442), [#5456](https://github.com/SynthstromAudible/DelugeFirmware/pull/5456), [#5484](https://github.com/SynthstromAudible/DelugeFirmware/pull/5484), [#5485](https://github.com/SynthstromAudible/DelugeFirmware/pull/5485), [#5486](https://github.com/SynthstromAudible/DelugeFirmware/pull/5486)), [gismya](https://github.com/gismya) ([#5370](https://github.com/SynthstromAudible/DelugeFirmware/pull/5370), [#5371](https://github.com/SynthstromAudible/DelugeFirmware/pull/5371)) and [m0nkmaster](https://github.com/m0nkmaster) ([#5206](https://github.com/SynthstromAudible/DelugeFirmware/pull/5206)).
 - **AUTOSLICE** is an original design for this build, built on the sample start offset ported from the [Owlet Deluge firmware](https://github.com/owlet-labs/DelugeFirmware). It brings in two community firmware kit slicer fixes by [gismya](https://github.com/gismya), merged after v1.3.0, as their own commits under their name: [#5452](https://github.com/SynthstromAudible/DelugeFirmware/pull/5452) and [#5454](https://github.com/SynthstromAudible/DelugeFirmware/pull/5454).
 - **BRASH101** is original code for this build. Its oscillator and filter are built on BRUNO106's (from Karl LaRocca's [Ultramaster KR-106](https://github.com/kayrockscreenprinting/ultramaster_kr106), GPL-3.0), with the SH-101's resonance loop worked out from its service manual, and [bk40-home/sh101-vcf](https://github.com/bk40-home/sh101-vcf) read as a reference for it. The SH-101's sub modes and mixer come from its service manual; [joebritt/SH101_Disassembled](https://github.com/joebritt/SH101_Disassembled), [simozzer/Mz101](https://github.com/simozzer/Mz101) and [charCulbert/picoh-101](https://github.com/charCulbert/picoh-101) were read for facts only. No code from them is used.
@@ -2934,7 +2938,7 @@ The firmware is written to `build/Release/deluge.bin`.
 
 For anyone working on the firmware's performance. From v1.49, over USB, the Deluge streams its render load, its slowest render, voices playing and voices cut, free on-chip RAM and SDRAM, the time each engine's voices take, and the time spent in each part of the render (kit rows, kit FX, reverb, song FX and the rest). It can also list every block of memory in use, grouped by size. Nothing is sent or timed unless a computer asks for it.
 
-From v1.62, CPU reports go over USB whole or not at all, so none arrive cut short. v1.62's before and after figures came from three test songs run three times each on v1.61, v1.62 and the community firmware v1.3.0 (with the same CPU stream added): the headline figures are in the [v1.62 changelog](#changelog). v1.63's figures came from the same three songs, run three times each on v1.62 and v1.63. v1.64's came from the same songs plus a fourth with one case per engine, run twice each, with every new piece of code timed against v1.63's on the same build before it was kept.
+From v1.62, CPU reports go over USB whole or not at all, so none arrive cut short. v1.62's before and after figures came from three test songs run three times each on v1.61, v1.62 and the community firmware v1.3.0 (with the same CPU stream added): the headline figures are in the [v1.62 changelog](#changelog). v1.63's figures came from the same three songs, run three times each on v1.62 and v1.63. v1.64's came from the same songs plus a fourth with one case per engine, run twice each, with every new piece of code timed against v1.63's on the same build before it was kept. v1.80's are on the [performance page](https://www.thisisbribery.com/bribeluge/performance/), with how each was tested.
 
 [`tools/deluge_bench.py`](tools/deluge_bench.py) reads it on a computer (Python 3 with `mido` and `python-rtmidi`): a live readout, a timed run that starts the song and saves the results, a voice count sweep, memory snapshots and maps per kit with the difference between two, and a before and after comparison of two builds on the same song. The protocol is at the top of the script.
 
