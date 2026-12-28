@@ -1,6 +1,6 @@
 <a id="readme-top"></a>
 
-# BRIBELUGE: Deluge Bribes FW v1.80
+# BRIBELUGE: Deluge Bribes FW v1.81-beta1
 
 > **Contributing and beta testing:** anyone is welcome to contribute and beta test. Please send bug reports and feature requests through the [Issues](https://github.com/thisisbribery/deluge-bribes-v1/issues) tab, and code changes through [Pull requests](https://github.com/thisisbribery/deluge-bribes-v1/pulls). Fair warning: I'm not overly responsive, and this won't turn into a wild free-for-all feature set. It's designed to be a contained set of instruments. Open to input though! This repo is for Bribeluge only: to contribute to the Deluge firmware itself, go to the [community firmware](https://github.com/SynthstromAudible/DelugeFirmware) ([delugecommunity.com](https://delugecommunity.com/)).
 
@@ -10,7 +10,7 @@ I build Bribeluge for those who want more wonk, more destruction options, more s
 
 **Built on the community firmware:** Bribeluge is a set of additions. The firmware underneath is the work of Rohan Hill and Synthstrom Audible, who made the Deluge and open sourced its firmware, and of the volunteers who have built the [Deluge Community Firmware](https://delugecommunity.com/) since. Anything Bribeluge does that isn't in the numbered list below is theirs, not mine: see the community firmware's own [feature list](https://github.com/SynthstromAudible/DelugeFirmware/blob/v1.3.1/docs/community_features.md). More in [Design and credit](#design-and-credit).
 
-**Source code (GPL-3.0):** the complete source, with the community firmware's full history and contributors, is at [thisisbribery/DelugeFirmware](https://github.com/thisisbribery/DelugeFirmware), a fork of the community firmware. This release is tag [`bribes-v1.80`](https://github.com/thisisbribery/DelugeFirmware/tree/bribes-v1.80), the exact commit the bin was built from, and a full source download on the [v1.80 release](https://github.com/thisisbribery/deluge-bribes-v1/releases/tag/v1.80). See [Source code](#source-code).
+**Source code (GPL-3.0):** the complete source, with the community firmware's full history and contributors, is at [thisisbribery/DelugeFirmware](https://github.com/thisisbribery/DelugeFirmware), a fork of the community firmware. This release is tag [`bribes-v1.81-beta1`](https://github.com/thisisbribery/DelugeFirmware/tree/bribes-v1.81-beta1), the exact commit the bin was built from, and a full source download on the [v1.81-beta1 release](https://github.com/thisisbribery/deluge-bribes-v1/releases/tag/v1.81-beta1). See [Source code](#source-code).
 
 What Bribeluge adds:
 
@@ -22,11 +22,11 @@ What Bribeluge adds:
 6. **[Drum synth](#6-drum-synth):** Synthesised drums on any kit row: LXR voices, DXIA, DIIA, eight Cyc engines, GIN, the ULTRAKIK kick and TRIBE. One pad layout, Cycles-style gold knobs, eight-row preset kits on SHIFT + KIT that swap for each other in place and keep any rows you add above or below, and ULTRAKIK or XIA onto a single row from the same menu.
 7. **[Saturation](#7-saturation):** A one-knob drive that gets louder and denser all the way to a hard clip, with five curves. Learnable to a gold knob.
 8. **[Sample start offset](#8-sample-start-offset):** Move where a sample starts, per step: draw it, lock it, modulate it.
-9. **[303 synth](#9-303-synth):** A TB-303 voice from Open303 with accent and slide from the mono sequencer, three filters (303, LP18, DIRT), an overdrive after them, and Shikaka Piranha: nine more controls after the classic 303 mods, from accent decay and filter FM to a self-oscillating filter. Oversampling 2x or 1x for less CPU.
+9. **[303 synth](#9-303-synth):** A TB-303 voice from Open303 with accent and slide from the mono sequencer, three filters (303, LP18, DIRT), an overdrive after them, and Shikaka Piranha: nine more controls after the classic 303 mods, from accent decay and filter FM to a self-oscillating filter. Oversampling 2x or 1x for less CPU. Beside it, [303 V2](#303-v2): the same controls with accents that build up, thinner bass and more squeal.
 10. **[Delay feedback and tone](#10-delay-feedback-and-tone):** Delay amount and feedback on separate controls, plus a DJ filter in the loop, one SHIFT layer down.
 11. **[Affect all](#11-affect-all):** SHIFT + AFFECT ENTIRE takes a snapshot you can wreck and then drop back in time. In any clip (kit, synth, MIDI, CV, audio) it covers that track, and a kit's knobs move all its sound rows at once. In song view it covers the whole song, and every knob moves that control on every track together.
 12. **[Pad Guides](#12-pad-guides):** SHIFT makes a drum synth's setting pads pulse pink (one purple on BRINGS, BROPHET, BRUNO106, BROOG, BRIBERSAW, CHIP, BRASH101 and the 303), with the Shortcut Overlay on or off, gold knob buttons flash theirs, shortcut pads blink their gold knob's button, and a held shortcut pad scrolls its name on the 7-segment display.
-13. **[Synth browser](#13-synth-browser):** SHIFT + SYNTH: pick a type (SUBT, FM, WAVE, RING, BRINGS, DX7, BROPHET, BRUNO106, 303, BROOG, BRIBERSAW, CHIP, BRASH101, INIT), then a category, then play through the presets. The audition pads play each type's init synth (or your own patch) the whole way, and **INIT**, first in every category list, keeps it. 99 wavetable, 288 DX7, 37 BRINGS, 536 BROPHET, 212 BRUNO106, 22 BROOG, 32 BRIBERSAW, 32 CHIP and 24 BRASH101 presets included.
+13. **[Synth browser](#13-synth-browser):** SHIFT + SYNTH: pick a type (SUBT, FM, WAVE, RING, BRINGS, DX7, BROPHET, BRUNO106, 303 V2, 303, BROOG, BRIBERSAW, CHIP, BRASH101, INIT), then a category, then play through the presets. The audition pads play each type's init synth (or your own patch) the whole way, and **INIT**, first in every category list, keeps it. 99 wavetable, 288 DX7, 37 BRINGS, 536 BROPHET, 212 BRUNO106, 22 BROOG, 32 BRIBERSAW, 32 CHIP and 24 BRASH101 presets included.
 14. **[Instrument Picker](#14-instrument-picker):** The kit and synth type every new track starts as, on its top preset.
 15. **[Gate out](#15-gate-out):** A kit's bottom four rows fire the four gate outputs. GATE and MIDI out sit at the top of each row's menu.
 16. **[MIDI kits](#16-midi-kits):** SHIFT + MIDI makes an MKIT: sixteen MIDI rows that kit patterns and Autofill can play.
@@ -74,9 +74,9 @@ Names in **bold capitals** in brackets are what the 7-segment display shows.
 
 **Everything in one zip:** the firmware, every preset below and the steps for putting them on the SD card download together from [thisisbribery.com/bribeluge](https://www.thisisbribery.com/bribeluge/#download). The files here are the same ones, piece by piece.
 
-[`firmware/deluge-bribes-v1.80.bin`](firmware/deluge-bribes-v1.80.bin)
+[`firmware/deluge-bribes-v1.81-beta1.bin`](firmware/deluge-bribes-v1.81-beta1.bin)
 
-SHA-256: `a96299690082546b1b083318c5879d555f2d4c30b40688cbbca0970dd0469858`
+SHA-256: `e773c92ca4b847a1de5ff0f2d67c04c6c444988e090b4b5c07e719fd181f7d07`
 
 Presets (optional), copied to the same place on the SD card:
 
@@ -88,6 +88,7 @@ Presets (optional), copied to the same place on the SD card:
 - [`presets/SYNTHS/BRUNO106`](presets/SYNTHS/BRUNO106) to `SYNTHS/BRUNO106`: 212 presets in `LEAD`, `BASS`, `PAD` and `MISC`.
 - [`presets/SYNTHS/BROOG`](presets/SYNTHS/BROOG) to `SYNTHS/BROOG`: 22 presets in `LEAD`, `BASS`, `PAD` and `MISC`.
 - [`presets/SYNTHS/BRIBERSAW`](presets/SYNTHS/BRIBERSAW) to `SYNTHS/BRIBERSAW`: 32 presets in `LEAD`, `PAD`, `STAB`, `PLUK`, `BASS` and `MISC`.
+- [`presets/SYNTHS/303 V2`](presets/SYNTHS/303%20V2) to `SYNTHS/303 V2`: 11 presets in `LEAD`, `BASS` and `MISC`.
 - [`presets/SYNTHS/CHIP`](presets/SYNTHS/CHIP) to `SYNTHS/CHIP`: 32 presets in `LEAD`, `BASS`, `ARP`, `DRUM` and `MISC`.
 - [`presets/SYNTHS/BRASH101`](presets/SYNTHS/BRASH101) to `SYNTHS/BRASH101`: 24 presets in `BASS`, `LEAD`, `PAD` and `MISC`.
 - Your own synth presets: [`tools/sort_synth_presets.py`](tools/sort_synth_presets.py) copies them into the synth browser's folders (see [Synth browser](#13-synth-browser)).
@@ -97,6 +98,7 @@ Presets (optional), copied to the same place on the SD card:
 <details>
 <summary>Changelog</summary>
 
+- **v1.81:** 303 V2 presets.
 - **v1.67:** BRASH101 presets.
 - **2026-12-13:** LXR kit levels fixed (no new firmware): copy `presets/KITS/LXR` over `KITS/LXR` again.
 - **v1.59:** BRIBERSAW presets.
@@ -112,7 +114,7 @@ Presets (optional), copied to the same place on the SD card:
 
 ## Install
 
-1. Copy `deluge-bribes-v1.80.bin` to the top level of the Deluge's SD card. Remove any other `.bin` files from the top level.
+1. Copy `deluge-bribes-v1.81-beta1.bin` to the top level of the Deluge's SD card. Remove any other `.bin` files from the top level.
 2. Turn the Deluge off.
 3. Hold **SHIFT** and switch the Deluge on. Let go once it starts loading the new firmware.
 
@@ -790,6 +792,25 @@ Nine more controls, after the classic TB-303 mods, in the sound menu under **303
 
 The four knobs are Deluge parameters, so they can be parameter locked and automated; the five switches are settings of the sound.
 
+### 303 V2
+
+A second voice for the 303, beside the first. The knobs, pads, menus, filters, Oversampling and Shikaka Piranha are all the same; the sound isn't.
+
+- **Swap a 303 you have:** **SYNTH MODE**, one click left of 303. Every knob, switch and note stays, so you can go back and forth. The 7-segment display shows **303.2**.
+- **Start a new one:** **SHIFT + SYNTH**, then **303 V2**, just before the 303, then **LEAD**, **BASS** or **MISC** for the 11 presets, or **INIT**.
+
+| | 303 | 303 V2 |
+|---|---|---|
+| **Accents**, Sweep on NORM | The same bump each time | They build when they come close together, and spill into the notes after. FAST, SLOW and Acc sweep OFF are the 303's |
+| **Bass and squeal** | Full, flat bass | Thinner bass, and the squeal comes forward as you raise Resonance. Range on SHIK keeps the bass |
+| **Square** | One shape at every pitch | Wide and sagging down low, narrower higher up |
+| **Accent decay** | Half of Decay | About 70 ms wherever Decay is. Acc decay stretches or shortens it |
+| **Cutoff turned down** | Gets quieter | Some of the level is made up |
+| **A fresh sound** | Decay 400 ms, long slides | Lower cutoff, more Env mod, Decay 170 ms, 22 ms slides |
+| **Mono gate** | Shortens a whole tied note | Shortens its last step only, so long notes hold |
+
+It costs 0.15 to 0.6% of the Deluge more than the 303, the most with Shikaka Piranha on. On [Glass](#33-engine-panels) its panel has a pink V2 stamp and a melting smiley. The 303 is unchanged, and so is every song saved with it. Firmware before v1.81 plays a V2 as the 303, and saving there drops the V2.
+
 ### Accent and slide
 
 - **Accent:** any note with velocity 100 or more is accented. It opens the filter further, with the **Acc decay** time (half the Decay knob's at the centre, 200 ms at the default, as on a 303), and hits harder. Set a note's velocity as normal on the Deluge, or hold a step and click the left/right knob to accent it (see [Accent](#accent)).
@@ -807,6 +828,7 @@ The four knobs are Deluge parameters, so they can be parameter locked and automa
 <details>
 <summary>Changelog</summary>
 
+- **v1.81:** 303 V2.
 - **v1.61:** a held note follows a tuning change, at the slide's speed.
 - **v1.53.1:** about 12% less CPU, the same sound.
 - **v1.53:** Oversampling, 2x or 1x, instead of Open303's 4x: a 303 costs about two thirds of the CPU it did.
@@ -1002,6 +1024,7 @@ Drum synth rows' gold knobs follow the shared pad layout (see [Gold knobs](#gold
 | **DX7** | **DX7** | `SYNTHS/DX7` | DX7 voices: 288 presets (the DX7 engine is always on) |
 | **Brophet** | **BROPHET** | `SYNTHS/BROPHET` | [BROPHET](#24-brophet) sounds: Pro-53's 512 programs and 24 more |
 | **Bruno106** | **BRUNO106** | `SYNTHS/BRUNO106` | [BRUNO106](#26-bruno106) sounds: 212 presets |
+| **303 V2** | **303 V2** | `SYNTHS/303 V2` | [303 V2](#303-v2) sounds: 11 presets |
 | **303** | **303** | `SYNTHS/303` | [303 synth](#9-303-synth) sounds you save; with none yet, a blank 303 |
 | **Broog** | **BROOG** | `SYNTHS/BROOG` | [BROOG](#34-broog) sounds: 22 presets |
 | **Bribersaw** | **BRIBERSAW** | `SYNTHS/BRIBERSAW` | [BRIBERSAW](#41-bribersaw) sounds: 32 presets |
@@ -1056,6 +1079,7 @@ python3 tools/sort_synth_presets.py /Volumes/DELUGE
 <details>
 <summary>Changelog</summary>
 
+- **v1.81:** 303 V2, just before the 303. *Fixed:* on a MIDI, CV or empty kit track the list opened one type past your default synth type.
 - **v1.70:** **INIT** first in every type's category list keeps the type's init synth, named **BRUNO106_1** and on. Kept inits are numbered from 1 (**303_1**, was **303**). BRIBERSAW's and CHIP's init have their presets' gold knobs.
 - **v1.53:** *fixed:* a type with no presets yet (like the 303 before you've saved one) kept its init synth as SYNT and a number, not the type name the browser had shown.
 - **v1.36:** WAVE presets' CUSTOM 3 is LFO 1's sweep of the position (it was Feedback).
@@ -1076,7 +1100,7 @@ Pick the instrument every new kit track and every new synth track starts as. Pre
 | Setting | Screen | Options |
 |---|---|---|
 | **Kit Instrument** | **KIT** | **OFF** (stock), **LXR**, **Cycles**, **GIN** |
-| **Synth Instrument** | **SYNT** | **OFF** (stock), **SUBT**, **FM**, **WAVE**, **RING**, **BRINGS**, **DX7**, **BROPHET**, **BRUNO106**, **303** |
+| **Synth Instrument** | **SYNT** | **OFF** (stock), **SUBT**, **FM**, **WAVE**, **RING**, **BRINGS**, **DX7**, **BROPHET**, **BRUNO106**, **303 V2**, **303**, **BROOG**, **BRIBERSAW**, **CHIP**, **BRASH101** |
 
 With one set, a new track of that type starts on the instrument's top preset that isn't already on another track: the first in `KITS/LXR`, `KITS/CYCLES` or the synth type's folder, LEAD first (see [Synth browser](#13-synth-browser)). If there's none, you get a blank one: the kit as SHIFT + KIT makes it, or a blank synth of that kind. A GIN track starts on GIN's first built in kit.
 
@@ -1087,6 +1111,7 @@ With one set, a new track of that type starts on the instrument's top preset tha
 <details>
 <summary>Changelog</summary>
 
+- **v1.81:** 303 V2, just before the 303.
 - **v1.19:** Kit Instrument and Synth Instrument; new tracks start on the top free preset.
 - **v1.16:** the first synth instrument picker.
 
@@ -1904,7 +1929,7 @@ With a kit row or a synth on one of these engines selected, Glass shows its pane
 - **BRIBERSAW:** see [The BRIBERSAW panel](#the-bribersaw-panel).
 - **BRASH101:** see [The BRASH101 panel](#the-brash101-panel).
 - **BRIBERING:** deep teal, with a resonator drawn in rings that follow **Structure**, **Brightness** and **Damping** and a string struck at **Position**. Model, strings per voice, bow, drive, the four big knobs, tuning, attack and release, filters and sends.
-- **303:** brushed metal, big black knobs and a sprayed-on acid smiley: tuning, a big cutoff, resonance, env mod, decay, accent, the saw to square wave, the level up top, slide, the filter type (303, LP18, DIRT) and its drive, amp decay, delay amount, time and feedback and reverb, and a row for [Shikaka Piranha](#shikaka-piranha).
+- **303:** brushed metal, big black knobs and a sprayed-on acid smiley: tuning, a big cutoff, resonance, env mod, decay, accent, the saw to square wave, the level up top, slide, the filter type (303, LP18, DIRT) and its drive, amp decay, delay amount, time and feedback and reverb, and a row for [Shikaka Piranha](#shikaka-piranha). A [303 V2](#303-v2) has a pink **V2** stamp beside the name, and its smiley melts down behind the knobs.
 - **DX7:** a brown body with a green screen showing the voice's name, which operators are on, the algorithm and feedback. Six operator strips (on, ratio and fine beside a tall level fader), the algorithm and feedback, the LFO, transpose and sends.
 - **SUBTRACTIVE, FM and RINGMOD:** the Deluge's own synth modes, in aluminium with dark sections and a strip of pads, pink, teal and amber. SUBTRACTIVE: both oscillators (type, transpose, pulse width, level, sync), noise, both filters and their modes, two envelopes, two LFOs, mod FX, delay, reverb and unison. FM: both modulators (amount, transpose, feedback, where modulator 2 goes) and both carriers, with a drawing of the routing. RINGMOD: both oscillators ring modulated, through the filters. An oscillator can switch between the plain waves here; a wavetable or sample is picked on the Deluge.
 
@@ -1923,6 +1948,7 @@ Every panel works both ways: drag a knob up or down and the Deluge follows, as i
 <details>
 <summary>Changelog</summary>
 
+- **v1.81:** the 303 V2 stamp and melting smiley.
 - **v1.67:** the BRASH101 panel.
 - **v1.59:** the BRIBERSAW panel.
 - **v1.52:** the BROOG panel.
@@ -2107,7 +2133,7 @@ The computer's own volume control works for the Deluge: the Deluge turns the com
 - Bribeluge keeps its USB AUDIO settings in a different place in the Deluge's memory from the community firmware's, so they don't carry over if you go back and forth.
 - Kits are routed as a whole, not row by row.
 - **Windows:** MULTITRACK shows up as an ordinary 8-channel (7.1) input and a 4-channel (quad) output; the channels are really the stereo pairs above. The Windows side hasn't been confirmed on a Windows machine yet: reports welcome in [Issues](https://github.com/thisisbribery/deluge-bribes-v1/issues).
-- The full details, including latency and recording from the computer, are on the [USB audio page](https://github.com/thisisbribery/DelugeFirmware/blob/bribes-v1.80/website/src/content/docs/features/usb_audio.mdx) in the source.
+- The full details, including latency and recording from the computer, are on the [USB audio page](https://github.com/thisisbribery/DelugeFirmware/blob/bribes-v1.81-beta1/website/src/content/docs/features/usb_audio.mdx) in the source.
 
 USB audio is the community firmware's, by m-m-adams, merged after v1.3.0 and in Bribeluge ahead of a community release. Its multitrack mode grew out of sticknobills' [USB Multitrack Audio 2.0](https://github.com/sticknobills/DelugeFirmware/releases/tag/USB-Multitrack-Audio). See [Design and credit](#design-and-credit).
 
@@ -2632,7 +2658,7 @@ Songs and presets from before v1.78 load and sound the same: each switch plays w
 | **Hold SHIFT + hold a shortcut pad** | The 7-segment display scrolls that setting's full name; let go to see its value (Pad names) |
 | **SHIFT + OSC1 WAVE INDEX pad on an ULTRAKIK row, turn SELECT** | Play through ULTRAKIK's sixteen presets, each loading as you turn (**KPRE**) (ULTRAKIK) |
 | **SHIFT + OSC1 PULSE WIDTH / RETRIGGER / FEEDBACK pad on an ULTRAKIK row** | Body wave / Snap / Drive type (ULTRAKIK) |
-| **SHIFT + SYNTH** | Synth browser: pick a type (**SUBT**, **FM**, **WAVE**, **RING**, **BRINGS**, **DX7**, **BROPHET**, **BRUNO106**, **303**, **INIT**), then a category (**INIT** first keeps the type's init), then turn SELECT to play through its presets. The audition pads play the type's init (or your own patch) the whole way. SHIFT + SYNTH again moves on, BACK goes up a level (Synth browser) |
+| **SHIFT + SYNTH** | Synth browser: pick a type (**SUBT**, **FM**, **WAVE**, **RING**, **BRINGS**, **DX7**, **BROPHET**, **BRUNO106**, **303 V2**, **303**, **INIT**), then a category (**INIT** first keeps the type's init), then turn SELECT to play through its presets. The audition pads play the type's init (or your own patch) the whole way. SHIFT + SYNTH again moves on, BACK goes up a level (Synth browser) |
 | **SETTINGS > DEFAULTS > UI > CLIP TYPE > KIT / SYNT** | The kit and synth new tracks start as (Instrument Picker) |
 | **Drum synth setting open + a mod source pad** | Patch that source (LFO, envelope, velocity, random...) to the setting (Drum synth) |
 | **SHIFT + the pad below FOLD** | **Feedback** (**FDBK**): the voice's filter output fed back into its input (Feedback) |
@@ -2642,6 +2668,7 @@ Songs and presets from before v1.78 load and sound the same: each switch plays w
 | **SHIFT + OSC1 / OSC2 PULSE WIDTH pad** | Sample start offset, when that oscillator plays a sample |
 | **Automation view: OSC1 / OSC2 PULSE WIDTH pad** | Draw the start offset step by step, when that oscillator plays a sample |
 | **SYNTH MODE pad, choose 303** | Turn a synth into the 303 (303 synth) |
+| **SYNTH MODE pad, choose 303 V2** | The 303's second voice, one click left of it. Knobs and notes stay (303 synth) |
 | **SYNTH MODE pad, choose BMOD, BSYM, BSTR, BFM or BCHD** | Turn a synth or kit row into BRIBERING MODE on that model (BRIBERING MODE) |
 | **SYNTH MODE pad, choose BROPHET** | Turn a synth or kit row into BROPHET (BROPHET) |
 | **SHIFT + an OSC1, OSC2 or FM MOD pad on BRINGS, BROPHET or BRUNO106** | That engine's setting, by the pad's own label: levels on LEVEL, pitch on TRANSPOSE, waves on TYPE |
@@ -2721,6 +2748,7 @@ My approach to Bribeluge isn't to stack features on top of the Deluge's existing
 
 Newest first: what changed in each release, why, and what it taught me.
 
+- **v1.81: 303 V2.** A second voice for the [303](#303-v2), beside the first, with the same knobs, pads, menus and Shikaka Piranha. Accents build when they come close together and spill into the notes after, the bass is thinner and the squeal comes forward with Resonance, the square changes shape with the pitch, and accents stay short whatever Decay is. It sits just before the 303 in SHIFT + SYNTH and SYNTH MODE, comes with 11 presets, and has its own stamp on [Glass](#33-engine-panels). The 303 and songs saved with it are unchanged. *Fixed:* SHIFT + SYNTH on a MIDI, CV or empty kit track opened one type past your default synth type, so a default of 303 opened BROOG. *Why:* our 303's accents were the same every time, and on a 303 they pile up. *Learned:* the accent circuit's capacitor takes longer than a note to empty, and that's the climb. It moves slowly enough to work out once every four samples, so V2 costs 0.15 to 0.6% of my Deluge more than the 303.
 - **v1.80: Performance.** The Bribe synths and drum engines cost a lot less CPU, and busy songs hold more voices. On my Deluge, against the community firmware's 1.3.0 on the same song, sampled kits use about 22% less CPU, stock synths 10 to 15% less, and a mix of two kits and a synth holds 41 voices where it held 32. BRUNO106, BRASH101, BROPHET, BROOG and CHIP now hold more voices than the stock synth in a fast 64th-note arp. When a chord asks for more than the Deluge can start at once, the extra notes wait a moment instead of being cut. *New:* **SETTINGS > RENDER HEADROOM** (**HEAD**), from the community firmware, counts how close the audio comes to dropping out. *Fixed:* [mono sequencer](#4-mono-sequencer) and 303 lines wider than the grid came back blank after a reload, and undo after a transpose could leave wrong notes; clicks when the low-pass filter comes in mid-note, when START OFFSET jumps and when SATURATE is turned off; and Autofill's pitched hits starting late. *Changed:* the Cyc engines, BRIBERSAW's stereo filter and a few BRUNO106 presets (Resonance Funk, FX Rise 2, Pulsating Thump, Wacky LFO Resonance) sound slightly different. Your songs load as they were. **Still heavy:** DX7 holds about half the voices of the other synths, and BRINGS fewer again. BROOG, BROPHET, BRUNO106 and BRASH101 with a basic patch are now close to a stock synth, or under it, and every drum kit costs less than recordings of its own sounds. Thanks to vhs for the mixed-song reports, to ilovesteak for pushing me to test against the nightly, and to m-m-adams, whose community firmware work on voice starting, filters and oscillators is a big part of this. *Why:* the engines used too much CPU to fit in a full song. *Learned:* timing changes on a computer didn't predict the Deluge (one was 42% faster on a Mac and 6% faster on the Deluge), so every figure here was measured on my own unit. How I tested, and all the numbers, are on the [performance page](https://www.thisisbribery.com/bribeluge/performance/).
 - **v1.79: Stability.** No new features. Bribeluge is now built on the community firmware's 1.3.1 release, with its memory fixes and the crash fixes that came after it. *Fixed:* pressing buttons or pads while the Deluge starts up could freeze it on a black screen; a song with a setting this firmware doesn't know froze it, and now it skips the setting and loads; about 90 places that could read or write past their own memory; crashes in the automation overview, on parameter locks held on a longer row, on pasting automation in the arranger, and on learning pitch bend to a kit; arp notes that could be left hanging; one audio clip handing over to another; and CV and gate notes waiting behind the screen on OLED Deluges. [AUTOSLICE](#46-autoslice)'s SLICES now works on OLED: v1.76.1 said it did, and it didn't. *Changed:* the gold knobs stop at the centre on the way across and jump less far on a fast spin. On a MIDI clip, TRANSPOSE is now under SELECT > ACTIONS, not at the end of the channels. Slicing a recording with a loop asks **LOOP ONLY** or **WHOLE FILE**. Saving a kit that has unused sounds in it can empty the undo history, as those old steps pointed at sounds that were gone. Songs saved here still open on v1.78. *Why:* testers asked me to slow down and make it solid, and the community had fixed a lot that Bribeluge didn't have yet. *Learned:* I now run every build on an emulated OLED Deluge as well as my own 7-segment one. It showed in a morning that my v1.76.1 fix had never worked. The arp and audio clip bugs never showed up in my tests on v1.78 either, so if you still get either one, please tell me. 3.7 KB more fast on-chip memory. The fixes are by Mark Adams, Sean Ditny, Lars Johansson, Rob MacDonald, Katherine Whitlock and the community, listed in [Design and credit](#design-and-credit).
 - **v1.78: Bribesynth pads.** Every Bribe synth (BRINGS, BROPHET, BRUNO106, BROOG, BRASH101, the 303, BRIBERSAW, CHIP) is on [one pad layout](#47-bribesynth-pads): its own controls on pad columns 3 to 6, tuning on row 2, every other pad the stock shortcut, and every control in the sound menu as well as on Glass. The engine switches (BROPHET's waves and sync, BRUNO106's pulse, saw and HPF, BROOG's waves and sync, BRASH101's sub mode) are parameters, so they automate, lock to steps and take patch cables. A PWM SOURCE switch on BRUNO106 and BRASH101 matches Glass's PWM lever. The pad editor shows each synth's engine controls in its Glass panel's order, BRUNO CHORUS gets rate and depth in the MOD FX menu, and Pad Guides are one purple on every Bribe synth. The stock synths are unchanged. Thanks to vhs for spotting that BRASH101's PWM source and some BRUNO106 settings were only on Glass. *Why:* each synth had grown its own pad map, some reaching into the envelope and filter columns, and some controls could only be reached from Glass. One layout means learning it once, and the stock shortcuts always do what they say. *Learned:* the switches could become parameters without breaking old songs by keeping the saved setting as the fallback: a parameter at zero follows it, so songs saved before v1.78 sound the same. Same CPU as v1.77 (the voices only read the switch once per block); 0.8 KB more fast on-chip memory.
@@ -2858,7 +2886,7 @@ The additions described here were designed by [thisisbribery](https://github.com
 - **The Mono sequencer** is an original design for writing basslines on the Deluge.
 - **Endless Record** reuses the Deluge's own linear recording, started from the RECORD button while playing.
 - **Saturation** is an original design: five antialiased curves on a single drive control with no level compensation, so it behaves like an overdriven input stage.
-- **The 303 synth's** voice is ported from [Open303](https://github.com/RobinSchmidt/Open303) by Robin Schmidt (MIT licence), in single precision so it runs on the Deluge. Its Deluge integration, controls and the mono sequencer's slide steps were designed for this build, and so is the DIRT filter: Open303's filter with a saturating input stage added.
+- **The 303 synth's** voice is ported from [Open303](https://github.com/RobinSchmidt/Open303) by Robin Schmidt (MIT licence), in single precision so it runs on the Deluge. Its Deluge integration, controls and the mono sequencer's slide steps were designed for this build, and so is the DIRT filter: Open303's filter with a saturating input stage added. 303 V2 is this build's own code on the same engine, after measurements and circuit figures published by [digix0x](https://github.com/connortreacy/digix0x); none of its code or data is in Bribeluge. Making up some level as the cutoff closes is an idea from op1-workshop's BLOT.
 - **Gate out** is an original design for this build, using the Deluge's own gate outputs. A kit row's MIDI out is the community firmware's own; v1.23 moves it up the menu and holds one-shot notes long enough to be seen.
 - **MIDI loop tracks** are an original design for this build, on the Deluge's own MIDI tracks and Endless Record.
 - **BRIBERING MODE's** resonators, exciters and models are ported from the open source firmware of [Mutable Instruments Rings](https://github.com/pichenettes/eurorack) by Emilie Gillet (MIT licence), with its copyright and licence notice kept in the source. The port runs one Rings voice per Deluge voice at 44.1 kHz, rewritten on NEON for the Deluge's CPU. Its Deluge integration, controls, Bow and Poly were designed for this build.
