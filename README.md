@@ -1,6 +1,6 @@
 <a id="readme-top"></a>
 
-# BRIBELUGE: Deluge Bribes FW v1.81-beta1
+# BRIBELUGE: Deluge Bribes FW beta 1.81.2
 
 > **Contributing and beta testing:** anyone is welcome to contribute and beta test. Please send bug reports and feature requests through the [Issues](https://github.com/thisisbribery/deluge-bribes-v1/issues) tab, and code changes through [Pull requests](https://github.com/thisisbribery/deluge-bribes-v1/pulls). Fair warning: I'm not overly responsive, and this won't turn into a wild free-for-all feature set. It's designed to be a contained set of instruments. Open to input though! This repo is for Bribeluge only: to contribute to the Deluge firmware itself, go to the [community firmware](https://github.com/SynthstromAudible/DelugeFirmware) ([delugecommunity.com](https://delugecommunity.com/)).
 
@@ -10,7 +10,7 @@ I build Bribeluge for those who want more wonk, more destruction options, more s
 
 **Built on the community firmware:** Bribeluge is a set of additions. The firmware underneath is the work of Rohan Hill and Synthstrom Audible, who made the Deluge and open sourced its firmware, and of the volunteers who have built the [Deluge Community Firmware](https://delugecommunity.com/) since. Anything Bribeluge does that isn't in the numbered list below is theirs, not mine: see the community firmware's own [feature list](https://github.com/SynthstromAudible/DelugeFirmware/blob/v1.3.1/docs/community_features.md). More in [Design and credit](#design-and-credit).
 
-**Source code (GPL-3.0):** the complete source, with the community firmware's full history and contributors, is at [thisisbribery/DelugeFirmware](https://github.com/thisisbribery/DelugeFirmware), a fork of the community firmware. This release is tag [`bribes-v1.81-beta1`](https://github.com/thisisbribery/DelugeFirmware/tree/bribes-v1.81-beta1), the exact commit the bin was built from, and a full source download on the [v1.81-beta1 release](https://github.com/thisisbribery/deluge-bribes-v1/releases/tag/v1.81-beta1). See [Source code](#source-code).
+**Source code (GPL-3.0):** the complete source, with the community firmware's full history and contributors, is at [thisisbribery/DelugeFirmware](https://github.com/thisisbribery/DelugeFirmware), a fork of the community firmware. This release is tag [`bribes-beta-1.81.2`](https://github.com/thisisbribery/DelugeFirmware/tree/bribes-beta-1.81.2), the exact commit the bin was built from, and a full source download on the [beta 1.81.2 release](https://github.com/thisisbribery/deluge-bribes-v1/releases/tag/beta-1.81.2). See [Source code](#source-code).
 
 What Bribeluge adds:
 
@@ -61,6 +61,7 @@ What Bribeluge adds:
 45. **[CHOP](#45-chop):** An old-sampler time stretch for samples and audio clips: instead of hiding the stretch, it repeats or skips a fixed slice, so slowed loops chatter and sped-up ones stutter. A third PITCH/SPEED setting, with the slice length on the same pad.
 46. **[AUTOSLICE](#46-autoslice):** Slice a sample into even pieces inside one kit row, while it plays, and pick the slice per step with a gold knob. The other two custom knobs move each slice's start and set the pitch in semitones. Nothing is cut or saved to the card.
 47. **[Bribesynth pads](#47-bribesynth-pads):** Every Bribe synth on one pad layout: its own controls on pad columns 3 to 6, tuning on row 2, every other pad the stock shortcut. Engine switches automate, lock and patch like knobs, and BRUNO106 and BRASH101 get a PWM source switch.
+48. **[FM-1 satellite](#48-fm-1-satellite):** An M-VAVE FM-1 on the USB port plays synth and kit tracks for the Deluge, takes their CPU load, and can put them out of its own output as outputs 3 and 4. It needs my BribeFM1 firmware.
 
 **On the web:** [feature overview](https://www.thisisbribery.com/bribeluge/) and this [manual](https://www.thisisbribery.com/bribeluge/manual/) at thisisbribery.com.
 
@@ -74,9 +75,11 @@ Names in **bold capitals** in brackets are what the 7-segment display shows.
 
 **Everything in one zip:** the firmware, every preset below and the steps for putting them on the SD card download together from [thisisbribery.com/bribeluge](https://www.thisisbribery.com/bribeluge/#download). The files here are the same ones, piece by piece.
 
-[`firmware/deluge-bribes-v1.81-beta1.bin`](firmware/deluge-bribes-v1.81-beta1.bin)
+[`firmware/deluge-bribes-beta-1.81.2.bin`](firmware/deluge-bribes-beta-1.81.2.bin)
 
-SHA-256: `e773c92ca4b847a1de5ff0f2d67c04c6c444988e090b4b5c07e719fd181f7d07`
+SHA-256: `228f5b7d15f7a2723a223e412cc2c3201c0f455026998536ebb1b349e8e939c5`
+
+**For the [FM-1 satellite](#48-fm-1-satellite):** BribeFM1 beta 1.81.2, the firmware for the FM-1, is at [thisisbribery.com/bribeluge/fm1](https://www.thisisbribery.com/bribeluge/fm1/) with its installer, and [on GitHub](https://github.com/thisisbribery/bribefm1/releases/tag/beta-1.81.2).
 
 Presets (optional), copied to the same place on the SD card:
 
@@ -114,7 +117,7 @@ Presets (optional), copied to the same place on the SD card:
 
 ## Install
 
-1. Copy `deluge-bribes-v1.81-beta1.bin` to the top level of the Deluge's SD card. Remove any other `.bin` files from the top level.
+1. Copy `deluge-bribes-beta-1.81.2.bin` to the top level of the Deluge's SD card. Remove any other `.bin` files from the top level.
 2. Turn the Deluge off.
 3. Hold **SHIFT** and switch the Deluge on. Let go once it starts loading the new firmware.
 
@@ -2133,7 +2136,7 @@ The computer's own volume control works for the Deluge: the Deluge turns the com
 - Bribeluge keeps its USB AUDIO settings in a different place in the Deluge's memory from the community firmware's, so they don't carry over if you go back and forth.
 - Kits are routed as a whole, not row by row.
 - **Windows:** MULTITRACK shows up as an ordinary 8-channel (7.1) input and a 4-channel (quad) output; the channels are really the stereo pairs above. The Windows side hasn't been confirmed on a Windows machine yet: reports welcome in [Issues](https://github.com/thisisbribery/deluge-bribes-v1/issues).
-- The full details, including latency and recording from the computer, are on the [USB audio page](https://github.com/thisisbribery/DelugeFirmware/blob/bribes-v1.81-beta1/website/src/content/docs/features/usb_audio.mdx) in the source.
+- The full details, including latency and recording from the computer, are on the [USB audio page](https://github.com/thisisbribery/DelugeFirmware/blob/bribes-beta-1.81.2/website/src/content/docs/features/usb_audio.mdx) in the source.
 
 USB audio is the community firmware's, by m-m-adams, merged after v1.3.0 and in Bribeluge ahead of a community release. Its multitrack mode grew out of sticknobills' [USB Multitrack Audio 2.0](https://github.com/sticknobills/DelugeFirmware/releases/tag/USB-Multitrack-Audio). See [Design and credit](#design-and-credit).
 
@@ -2617,6 +2620,65 @@ Songs and presets from before v1.78 load and sound the same: each switch plays w
 
 [Back to top](#readme-top)
 
+## 48. FM-1 satellite
+
+An M-VAVE FM-1 running my BribeFM1 firmware plays synth and kit tracks for the Deluge. The Deluge sends the notes and settings over USB, the FM-1 makes the sound and sends it back into the Deluge's mix. They're ordinary Deluge tracks: pads, shortcuts, gold knobs, automation and songs all work as usual.
+
+**Jump to:** [Setting it up](#setting-up-the-satellite) · [What goes across](#what-goes-across) · [When it's full](#when-its-full) · [Timing](#satellite-timing) · [Its screen](#the-fm-1s-screen)
+
+The FM-1 firmware and the installer are at [thisisbribery.com/bribeluge/fm1](https://www.thisisbribery.com/bribeluge/fm1/), which can also put M-VAVE's own firmware back. While BribeFM1 is on, the FM-1 is a satellite only. The two have the same number: BribeFM1 beta 1.81.2 goes with Bribeluge beta 1.81.2. With another version the Deluge shows **OLD** and plays everything itself.
+
+### Setting up the satellite
+
+1. **SHIFT + press SELECT** to open Settings, go to **Community Features** (**FEAT**) and turn **FM-1 satellite** (**SATL**) on. It's off by default, and while it's off none of the settings below are there.
+2. With the Deluge off, connect its USB port to the FM-1, then turn it on.
+3. Open a synth or kit track's clip, press **SELECT**, turn right to **Satellite** (**SATL**), just after **Master**, and turn it on. A kit has one switch for the whole kit.
+4. If you like, pick where it comes out in **Satellite out** (**OUT**), right after it:
+
+| Satellite out | 7SEG | Where the track comes out |
+| --- | --- | --- |
+| Main outs | **MAIN** | The Deluge's outputs, in the mix as usual |
+| FM-1 stereo | **3-4** | The FM-1's output, in stereo |
+| FM-1 out 3 | **OUT3** | The left side of the FM-1's output |
+| FM-1 out 4 | **OUT4** | The right side of the FM-1's output |
+
+Both are saved with the song. Without an FM-1, the song plays on the Deluge.
+
+### What goes across
+
+- **Synths:** Subtractive, FM, Ring mod, DX7, 303, 303 V2, BRINGS (without unison), BROPHET, BRUNO106, BROOG, BRASH101, BRIBERSAW and CHIP.
+- **Drum engines:** TRIBE, LXR, Cyc, GIN, ULTRAKIK, DXIA and DIIA.
+- **On kit rows:** every drum engine, plus Subtractive, FM, Ring mod, DX7, BRIBERSAW and CHIP. The 303, BRINGS, BROPHET, BRUNO106, BROOG and BRASH101 only go across as synth tracks, and a row with its own mod effect, delay, arpeggiator or unison stays on the Deluge.
+- **Of each sound:** oscillators, envelopes, most LFOs, filters, saturation, crush, bass and treble, and the compressor.
+- **What stays on the Deluge:** samples, wavetables and audio inputs. So do delay, reverb, mod FX and stutter: they work on satellite tracks as usual, but not on tracks sent to the FM-1's own output. The compressor stays too on a track with mod FX or delay, as it comes after them.
+
+How much CPU comes back depends on the song. One of my test songs goes from 85% to 44% with the FM-1 plugged in.
+
+### When it's full
+
+There's no set number of tracks. The FM-1 has 30 synth voices, fewer for the heavier synths, plus kit rows, about 40 voices in all. **FULL** means a track didn't fit, and it plays on the Deluge. If the FM-1's CPU gets too busy, it hands effects back to the Deluge first, then lets the oldest notes go. Pull the cable and its notes stop, and the next ones play on the Deluge.
+
+### Satellite timing
+
+The trip there and back takes about 11 ms. Sequenced notes are sent early to make up for it, so they're in time, and playback starts about 11 ms after you press **PLAY**. These can't be sent early and sound about 11 ms late:
+
+- notes you play by hand, arpeggios, and notes with a probability
+- clips playing in reverse or ping-pong, and kit rows with automated volume, pan or reverb
+- everything on the FM-1 while the Deluge follows an external clock
+
+### The FM-1's screen
+
+- **HOME**: how busy it is. At 100 it starts letting notes go.
+- **SEL**: the tracks it's playing.
+- **GLO**: the Deluge's screen as an OLED shows it, on 7-segment Deluges too.
+
+### Good to know
+
+- The FM-1 takes the Deluge's USB port, so there's no Glass or USB audio at the same time.
+- I've tested it on one FM-1 and one 7-segment Deluge.
+
+[Back to top](#readme-top)
+
 ## Quick reference
 
 | Control | What it does |
@@ -2693,6 +2755,8 @@ Songs and presets from before v1.78 load and sound the same: each switch plays w
 | **SETTINGS > Community Features > Elektron P-locks** | Parameter locks stay on their own step (**ELEK**) |
 | **SETTINGS > Community Features > Boot smiley** | The pad smiley at boot, **ON** or **OFF** (**BOOT**) |
 | **SETTINGS > DEFAULTS > SCREENSAVER** | **MODE** (**OFF** or **SMLY** on 7SEG) and **TIMEOUT** in minutes: the smiley on the pads while stopped (Boot smiley) |
+| **SETTINGS > Community Features > FM-1 satellite** | An FM-1 on USB can play tracks for the Deluge, **ON** or **OFF** (**SATL**) |
+| Sound menu > **Satellite** / **Satellite out** | The FM-1 plays this track (**SATL**), and where it comes out (**OUT**) |
 | **SETTINGS > Community Features > 7SEG text** | **7SEG**: four letter names. **SCROLL**: the four letter name flashes three times, then the full name scrolls (**TEXT**) |
 | **In a kit clip: hold LEVEL/PAN + press KEYBOARD** | Kit mixer: each row's pads show and set its level, left at the bottom of the knob, right at the top. The same again goes back to the steps (Kit mixer) |
 | **SHIFT + turn the delay Amount gold knob** | Delay feedback, 0 to 50. The knob on its own still sets the delay amount (Delay feedback and tone) |
@@ -2748,6 +2812,7 @@ My approach to Bribeluge isn't to stack features on top of the Deluge's existing
 
 Newest first: what changed in each release, why, and what it taught me.
 
+- **v1.81: FM-1 satellite.** An M-VAVE FM-1 with my BribeFM1 firmware [plays synth and kit tracks](#48-fm-1-satellite) for the Deluge over USB, and can put them out of its own output as outputs 3 and 4. It's off until you turn it on in Community Features. *Fixed:* pulling out a USB device in the middle of a send could stop all USB MIDI until a restart; on 7-segment Deluges the dot of a switch that's on went out while its name scrolled; and pop-up lists didn't scroll in the OLED picture [Glass](#27-bribeluge-glass) shows for a 7-segment Deluge. *Changed:* while it isn't busy, the Deluge makes its audio in slightly bigger pieces, which takes less work. *Why:* busy songs run out of CPU, and the FM-1 is a small box with a decent chip and a USB port. *Learned:* the trip there and back takes about 11 ms, so the Deluge has to read the song ahead and send each note early.
 - **v1.81: 303 V2.** A second voice for the [303](#303-v2), beside the first, with the same knobs, pads, menus and Shikaka Piranha. Accents build when they come close together and spill into the notes after, the bass is thinner and the squeal comes forward with Resonance, the square changes shape with the pitch, and accents stay short whatever Decay is. It sits just before the 303 in SHIFT + SYNTH and SYNTH MODE, comes with 11 presets, and has its own stamp on [Glass](#33-engine-panels). The 303 and songs saved with it are unchanged. *Fixed:* SHIFT + SYNTH on a MIDI, CV or empty kit track opened one type past your default synth type, so a default of 303 opened BROOG. *Why:* our 303's accents were the same every time, and on a 303 they pile up. *Learned:* the accent circuit's capacitor takes longer than a note to empty, and that's the climb. It moves slowly enough to work out once every four samples, so V2 costs 0.15 to 0.6% of my Deluge more than the 303.
 - **v1.80: Performance.** The Bribe synths and drum engines cost a lot less CPU, and busy songs hold more voices. On my Deluge, against the community firmware's 1.3.0 on the same song, sampled kits use about 22% less CPU, stock synths 10 to 15% less, and a mix of two kits and a synth holds 41 voices where it held 32. BRUNO106, BRASH101, BROPHET, BROOG and CHIP now hold more voices than the stock synth in a fast 64th-note arp. When a chord asks for more than the Deluge can start at once, the extra notes wait a moment instead of being cut. *New:* **SETTINGS > RENDER HEADROOM** (**HEAD**), from the community firmware, counts how close the audio comes to dropping out. *Fixed:* [mono sequencer](#4-mono-sequencer) and 303 lines wider than the grid came back blank after a reload, and undo after a transpose could leave wrong notes; clicks when the low-pass filter comes in mid-note, when START OFFSET jumps and when SATURATE is turned off; and Autofill's pitched hits starting late. *Changed:* the Cyc engines, BRIBERSAW's stereo filter and a few BRUNO106 presets (Resonance Funk, FX Rise 2, Pulsating Thump, Wacky LFO Resonance) sound slightly different. Your songs load as they were. **Still heavy:** DX7 holds about half the voices of the other synths, and BRINGS fewer again. BROOG, BROPHET, BRUNO106 and BRASH101 with a basic patch are now close to a stock synth, or under it, and every drum kit costs less than recordings of its own sounds. Thanks to vhs for the mixed-song reports, to ilovesteak for pushing me to test against the nightly, and to m-m-adams, whose community firmware work on voice starting, filters and oscillators is a big part of this. *Why:* the engines used too much CPU to fit in a full song. *Learned:* timing changes on a computer didn't predict the Deluge (one was 42% faster on a Mac and 6% faster on the Deluge), so every figure here was measured on my own unit. How I tested, and all the numbers, are on the [performance page](https://www.thisisbribery.com/bribeluge/performance/).
 - **v1.79: Stability.** No new features. Bribeluge is now built on the community firmware's 1.3.1 release, with its memory fixes and the crash fixes that came after it. *Fixed:* pressing buttons or pads while the Deluge starts up could freeze it on a black screen; a song with a setting this firmware doesn't know froze it, and now it skips the setting and loads; about 90 places that could read or write past their own memory; crashes in the automation overview, on parameter locks held on a longer row, on pasting automation in the arranger, and on learning pitch bend to a kit; arp notes that could be left hanging; one audio clip handing over to another; and CV and gate notes waiting behind the screen on OLED Deluges. [AUTOSLICE](#46-autoslice)'s SLICES now works on OLED: v1.76.1 said it did, and it didn't. *Changed:* the gold knobs stop at the centre on the way across and jump less far on a fast spin. On a MIDI clip, TRANSPOSE is now under SELECT > ACTIONS, not at the end of the channels. Slicing a recording with a loop asks **LOOP ONLY** or **WHOLE FILE**. Saving a kit that has unused sounds in it can empty the undo history, as those old steps pointed at sounds that were gone. Songs saved here still open on v1.78. *Why:* testers asked me to slow down and make it solid, and the community had fixed a lot that Bribeluge didn't have yet. *Learned:* I now run every build on an emulated OLED Deluge as well as my own 7-segment one. It showed in a morning that my v1.76.1 fix had never worked. The arp and audio clip bugs never showed up in my tests on v1.78 either, so if you still get either one, please tell me. 3.7 KB more fast on-chip memory. The fixes are by Mark Adams, Sean Ditny, Lars Johansson, Rob MacDonald, Katherine Whitlock and the community, listed in [Design and credit](#design-and-credit).
@@ -2920,6 +2985,7 @@ The additions described here were designed by [thisisbribery](https://github.com
 - **CHIP** is original code for this build, from the chips' published behaviour. COMBO's four combined waveforms are the 8580 tables that [reSID](https://github.com/libsidplayfp/resid) by Dag Lem sampled from a real chip (GPL-2.0-or-later), and the CHIP filter follows reSID's notes on the SID filter without taking its code. No chip ROM is used. The presets and Glass panel were made for this build.
 - **BRIBERSAW** is original code for this build: band limited saws (differentiated parabolic waves), after the supersaw of Roland's JP-8000, the Hypersaw of the Access Virus and the Ripsaw and Chainsaw of Acid Rain Technology. No code or data from any of them is used.
 - **BR-OTT** is an original design for this build, after the classic over-the-top three band smash that squeezes down and lifts up at once: written fresh, and tuned by ear on a Deluge.
+- **The FM-1 satellite** on the Deluge's side was made for this build. BribeFM1, the firmware on the FM-1, is built on [FMini-1](https://github.com/ruppert/fmini-1) by Guilherme Ruppert, itself a fork of [Felucca](https://github.com/hugelton/Felucca) by Leo Kuroshita (GPL-3.0), and runs this firmware's synths on it. Its source and full credits are at [thisisbribery/bribefm1](https://github.com/thisisbribery/bribefm1).
 - **BRIBELUGE GLASS** is an original design for this build: a web page on Web MIDI, and SysEx messages the firmware sends next to the community firmware's display mirror.
 - **The drum synth's** layout, controls and Deluge integration were designed for this build. Its kick / tom, snare and cymbal / hat voices are a modified version of the drum voices in the open source LXR-02 firmware by Erica Synths (GPL-3.0). DXIA and DIIA were written from scratch, from the manuals and published descriptions of Noise Engineering's BIA and IIA modules, first for the Elektron Model:Cycles and then ported to the Deluge. The Cyc engines are original code, modelled on how the Model:Cycles and Syntakt machines respond, measured knob by knob; no Elektron code or data is used.
 - **TRIBE** is original code for this build. Both ends of every voice were fitted, by rendering and measuring, to free recordings of a real TR-808 (Michael Fischer, 1994) and TR-909 (Rob Roy, 1995); the recordings were only measured and nothing of them is included. It was checked against open source models of both machines (9W9, Drum9, iO-808, Niner), with no code from them, and its extras follow the published descriptions of Hexinverter's Mutant BD9, Mutant Bassdrum and Mutant Snare.
@@ -2930,7 +2996,7 @@ The additions described here were designed by [thisisbribery](https://github.com
 
 ## Not affiliated or endorsed
 
-This is an independent, unofficial project. It is not affiliated with, endorsed by or supported by **Making Sound Machines**, **Synthstrom Audible**, **Erica Synths**, **Hrtl**, **EntropiaLabs**, **Elektron**, **Roland**, **SquareWave Studio**, **Teenage Engineering**, **Sonic Charge**, **Mutable Instruments**, **Native Instruments**, **Noise Engineering**, **Cmajor Software**, **Sequential**, **Karl LaRocca (Ultramaster KR-106)**, **Idle Foundry**, **Moog Music**, **dsp.coffee**, **Michigan Synth Works**, **Hexinverter**, **BVKER**, **Akai Professional**, the **reSID** authors or the makers of the SID, NES, POKEY or AY-3-8910 chips (MOS Technology, Commodore, Nintendo, Atari and General Instrument). Stolperbeats is a product of Making Sound Machines, the Deluge is a product of Synthstrom Audible, the LXR-02 is a product of Erica Synths, the Model:Cycles and Syntakt are products of Elektron, the TB-303, Juno-106, TR-808 and TR-909 are products of Roland, the Mutant drum modules are products of Hexinverter, the OP-1 and PO-32 are products of Teenage Engineering, Rings is a product of Mutable Instruments, Pro-53 is a product of Native Instruments, the Prophet-5 is a product of Sequential, the Minimoog is a product of Moog Music, the Kali is a product of dsp.coffee, and the Sealegs is a product of Michigan Synth Works. All trademarks belong to their owners. No rights to the Erica Synths, LXR or LXR-02 trademarks are granted.
+This is an independent, unofficial project. It is not affiliated with, endorsed by or supported by **Making Sound Machines**, **Synthstrom Audible**, **Erica Synths**, **Hrtl**, **EntropiaLabs**, **Elektron**, **Roland**, **SquareWave Studio**, **Teenage Engineering**, **M-VAVE**, **Sonic Charge**, **Mutable Instruments**, **Native Instruments**, **Noise Engineering**, **Cmajor Software**, **Sequential**, **Karl LaRocca (Ultramaster KR-106)**, **Idle Foundry**, **Moog Music**, **dsp.coffee**, **Michigan Synth Works**, **Hexinverter**, **BVKER**, **Akai Professional**, the **reSID** authors or the makers of the SID, NES, POKEY or AY-3-8910 chips (MOS Technology, Commodore, Nintendo, Atari and General Instrument). Stolperbeats is a product of Making Sound Machines, the Deluge is a product of Synthstrom Audible, the LXR-02 is a product of Erica Synths, the Model:Cycles and Syntakt are products of Elektron, the TB-303, Juno-106, TR-808 and TR-909 are products of Roland, the Mutant drum modules are products of Hexinverter, the OP-1 and PO-32 are products of Teenage Engineering, Rings is a product of Mutable Instruments, Pro-53 is a product of Native Instruments, the Prophet-5 is a product of Sequential, the Minimoog is a product of Moog Music, the Kali is a product of dsp.coffee, and the Sealegs is a product of Michigan Synth Works. All trademarks belong to their owners. No rights to the Erica Synths, LXR or LXR-02 trademarks are granted.
 
 Use it at your own risk, and please don't contact Making Sound Machines, Synthstrom Audible, Erica Synths, Elektron, Roland, SquareWave Studio, Teenage Engineering, Mutable Instruments, Native Instruments, Noise Engineering, Cmajor Software, Sequential, Karl LaRocca, Idle Foundry, Moog Music or BVKER for help with this build.
 
