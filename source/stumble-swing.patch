@@ -73997,7 +73997,7 @@ index 10a7a48c3..b9a9b31ac 100644
  
 diff --git a/src/deluge/hid/bribes_version.h b/src/deluge/hid/bribes_version.h
 new file mode 100644
-index 000000000..41b9041fa
+index 000000000..fc5b96e49
 --- /dev/null
 +++ b/src/deluge/hid/bribes_version.h
 @@ -0,0 +1,12 @@
@@ -74012,7 +74012,7 @@ index 000000000..41b9041fa
 +
 +/// The Bribeluge version, as Glass is told it (FEATURES, 0x5D) to say when a newer one is out. CHANGE IT IN EVERY
 +/// RELEASE: left behind, Glass calls the newest firmware out of date. The release checklist has it.
-+constexpr uint8_t kBribesVersion[3] = {1, 81, 3};
++constexpr uint8_t kBribesVersion[3] = {1, 81, 4};
 diff --git a/src/deluge/hid/buttons.cpp b/src/deluge/hid/buttons.cpp
 index 21f193b96..3284a0f1a 100644
 --- a/src/deluge/hid/buttons.cpp
@@ -86914,7 +86914,7 @@ index babfd8541..2ca90453f 100644
  			if (noteRow->drum) {
  				noteRow->drum->auditioned = false;
 diff --git a/src/deluge/model/clip/instrument_clip.h b/src/deluge/model/clip/instrument_clip.h
-index b6e15e334..1637893eb 100644
+index b6e15e334..13d980151 100644
 --- a/src/deluge/model/clip/instrument_clip.h
 +++ b/src/deluge/model/clip/instrument_clip.h
 @@ -47,6 +47,12 @@ enum class VerticalNudgeType { ROW, OCTAVE };
@@ -86939,7 +86939,7 @@ index b6e15e334..1637893eb 100644
  	bool renderAsSingleRow(ModelStackWithTimelineCounter* modelStack, TimelineView* editorScreen, int32_t xScroll,
  	                       uint32_t xZoom, RGB* image, uint8_t occupancyMask[], bool addUndefinedArea,
  	                       int32_t noteRowIndexStart = 0, int32_t noteRowIndexEnd = 2147483647, int32_t xStart = 0,
-@@ -122,6 +130,82 @@ public:
+@@ -122,6 +130,84 @@ public:
  	bool wrapEditing;
  	uint32_t wrapEditLevel{};
  
@@ -86997,6 +86997,8 @@ index b6e15e334..1637893eb 100644
 +	static int32_t getMonoLift(int32_t octave, bool slide) {
 +		return kDefaultLiftValue + octave + (slide ? kMonoSlideLift : 0);
 +	}
++	/// Whether a lift is one the mono sequencer writes, rather than a recorded release velocity
++	static bool isMonoLift(int32_t lift) { return lift == getMonoLift(getMonoOctave(lift), isMonoSlide(lift)); }
 +	static constexpr int32_t kMonoSlideLift = 32;
 +	/// A mono note at this velocity or more is accented: the 303 accents it (Open303::noteOn), the pads show it
 +	static constexpr int32_t kMonoAccentVelocity = 100;
@@ -87022,7 +87024,7 @@ index b6e15e334..1637893eb 100644
  	// These *only* store a valid preset number for the instrument-types that the Clip is not currently on
  	int8_t backedUpInstrumentSlot[4]{};
  	int8_t backedUpInstrumentSubSlot[4]{};
-@@ -247,7 +331,6 @@ private:
+@@ -247,7 +333,6 @@ private:
  
  	void deleteEmptyNoteRowsAtEitherEnd(bool onlyIfNoDrum, ModelStackWithTimelineCounter* modelStack,
  	                                    bool mustKeepLastOne = true, bool keepOnesWithMIDIInput = true);
@@ -91617,7 +91619,7 @@ index 9392ae2b2..8f8c629e4 100644
  
  		ModelStackWithParamId* modelStackWithParamId =
 diff --git a/src/deluge/model/note/note_row.cpp b/src/deluge/model/note/note_row.cpp
-index 50e9422b6..4923b1e9a 100644
+index 50e9422b6..d97cf57d1 100644
 --- a/src/deluge/model/note/note_row.cpp
 +++ b/src/deluge/model/note/note_row.cpp
 @@ -24,6 +24,7 @@
@@ -91665,6 +91667,24 @@ index 50e9422b6..4923b1e9a 100644
  
  				*firstNote = *lastNote = note;
  
+@@ -720,7 +734,7 @@ int32_t NoteRow::getDefaultFill(ModelStackWithNoteRow* modelStack) {
+ // If you supply an Action, it'll add an individual ConsequenceNoteExistenceChange. Or, you can supply NULL and do
+ // something else yourself. Returns distanceToNextNote, or 0 on fail.
+ int32_t NoteRow::attemptNoteAdd(int32_t pos, int32_t length, int32_t velocity, int32_t probability, Iterance iterance,
+-                                int32_t fill, ModelStackWithNoteRow* modelStack, Action* action) {
++                                int32_t fill, ModelStackWithNoteRow* modelStack, Action* action, int32_t lift) {
+ 
+ 	int32_t loopLength = modelStack->getLoopLength();
+ 
+@@ -774,7 +788,7 @@ int32_t NoteRow::attemptNoteAdd(int32_t pos, int32_t length, int32_t velocity, i
+ 	newNote->pos = pos;
+ 	newNote->setLength(length);
+ 	newNote->setVelocity(velocity);
+-	newNote->setLift(kDefaultLiftValue);
++	newNote->setLift(lift);
+ 	newNote->setProbability(probability);
+ 	newNote->setIterance(iterance);
+ 	newNote->setFill(fill);
 @@ -1079,20 +1093,19 @@ modifyNote:
  			                                                     modelStack->noteRowId, &notes, false);
  		}
@@ -91880,7 +91900,33 @@ index 50e9422b6..4923b1e9a 100644
  	y = std::max(y, (int16_t)*minY);
  	*minY = y + 1;
  
-@@ -4129,7 +4196,8 @@ Error NoteRow::appendNoteRow(ModelStackWithNoteRow* thisModelStack, ModelStackWi
+@@ -4036,6 +4103,7 @@ bool NoteRow::doesProbabilityExist(int32_t apartFromPos, int32_t probability, in
+ bool NoteRow::paste(ModelStackWithNoteRow* modelStack, CopiedNoteRow* copiedNoteRow, float scaleFactor,
+                     int32_t screenEndPos, Action* action) {
+ 
++	auto* clip = static_cast<InstrumentClip*>(modelStack->getTimelineCounter());
+ 	int32_t minPos = 0;
+ 	int32_t effectiveLength = modelStack->getLoopLength();
+ 	int32_t maxPos = std::min(screenEndPos, effectiveLength);
+@@ -4066,9 +4134,16 @@ bool NoteRow::paste(ModelStackWithNoteRow* modelStack, CopiedNoteRow* copiedNote
+ 		newLength = std::max(newLength, (int32_t)1);
+ 		newLength = std::min(newLength, maxPos - newPos);
+ 
++		// The lift holds a mono step's octave and slide. A release velocity recorded in another clip isn't one of
++		// those, so on a mono clip it mustn't be read as an octave or slide.
++		int32_t lift = noteSource->lift;
++		if (clip->isMono() && !InstrumentClip::isMonoLift(lift)) {
++			lift = kDefaultLiftValue;
++		}
++
+ 		// Prevents pasting of overlapping notes, which leads to sequentialTest Error "E319"
+ 		attemptNoteAdd(newPos, newLength, noteSource->velocity, noteSource->probability, noteSource->iterance,
+-		               noteSource->fill, modelStack, nullptr);
++		               noteSource->fill, modelStack, nullptr, lift);
+ 
+ 		minPos = newPos + newLength;
+ 	}
+@@ -4129,7 +4204,8 @@ Error NoteRow::appendNoteRow(ModelStackWithNoteRow* thisModelStack, ModelStackWi
  	}
  
  	// Deal with single droning note case - but don't do this for samples in CUT or STRETCH mode
@@ -91891,7 +91937,7 @@ index 50e9422b6..4923b1e9a 100644
  		ParamManagerForTimeline* paramManagerNow = nullptr;
  
 diff --git a/src/deluge/model/note/note_row.h b/src/deluge/model/note/note_row.h
-index ca04ec3f5..0156903a8 100644
+index ca04ec3f5..eb701ff74 100644
 --- a/src/deluge/model/note/note_row.h
 +++ b/src/deluge/model/note/note_row.h
 @@ -38,6 +38,8 @@
@@ -91949,6 +91995,16 @@ index ca04ec3f5..0156903a8 100644
  	// These are deprecated, and only used during loading for compatibility with old song files
  	LearnedMIDI muteMIDICommand;
  	LearnedMIDI midiInput;
+@@ -170,7 +179,8 @@ public:
+ 	Iterance getDefaultIterance();
+ 	int32_t getDefaultFill(ModelStackWithNoteRow* modelStack);
+ 	int32_t attemptNoteAdd(int32_t pos, int32_t length, int32_t velocity, int32_t probability, Iterance iterance,
+-	                       int32_t fill, ModelStackWithNoteRow* modelStack, Action* action);
++	                       int32_t fill, ModelStackWithNoteRow* modelStack, Action* action,
++	                       int32_t lift = kDefaultLiftValue);
+ 	int32_t attemptNoteAddReversed(ModelStackWithNoteRow* modelStack, int32_t pos, int32_t velocity,
+ 	                               bool allowingNoteTails);
+ 	Error addCorrespondingNotes(int32_t pos, int32_t length, uint8_t velocity, ModelStackWithNoteRow* modelStack,
 diff --git a/src/deluge/model/output.cpp b/src/deluge/model/output.cpp
 index 6db9d8696..63a1b094d 100644
 --- a/src/deluge/model/output.cpp
@@ -113750,10 +113806,10 @@ index ee946b0b2..d958a25b6 100644
  
 diff --git a/website/src/content/docs/features/drum_synth.mdx b/website/src/content/docs/features/drum_synth.mdx
 new file mode 100644
-index 000000000..f23f85ba5
+index 000000000..d73be99e8
 --- /dev/null
 +++ b/website/src/content/docs/features/drum_synth.mdx
-@@ -0,0 +1,684 @@
+@@ -0,0 +1,686 @@
 +---
 +title: Drum Synth
 +---
@@ -114033,6 +114089,8 @@ index 000000000..f23f85ba5
 +From v1.69 a new step on a mono clip always comes in plain (velocity 99 at most), and touching an accented step no longer makes accents the default for new steps.
 +
 +**Swapping synths under a line (v1.69).** A mono clip with notes keeps the mono sequencer when you swap its synth to another mono one: a 303, a synth set to MONO or LEGATO, or a MIDI or CV track. Its octaves, slides and accents carry over, so a 303 line can be heard on BRASH101, BROOG or any mono preset. A poly preset (POLY, AUTO or CHOKE) parks the line: the clip leaves the mono sequencer, and the next mono synth brings it back exactly. Changing SYNTH MODE away from the 303 keeps the line mono. Turning Mono Seq on or off in the clip menu ends a park.
++
++**Copying a line (v1.81).** Copy and paste (LEARN + the horizontal encoder, SHIFT + LEARN to paste) and the Deluge's own pattern files keep each step's octave and slide. Before v1.81 paste dropped both. Pasted from a normal clip, a release velocity recorded from a MIDI keyboard isn't taken for an octave or slide.
 +
 +**Shikaka Piranha (new in v1.51).** Nine more controls for the 303, after the classic TB-303 mods, in **303 SETTINGS > SHIKAKA PIRANHA** (7SEG **SHIK**), on the OSC2 column's pads and on the Companion's 303 panel. Every one starts at the stock 303, so songs saved before v1.51 sound the same.
 +
