@@ -1,3 +1,429 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 2a9f4b7f4..2d8faba58 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -266,6 +266,9 @@ set(MAP_FILE $<CONFIG>/deluge${EXECUTABLE_VERSION_SUFFIX}.map)
+ # set(OBJDUMP_FILE $<CONFIG>/deluge${EXECUTABLE_VERSION_SUFFIX}.objdump)
+ set(NMDUMP_FILE $<CONFIG>/deluge${EXECUTABLE_VERSION_SUFFIX}.nmdump)
+ 
++# Relink when the linker script changes; it decides which code lives in SDRAM.
++set_property(TARGET deluge APPEND PROPERTY LINK_DEPENDS ${PROJECT_SOURCE_DIR}/linker_script_rz_a1l.ld)
++
+ # add link options to generate memory map
+ target_link_options(deluge PUBLIC
+ 
+@@ -293,6 +296,10 @@ target_link_options(deluge PUBLIC
+     $<$<CONFIG:RELEASE,RELWITHDEBINFO>:-fuse-linker-plugin>
+         # this makes the optimization better at the cost of linking being REALLY slow
+         $<$<CONFIG:RELEASE>:-flto-partition=none>
++    # LTO code generation uses link-time flags. Keep one section per function so the
++    # linker script can place cold code by name.
++    -ffunction-sections
++    -fdata-sections
+ 
+     # Coloring
+     $<$<CXX_COMPILER_ID:GNU>:-fdiagnostics-color=always>
+@@ -305,6 +312,7 @@ target_link_options(deluge PUBLIC
+ add_custom_command(TARGET deluge
+     POST_BUILD
+         COMMAND ${CMAKE_OBJCOPY} -O binary -S $<TARGET_FILE:deluge> ${BIN_FILE}
++        COMMAND ${Python_EXECUTABLE} ${PROJECT_SOURCE_DIR}/scripts/pack_image.py $<TARGET_FILE:deluge> ${BIN_FILE}
+         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+         COMMENT "Objcopying deluge to firmware ${BIN_FILE}"
+         BYPRODUCTS ${BIN_FILE})
+diff --git a/linker_script_rz_a1l.ld b/linker_script_rz_a1l.ld
+index c8de68d5c..d169ffb1b 100644
+--- a/linker_script_rz_a1l.ld
++++ b/linker_script_rz_a1l.ld
+@@ -135,13 +135,179 @@ SECTIONS
+ 		.	= ALIGN(0x4);
+ 		abt_stack_end = .;
+ 	} >RAM012L
++
++	/* Everything placed in SDRAM. These output sections come before the internal
++	 * .bss, .text, .rodata and .data so that their name patterns win: the linker
++	 * gives an input section to the first rule that matches it, in script order.
++	 * The SDRAM layout is unchanged (text, rodata, data, exceptions, bss), so the
++	 * external heap still starts at __sdram_bss_end. resetprg relocates the loaded
++	 * sections and synchronizes caches before constructors; nothing that runs before
++	 * that may be placed here.
++	 */
++	.sdram_text : AT(__sdram_text_load)
++	{
++		. = ALIGN(4);
++		PROVIDE(__sdram_text_start = .);
++		*(.sdram_text .sdram_text*)
++		/* GUI code: everything owned by deluge::gui (classes, free functions, lambdas, local statics,
++		 * anonymous namespaces), selected by its mangled owner N6deluge3gui / NK6deluge3gui, plus
++		 * deluge::l10n and velocity_edit (still global namespaces).
++		 * New GUI code is covered automatically. Header code that GUI files instantiate, such as the
++		 * reverb models, keeps its own name and stays internal. Static destructors never run.
++		 */
++		*(.text.*ZN6deluge3gui* .text.*ZNK6deluge3gui* .text.*ZN6deluge4l10n* .text.*ZNK6deluge4l10n*)
++		*(.text.*ZN13velocity_edit*)
++		/* Non-virtual thunks for GUI classes with several bases: _ZThn<offset>_N6deluge3gui... */
++		*(.text.*_ZThn?_N6deluge3gui* .text.*_ZThn??_N6deluge3gui* .text.*_ZThn???_N6deluge3gui*)
++		*(.text.*_ZThn?_NK6deluge3gui* .text.*_ZThn??_NK6deluge3gui* .text.*_ZThn???_NK6deluge3gui*)
++		*(.text.exit*)
++
++		/* Cold code, selected by mangled name because LTO hides object paths.
++		 * Everything here runs only on load/save, at boot or at UI rate, never
++		 * in render or an ISR. LTO keeps one section per function (link flags).
++		 */
++		/* Song/preset/settings serialization: anything named *FromFile or *ToFile
++		 * or taking a (De)Serializer. */
++		*(.text.*FromFile* .text.*ToFile* .text.*Serializer* .text.*Deserializer*)
++		*(.text._ZN14StorageManager* .text._ZN12FlashStorage* .text._ZN22RuntimeFeatureSettings*)
++		*(.text._ZN7smSysex*)
++		*(.text.*fileStringTo* .text.*NameForFile*)
++		/* Static constructors run after relocation (see resetprg). Other boot and setup
++		 * functions (deluge_main, Song/Sound constructors, WaveTable::setup, ...) are
++		 * marked PLACE_SDRAM_TEXT in the source and land in .sdram_text above. */
++		*(.text.startup .text.startup.*)
++		/* UI event handlers and names: button/encoder actions, drum names. */
++		*(.text.*uttonAction* .text.*ncoderAction* .text.*getDrumName*)
++		/* Display drawing and LED animation (deluge::hid::display, PadLEDs,
++		 * indicator_leds). Encoder and button handlers stay internal. */
++		*(.text._ZN6deluge3hid7display* .text._ZNK6deluge3hid7display*)
++		*(.text._ZN7PadLEDs* .text._ZN14indicator_leds*)
++		/* FatFS paths used when opening, browsing or creating files. The read,
++		 * write, seek and FAT-chain functions used while streaming stay internal. */
++		*(.text.mount_volume* .text.check_fs* .text.get_ldnumber* .text.follow_path* .text.create_name*)
++		*(.text.dir_* .text.get_fileinfo* .text.get_eit_entry* .text.ff_wtoupper* .text.ff_uni2oem*)
++		*(.text.f_open .text.f_opendir* .text.f_readdir* .text.f_closedir* .text.f_stat* .text.f_mkdir*)
++		*(.text.f_unlink* .text.f_rename* .text.f_utime*)
++		/* USB open, enumeration, hub, attach/detach and suspend. Transfers, the
++		 * USB task and the interrupt handlers stay internal. */
++		*(.text.R_USB_Open* .text.R_USB_HmidiClassCheck* .text.usb_module_start* .text.usb_hhub_*)
++		*(.text.usb_hstd_enum_* .text.usb_hstd_chk_device_class* .text.usb_hstd_get_config_desc*)
++		*(.text.usb_hstd_get_string_desc* .text.usb_hmidi_get_string_desc* .text.usb_hstd_driver_registration*)
++		*(.text.usb_hstd_attach* .text.usb_hstd_chk_attach* .text.usb_hstd_detach_process* .text.usb_pstd_detach_process*)
++		*(.text.usb_hstd_suspend* .text.usb_hstd_susp_cont* .text.usb_hstd_resu_cont* .text.usb_hstd_mgr_suspend*)
++		*(.text.usb_hstd_mgr_resume* .text.usb_peri_devdefault* .text.usb_peri_configured* .text.hmidi_configured*)
++		*(.text.hmidi_detach*)
++		/* C++ exception unwinding (only runs on a throw), strerror and strstr. */
++		*(.text._Unwind_* .text.___Unwind_* .text.__gnu_unwind_* .text.__gnu_Unwind_* .text.unwind_phase2*)
++		*(.text.__gxx_personality_v0 .text.__cxa_* .text._strerror_r .text.__xpg_strerror_r)
++		*(.text.strstr .text.two_way_*)
++
++		/* Bribes: this tree doesn't have upstream's deluge::gui namespace move, so the GUI classes
++		 * still in the global namespace are picked by class name: views, browsers, load/save/rename
++		 * screens, the sound editor, slicer, marker editor, QWERTY and waveform drawing.
++		 * UITimerManager (runs every main-loop pass) and AudioRecorder (drives recording) stay internal.
++		 * Checked against the audio path from the ELF (cpu-pass/c-core/tools/sdram_text_check.py). */
++		*(.text._ZN18InstrumentClipView* .text._ZNK18InstrumentClipView* .text._ZN11SessionView* .text._ZNK11SessionView*)
++		*(.text._ZN12ArrangerView* .text._ZNK12ArrangerView* .text._ZN14AutomationView* .text._ZNK14AutomationView*)
++		*(.text._ZN13AudioClipView* .text._ZNK13AudioClipView* .text._ZN15PerformanceView* .text._ZNK15PerformanceView*)
++		*(.text._ZN8ClipView* .text._ZNK8ClipView* .text._ZN12TimelineView* .text._ZNK12TimelineView* .text._ZN26ClipNavigationTimelineView* .text._ZNK26ClipNavigationTimelineView*)
++		*(.text._ZN4View* .text._ZNK4View* .text._ZN2UI* .text._ZNK2UI* .text._ZN6RootUI* .text._ZNK6RootUI*)
++		*(.text._ZN11SoundEditor* .text._ZNK11SoundEditor* .text._ZN7Browser* .text._ZNK7Browser* .text._ZN13SampleBrowser* .text._ZNK13SampleBrowser* .text._ZN11SlotBrowser* .text._ZNK11SlotBrowser*)
++		*(.text._ZN6LoadUI* .text._ZNK6LoadUI* .text._ZN10LoadSongUI* .text._ZNK10LoadSongUI* .text._ZN22LoadInstrumentPresetUI* .text._ZNK22LoadInstrumentPresetUI*)
++		*(.text._ZN13LoadPatternUI* .text._ZNK13LoadPatternUI* .text._ZN26LoadMidiDeviceDefinitionUI* .text._ZNK26LoadMidiDeviceDefinitionUI*)
++		*(.text._ZN6SaveUI* .text._ZNK6SaveUI* .text._ZN10SaveSongUI* .text._ZNK10SaveSongUI* .text._ZN22SaveInstrumentPresetUI* .text._ZNK22SaveInstrumentPresetUI*)
++		*(.text._ZN12SaveKitRowUI* .text._ZNK12SaveKitRowUI* .text._ZN13SavePatternUI* .text._ZNK13SavePatternUI* .text._ZN26SaveMidiDeviceDefinitionUI* .text._ZNK26SaveMidiDeviceDefinitionUI*)
++		*(.text._ZN8RenameUI* .text._ZNK8RenameUI* .text._ZN12RenameClipUI* .text._ZNK12RenameClipUI* .text._ZN12RenameDrumUI* .text._ZNK12RenameDrumUI*)
++		*(.text._ZN14RenameMidiCCUI* .text._ZNK14RenameMidiCCUI* .text._ZN14RenameOutputUI* .text._ZNK14RenameOutputUI* .text._ZN8QwertyUI* .text._ZNK8QwertyUI*)
++		*(.text._ZN6Slicer* .text._ZNK6Slicer* .text._ZN18SampleMarkerEditor* .text._ZNK18SampleMarkerEditor*)
++		*(.text._ZN16WaveformRenderer* .text._ZNK16WaveformRenderer* .text._ZN22WaveformBasicNavigator* .text._ZNK22WaveformBasicNavigator*)
++		/* Bribes: setup that upstream marks PLACE_SDRAM_TEXT in the source (#5387), by name here. */
++		*(.text.deluge_main .text._Z14setupBlankSongv .text._Z16setupStartupSongv .text._Z16dx_init_lut_datav)
++		*(.text._ZN9EngineMkIC* .text._ZNK17FavouritesManager18getFilenameForSave* .text._ZN4SongC*)
++		*(.text._ZN4Song12setupDefault* .text._ZN5SoundC* .text._ZN10StemExport22startStemExportProcess*)
++		*(.text._ZN16AudioFileManager4initEv* .text._ZN9WaveTable5setup*)
++		/* Bribes: kit and synth preset setup, new-track defaults. */
++		*(.text._ZN6deluge10preset_kit* .text._ZN6deluge19default_instruments* .text._ZN5Sound16setupAsDrumSynth*)
++		/* Bribes: Glass companion (HIDSysex, from the MIDI receive path and UI timers), its larger
++		 * anonymous-namespace helpers by exact name (no other file has these names). */
++		*(.text._ZN8HIDSysex*)
++		*(.text._ZN12_GLOBAL__N_110applyPanelEP29ModelStackWithThreeMainThingsP5SoundP23ParamManagerForTimelinell* .text._ZN12_GLOBAL__N_110buildPanelEPh*)
++		*(.text._ZN12_GLOBAL__N_110buildSoundEPh* .text._ZN12_GLOBAL__N_110buildStateEPh*)
++		*(.text._ZN12_GLOBAL__N_110sendFramedER9MIDICablePKhbS3_l* .text._ZN12_GLOBAL__N_110soundShowsEP5SoundRKNS_12SoundControlE*)
++		*(.text._ZN12_GLOBAL__N_110updateWaveERKNS_8WaveViewE* .text._ZN12_GLOBAL__N_111clipPatternEP4Clip*)
++		*(.text._ZN12_GLOBAL__N_111readControlEP5SoundP23ParamManagerForTimelineRKNS_16DrumPanelControlE* .text._ZN12_GLOBAL__N_112applyControlEP29ModelStackWithThreeMainThingsP5SoundP23ParamManagerForTimelineRKNS_16DrumPanelControlEl*)
++		*(.text._ZN12_GLOBAL__N_112updatePickerEv* .text._ZN12_GLOBAL__N_113addVoiceHeadsERNS_8WaveViewEP5Soundl*)
++		*(.text._ZN12_GLOBAL__N_113drumPanelKindEP5Sound* .text._ZN12_GLOBAL__N_113knobAvailableENS_8KnobRuleEP5Sound*)
++		*(.text._ZN12_GLOBAL__N_113panelRowSetupEP29ModelStackWithThreeMainThingsP5SoundP23ParamManagerForTimelineRKN6deluge3dsp10drum_synth8RowSetupE* .text._ZN12_GLOBAL__N_113resolveStringESt17basic_string_viewIcSt11char_traitsIcEEb*)
++		*(.text._ZN12_GLOBAL__N_113updateBrowserEv* .text._ZN12_GLOBAL__N_114runPendingGoldEv*)
++		*(.text._ZN12_GLOBAL__N_114sendWaveExtrasEb* .text._ZN12_GLOBAL__N_114waveTableCheckEP5Soundlb*)
++		*(.text._ZN12_GLOBAL__N_115currentWaveViewEv* .text._ZN12_GLOBAL__N_116drumPanelControlEP5Soundhl*)
++		*(.text._ZN12_GLOBAL__N_117panelControlParamEP5SoundhlRl* .text._ZN12_GLOBAL__N_121runPendingOpenSettingEv*)
++		*(.text._ZN12_GLOBAL__N_18setCableEP29ModelStackWithThreeMainThings11PatchSourcell* .text._ZN12_GLOBAL__N_19buildGoldEPh*)
++		*(.text._ZN12_GLOBAL__N_19buildTextEPh*)
++		. = ALIGN(4);
++		PROVIDE(__sdram_text_end = .);
++	} > SDRAM
++
++    .sdram_rodata : AT(__sdram_rodata_load)
++    {
++        . = ALIGN(0x4);
++        PROVIDE(__sdram_rodata_start = .);
++        INPUT_SECTION_FLAGS(SHF_STRINGS) *(.rodata*) /* there's a bunch of different patterns for string constant sections */
++        /* GUI constants, selected by owner like .sdram_text (see .sdram_data for the rest of GUI data). */
++        *(.rodata.*ZN6deluge3gui* .rodata.*ZNK6deluge3gui* .rodata.*_ZT?N6deluge3gui*)
++        *(.rodata.*ZN6deluge4l10n* .rodata.*_ZT?N6deluge4l10n* .rodata.font_*)
++        *(.sdram_rodata)
++        *(.sdram_rodata*)
++        . = ALIGN(0x4);
++        PROVIDE(__sdram_rodata_end = .);
++    } > SDRAM
++
++	.sdram_data : AT(__sdram_data_load)
++	{
++        . = ALIGN(4);
++        PROVIDE(__sdram_data_start = .);
++        *(.sdram_data .sdram_data*)
++		/* GUI data, selected like .sdram_text: objects, statics, vtables and typeinfo (_ZT?N...) of
++		 * deluge::gui and deluge::l10n, and the fonts. No PLACE_SDRAM_* markers needed.
++		 */
++		*(.data.*ZN6deluge3gui* .data.*ZNK6deluge3gui* .data.*_ZT?N6deluge3gui*)
++		*(.data.*ZN6deluge4l10n* .data.*_ZT?N6deluge4l10n*)
++		*(.data*.font_*)
++        . = ALIGN(4);
++		KEEP(*(.sdram_data))
++        PROVIDE(__sdram_data_end = .);
++	} > SDRAM
++
++    .exceptions : AT(__reloc_sections_load) {
++        PROVIDE(__reloc_sections_start__ = .);
++        *(.ARM.extab)
++        *(.ARM.extab.*)
++        PROVIDE_HIDDEN(__exidx_start = .);
++         *(.ARM.exidx*)
++         *(.gnu.linkonce.armexidx.*)
++        PROVIDE_HIDDEN(__exidx_end = .);
++        PROVIDE(__reloc_sections_end__ = .);
++    } > SDRAM
++
++    .sdram_bss (NOLOAD) :
++    {
++        . = ALIGN(4);
++        PROVIDE(__sdram_bss_start = .);
++        *(.sdram_bss .sdram_bss*)
++		/* GUI storage, selected like .sdram_data. Cleared before constructors. */
++		*(.bss.*ZN6deluge3gui* .bss.*ZNK6deluge3gui* .bss.*ZN6deluge4l10n*)
++        . = ALIGN(4);
++		KEEP(*(.sdram_bss))
++        PROVIDE(__sdram_bss_end = .);
++    } > SDRAM
+ 	
+ 	.bss (NOLOAD) :
+ 	{
+ 		 _bss = .;
+ 		 PROVIDE(__bss_start__ = .);
+ 		 *(.bss)
+-		 *(.bss.**)
++		 *(.bss.*)
+ 		 *(COMMON)
+ 		 . = ALIGN(0x4);
+ 		 PROVIDE(__bss_end__ = .);
+@@ -273,48 +439,18 @@ SECTIONS
+ 		PROVIDE(_nl_heap_end = .);
+ 	} > RAM012L
+ 
+-	/* This worked in isolated testing, for example with init_crc_table but I had problems with bigger stuff, maybe timing? */
+-	.sdram_text : AT(ADDR(.heap))
+-	{
+-        . = ALIGN(4);
+-        PROVIDE(__sdram_text_start = .);
+-        *(.sdram_text .sdram_text*)
+-        . = ALIGN(4);
+-		KEEP(*(.sdram_text))
+-        PROVIDE(__sdram_text_end = .);
+-	} > SDRAM
+-
+-	.sdram_data : AT(ADDR(.heap) + SIZEOF(.sdram_text))
+-	{
+-        . = ALIGN(4);
+-        PROVIDE(__sdram_data_start = .);
+-        *(.sdram_data .sdram_data*)
+-        . = ALIGN(4);
+-		KEEP(*(.sdram_data))
+-        PROVIDE(__sdram_data_end = .);
+-	} > SDRAM
+-
+-    .sdram_rodata :AT(ADDR(.heap) + SIZEOF(.sdram_text) + SIZEOF(.sdram_data))
+-    {
+-        . = ALIGN(0x4);
+-        PROVIDE(__sdram_rodata_start = .);
+-        INPUT_SECTION_FLAGS(SHF_STRINGS) *(.rodata*) /* there's a bunch of different patterns for string constant sections */
+-        *(.sdram_rodata)
+-        *(.sdram_rodata*)
+-        PROVIDE(__sdram_rodata_end = .);
+-        . = ALIGN(0x4);
+-    } > SDRAM
+-
+-    .exceptions : AT(ADDR(.heap) + SIZEOF(.sdram_text) + SIZEOF(.sdram_data) + SIZEOF(.sdram_rodata)) {
+-        PROVIDE(__reloc_sections_start__ = .);
+-        *(.ARM.extab)
+-        *(.ARM.extab.*)
+-        PROVIDE_HIDDEN(__exidx_start = .);
+-         *(.ARM.exidx*)
+-         *(.gnu.linkonce.armexidx.*)
+-        PROVIDE_HIDDEN(__exidx_end = .);
+-        PROVIDE(__reloc_sections_end__ = .);
+-    } > SDRAM
++	/* Resolve the forward load addresses after internal sections are laid out.
++	 * The SDRAM sections precede .heap in the script, so their AT() must use these
++	 * symbols rather than ADDR(.heap) directly.
++	 */
++	__sdram_text_load = ADDR(.heap);
++	__sdram_data_load = ADDR(.heap) + SIZEOF(.sdram_text);
++	/* Keep the boot image packed in text/data/rodata order even though
++	 * rodata is selected earlier and has a different SDRAM placement order.
++	 * resetprg uses each section's load address rather than a shared offset.
++	 */
++	__sdram_rodata_load = ADDR(.heap) + SIZEOF(.sdram_text) + SIZEOF(.sdram_data);
++	__reloc_sections_load = ADDR(.heap) + SIZEOF(.sdram_text) + SIZEOF(.sdram_data) + SIZEOF(.sdram_rodata);
+ 
+ 	/* Reset location counter to RAM012L. Warning: Changing relocation sections before that will require change here */
+ 	. = ADDR(.heap) + SIZEOF(.sdram_text) + SIZEOF(.sdram_data) + SIZEOF(.sdram_rodata) + SIZEOF(.exceptions);
+@@ -327,17 +463,14 @@ SECTIONS
+ 	end = .;
+ 	_end = .;
+ 
++	/* The boot loader copies everything up to here before it starts us, and its own stack ends at 0x202F0000: an image
++	 * that ends past 0x202EDFD1 flashes, then hangs on "DONE". scripts/pack_image.py packs the SDRAM sections in the
++	 * .bin, writes its real end over this one and checks it. Here: only the part that can't be packed. (Past 0x202F8000
++	 * the plain .elf can no longer be started directly, only the packed .bin.) */
++	ASSERT(__heap_start <= 0x202E0000, "On-chip code and data too big")
++
+ 	/* EVERYTHING PLACED AFTER END SECTION WILL NOT BE COPIED TO RAM!!!!! */
+ 	
+-    .sdram_bss (NOLOAD) :
+-    {
+-        . = ALIGN(4);
+-        PROVIDE(__sdram_bss_start = .);
+-        *(.sdram_bss .sdram_bss*)
+-        . = ALIGN(4);
+-		KEEP(*(.sdram_bss))
+-        PROVIDE(__sdram_bss_end = .);
+-    } > SDRAM
+ 
+ 	.program_stack (INTERNAL_RAM_END - PROGRAM_STACK_SIZE) (NOLOAD) :
+ 	{
+@@ -359,21 +492,3 @@ SECTIONS
+   }
+ 
+ }
+-
+-
+-/*
+-	// In order to attempt to move init functions in the SDRAM you need to move sdram_text before the .text sections
+-	// so _Z41__static_initialization_and_destruction_0ii is not yet consumed by the wildcard, that works with the following block
+-	// Problem was that seemingly the functions were copied to SDRAM but not executed as part of the init routine
+-	.sdram_text : AT(__heap_start)
+-	{
+-        . = ALIGN(4);
+-        PROVIDE(__sdram_text_start = .);
+-		*(.text._Z41__static_initialization_and_destruction_0ii)
+-        *(.sdram_text .sdram_text*)
+-        . = ALIGN(4);
+-        PROVIDE(__sdram_text_end = .);
+-	} > SDRAM
+-
+-*/
+-
+diff --git a/scripts/pack_image.py b/scripts/pack_image.py
+new file mode 100755
+index 000000000..a91be8a61
+--- /dev/null
++++ b/scripts/pack_image.py
+@@ -0,0 +1,83 @@
++#!/usr/bin/env python3
++"""Bribeluge: deflate the SDRAM part of the firmware image. pack_image.py deluge.elf deluge.bin
++
++The boot loader copies the .bin into on-chip RAM and has its own stack near the top of it, so an image that ends too
++high never starts. Everything that lives in SDRAM is only passing through on-chip RAM: pack it, and src/image_unpack.c
++unpacks it straight to where it runs. Rewrites the .bin in place; fails the build if the packed image is still too big."""
++
++import struct
++import sys
++import zlib
++from pathlib import Path
++
++LAST_END = 0x202EDFD1  # Highest image end known to start
++END_STEP = 0xFFFF  # As ". = ALIGN(0xFFFF)" in the linker script
++MAGIC = 0x315A5242
++SDRAM = range(0x0C000000, 0x10000000)
++
++elf_path, bin_path = sys.argv[1:3]
++elf, image = Path(elf_path).read_bytes(), Path(bin_path).read_bytes()
++(phoff,) = struct.unpack_from("<I", elf, 0x1C)
++phsize, phnum = struct.unpack_from("<HH", elf, 0x2A)
++segments = []
++for i in range(phnum):
++    kind, offset, vaddr, paddr, filesz = struct.unpack_from(
++        "<5I", elf, phoff + i * phsize
++    )
++    if kind == 1 and filesz and vaddr in SDRAM:
++        segments.append((vaddr, paddr, elf[offset : offset + filesz]))
++base, top = min(s[0] for s in segments), max(s[0] + len(s[2]) for s in segments)
++raw = bytearray(top - base)
++for vaddr, _, data in segments:
++    raw[vaddr - base : vaddr - base + len(data)] = data
++raw = bytes(raw)
++
++Path(bin_path).unlink()  # Never leave a plain one behind if anything below fails
++start, end = struct.unpack_from("<II", image, 0x20)
++load = min(s[1] for s in segments)
++assert image[0x2C:0x40] == b".BootLoad_ValidProgr", "no boot signature in the .bin"
++head = image[: load - start]
++assert (
++    image[load - start : load - start + 64]
++    == segments[[s[1] for s in segments].index(load)][2][:64]
++), "layout changed"
++
++
++def deflate(level, mem, strategy):
++    c = zlib.compressobj(level, zlib.DEFLATED, -15, mem, strategy)
++    return c.compress(raw) + c.flush()
++
++
++packed = min(
++    (
++        deflate(9, m, s)
++        for m in (8, 9)
++        for s in (zlib.Z_DEFAULT_STRATEGY, zlib.Z_FILTERED)
++    ),
++    key=len,
++)
++assert zlib.decompress(packed, -15) == raw
++out = bytearray(
++    head
++    + struct.pack(
++        "<5I",
++        MAGIC,
++        len(raw),
++        len(packed),
++        ~len(packed) & 0xFFFFFFFF,
++        zlib.adler32(raw),
++    )
++    + packed
++)
++out += bytes(-len(out) % 4)
++new_end = -(-(start + len(out)) // END_STEP) * END_STEP
++struct.pack_into("<I", out, 0x24, new_end)
++print(
++    f"Packed image: {len(image):,} -> {len(out):,} bytes, ends at 0x{start + len(out):X} (0x{new_end:X}), "
++    f"{LAST_END - start - len(out):,} bytes free"
++)
++if new_end > LAST_END:
++    sys.exit(
++        f"Image too big: ends at 0x{new_end:X}, the boot loader can't start past 0x{LAST_END:X}"
++    )
++Path(bin_path).write_bytes(out)
+diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
+index 02ee57672..78f733eb5 100644
+--- a/src/CMakeLists.txt
++++ b/src/CMakeLists.txt
+@@ -1,6 +1,6 @@
+ cmake_path(SET SHARED_INCLUDE ${CMAKE_CURRENT_LIST_DIR})
+ 
+-target_sources(deluge PUBLIC main.c resetprg.c c_lib_alternatives.S malloc.c terminate.cpp memmove.c)
++target_sources(deluge PUBLIC main.c resetprg.c image_unpack.c c_lib_alternatives.S malloc.c terminate.cpp memmove.c)
+ 
+ add_subdirectory(OSLikeStuff)
+ add_subdirectory(deluge)
 diff --git a/src/OSLikeStuff/scheduler_api.h b/src/OSLikeStuff/scheduler_api.h
 index b6e7aa06c..f832e4ee2 100644
 --- a/src/OSLikeStuff/scheduler_api.h
@@ -65911,7 +66337,7 @@ index 000000000..86538d82b
 +
 +} // namespace deluge::affect_all
 diff --git a/src/deluge/gui/views/arranger_view.cpp b/src/deluge/gui/views/arranger_view.cpp
-index dbf77026a..162e9147a 100644
+index dbf77026a..a6b7877b9 100644
 --- a/src/deluge/gui/views/arranger_view.cpp
 +++ b/src/deluge/gui/views/arranger_view.cpp
 @@ -29,6 +29,7 @@
@@ -65922,7 +66348,15 @@ index dbf77026a..162e9147a 100644
  #include "gui/views/audio_clip_view.h"
  #include "gui/views/automation_view.h"
  #include "gui/views/instrument_clip_view.h"
-@@ -55,6 +56,7 @@
+@@ -39,6 +40,7 @@
+ #include "hid/display/display.h"
+ #include "hid/display/oled.h"
+ #include "hid/encoders.h"
++#include "hid/glass_buttons.h"
+ #include "hid/led/indicator_leds.h"
+ #include "hid/led/pad_leds.h"
+ #include "hid/matrix/matrix_driver.h"
+@@ -55,6 +57,7 @@
  #include "model/consequence/consequence_clip_existence.h"
  #include "model/consequence/consequence_clip_instance_change.h"
  #include "model/drum/drum.h"
@@ -65930,7 +66364,7 @@ index dbf77026a..162e9147a 100644
  #include "model/instrument/instrument.h"
  #include "model/instrument/kit.h"
  #include "model/instrument/melodic_instrument.h"
-@@ -234,9 +236,15 @@ ActionResult ArrangerView::buttonAction(deluge::hid::Button b, bool on, bool inC
+@@ -234,9 +237,15 @@ ActionResult ArrangerView::buttonAction(deluge::hid::Button b, bool on, bool inC
  			if (inCardRoutine) {
  				return ActionResult::REMIND_ME_OUTSIDE_CARD_ROUTINE;
  			}
@@ -65949,7 +66383,19 @@ index dbf77026a..162e9147a 100644
  		}
  	}
  
-@@ -819,39 +827,45 @@ void ArrangerView::endAudition(Output* output, bool evenIfPlaying) {
+@@ -418,7 +427,10 @@ doActualSimpleChange:
+ 	}
+ 
+ 	else if (b == KEYBOARD) {
+-		if (on && currentUIMode == UI_MODE_NONE) {
++		if (on && currentUIMode == UI_MODE_NONE && deluge::glass_buttons::mixerGesture()) {
++			// LEVEL/PAN held: Glass's mixer
++		}
++		else if (on && currentUIMode == UI_MODE_NONE) {
+ 			performanceView.timeKeyboardShortcutPress = AudioEngine::audioSampleTimer;
+ 			changeRootUI(&performanceView);
+ 		}
+@@ -819,39 +831,45 @@ void ArrangerView::endAudition(Output* output, bool evenIfPlaying) {
  
  // Loads from file, etc - doesn't truly "create"
  Instrument* ArrangerView::createNewInstrument(OutputType newOutputType, bool* instrumentAlreadyInSong) {
@@ -66022,7 +66468,7 @@ index dbf77026a..162e9147a 100644
  	}
  
  	char modelStackMemory[MODEL_STACK_MAX_SIZE];
-@@ -1247,6 +1261,20 @@ void ArrangerView::interactWithClipInstance(Output* output, int32_t yDisplay, Cl
+@@ -1247,6 +1265,20 @@ void ArrangerView::interactWithClipInstance(Output* output, int32_t yDisplay, Cl
  	view.setActiveModControllableTimelineCounter(clip);
  }
  
@@ -66043,7 +66489,7 @@ index dbf77026a..162e9147a 100644
  void ArrangerView::rememberInteractionWithClipInstance(int32_t yDisplay, ClipInstance* clipInstance) {
  	lastInteractedOutputIndex = yDisplay + currentSong->arrangementYScroll;
  	lastInteractedPos = clipInstance->pos;
-@@ -1401,6 +1429,9 @@ void ArrangerView::createNewClipInstance(Output* output, int32_t x, int32_t y, i
+@@ -1401,6 +1433,9 @@ void ArrangerView::createNewClipInstance(Output* output, int32_t x, int32_t y, i
  				// To the right is allowed
  				else {
  					clipInstance = createClipInstance(output, y, squareStart);
@@ -66053,7 +66499,7 @@ index dbf77026a..162e9147a 100644
  				}
  			}
  		}
-@@ -1426,6 +1457,10 @@ void ArrangerView::createNewClipInstance(Output* output, int32_t x, int32_t y, i
+@@ -1426,6 +1461,10 @@ void ArrangerView::createNewClipInstance(Output* output, int32_t x, int32_t y, i
  		clipInstance = createClipInstance(output, y, squareStart);
  	}
  
@@ -66064,7 +66510,92 @@ index dbf77026a..162e9147a 100644
  	recordEditPadPress(output, clipInstance, x, y, xScroll);
  }
  
-@@ -2139,14 +2174,20 @@ itsInvalid:
+@@ -1799,6 +1838,84 @@ void ArrangerView::renderDisplay() {
+ 	}
+ }
+ 
++/// Glass: enter that clip instance's clip, as a short press on it would. The pads open out from the instance's start
++/// on its track's row (the bottom row if the track is scrolled off). An instance with no clip yet is left alone.
++void ArrangerView::openClipInstance(Output* output, ClipInstance* clipInstance) {
++	if (clipInstance == nullptr || clipInstance->clip == nullptr) {
++		return;
++	}
++	int32_t y = 0;
++	for (int32_t row = 0; row < kDisplayHeight; row++) {
++		if (outputsOnScreen[row] == output) {
++			y = row;
++			break;
++		}
++	}
++	yPressedEffective = y;
++	yPressedActual = y;
++	xPressed = std::clamp<int32_t>(getSquareFromPos(clipInstance->pos), 0, kDisplayWidth - 1);
++	rememberInteractionWithClipInstance(y, clipInstance);
++	transitionToClipView(clipInstance);
++}
++
++void ArrangerView::toggleMute(Output* output) {
++	if (output->soloingInArrangementMode) {
++		toggleSolo(output); // As the pad: a soloing track's mute ends the solo
++		return;
++	}
++	const bool anySoloing = currentSong->getAnyOutputsSoloingInArrangement();
++	if (output->mutedInArrangementMode) {
++		output->mutedInArrangementMode = false;
++		if (arrangement.hasPlaybackActive() && !anySoloing) {
++			outputActivated(output);
++		}
++	}
++	else {
++		if (!anySoloing) {
++			outputDeactivated(output);
++		}
++		output->mutedInArrangementMode = true;
++	}
++	uiNeedsRendering(this, 0, 0xFFFFFFFF);
++	mustRedrawTickSquares = true;
++}
++
++void ArrangerView::toggleSolo(Output* output) {
++	const bool playing = arrangement.hasPlaybackActive();
++	if (!output->soloingInArrangementMode) {
++		const bool anySoloing = currentSong->getAnyOutputsSoloingInArrangement();
++		if (playing && (anySoloing || output->mutedInArrangementMode)) {
++			outputActivated(output);
++		}
++		if (!anySoloing) {
++			for (Output* other = currentSong->firstOutput; other != nullptr; other = other->next) {
++				if (other != output && !other->mutedInArrangementMode) {
++					outputDeactivated(other);
++				}
++			}
++		}
++		currentSong->anyOutputsSoloingInArrangement = true;
++		output->soloingInArrangementMode = true;
++	}
++	else {
++		output->soloingInArrangementMode = false;
++		currentSong->reassessWhetherAnyOutputsSoloingInArrangement();
++		const bool anySoloing = currentSong->getAnyOutputsSoloingInArrangement();
++		if (anySoloing || output->mutedInArrangementMode) {
++			outputDeactivated(output);
++		}
++		if (playing && !anySoloing) {
++			for (Output* other = currentSong->firstOutput; other != nullptr; other = other->next) {
++				if (other != output && !other->mutedInArrangementMode) {
++					outputActivated(other);
++				}
++			}
++		}
++	}
++	uiNeedsRendering(this, 0, 0xFFFFFFFF);
++	mustRedrawTickSquares = true;
++}
++
+ /// enter clip view
+ void ArrangerView::transitionToClipView(ClipInstance* clipInstance) {
+ 
+@@ -2139,14 +2256,20 @@ itsInvalid:
  
  	// Or if it has...
  	else {
@@ -66088,7 +66619,7 @@ index dbf77026a..162e9147a 100644
  		clipInstance = newOutputToDragInto->clipInstances.getElement(pressedClipInstanceIndex);
  		clipInstance->clip = clip;
  		clipInstance->length = length;
-@@ -3220,8 +3261,8 @@ void ArrangerView::graphicsRoutine() {
+@@ -3220,8 +3343,8 @@ void ArrangerView::graphicsRoutine() {
  				if (arrangement.hasPlaybackActive() && currentUIMode != UI_MODE_EXPLODE_ANIMATION
  				    && currentUIMode != UI_MODE_IMPLODE_ANIMATION) {
  
@@ -66100,7 +66631,7 @@ index dbf77026a..162e9147a 100644
  					}
  				}
 diff --git a/src/deluge/gui/views/arranger_view.h b/src/deluge/gui/views/arranger_view.h
-index adc9948bb..0f7ec7655 100644
+index adc9948bb..32d4e56b7 100644
 --- a/src/deluge/gui/views/arranger_view.h
 +++ b/src/deluge/gui/views/arranger_view.h
 @@ -36,6 +36,8 @@ class ModelStackWithNoteRow;
@@ -66112,6 +66643,19 @@ index adc9948bb..0f7ec7655 100644
  	ArrangerView();
  	bool opened() override;
  	void focusRegained() override;
+@@ -126,6 +128,12 @@ public:
+ 
+ 	Clip* getClipForSelection();
+ 
++	/// Glass: enter that clip instance's clip, as a short press on it would
++	void openClipInstance(Output* output, ClipInstance* clipInstance);
++	/// What a track's mute pad does, with and without soloing (Glass's mixer)
++	void toggleMute(Output* output);
++	void toggleSolo(Output* output);
++
+ 	void requestRendering(UI* ui, uint32_t whichMainRows = 0xFFFFFFFF, uint32_t whichSideRows = 0xFFFFFFFF);
+ 
+ private:
 diff --git a/src/deluge/gui/views/automation/editor_layout/mod_controllable.cpp b/src/deluge/gui/views/automation/editor_layout/mod_controllable.cpp
 index a7d2402c4..c04991b4f 100644
 --- a/src/deluge/gui/views/automation/editor_layout/mod_controllable.cpp
@@ -68940,10 +69484,10 @@ index 000000000..4bbd4cbd8
 +} // namespace deluge::gui::kit_pattern
 diff --git a/src/deluge/gui/views/link_clips.cpp b/src/deluge/gui/views/link_clips.cpp
 new file mode 100644
-index 000000000..2a640ce4b
+index 000000000..784dbc253
 --- /dev/null
 +++ b/src/deluge/gui/views/link_clips.cpp
-@@ -0,0 +1,681 @@
+@@ -0,0 +1,689 @@
 +/*
 + * Copyright © 2026 Synthstrom Audible Limited
 + *
@@ -68995,8 +69539,9 @@ index 000000000..2a640ce4b
 +
 +namespace {
 +
-+int32_t suspendCount = 0; ///< Undo / redo is restoring params: nothing it does is a user edit to mirror
-+bool mirroring = false;   ///< Inside a mirror or copy: the notifies it sends to the other clips are not new edits
++int32_t suspendCount = 0;    ///< Undo / redo is restoring params: nothing it does is a user edit to mirror
++int32_t wholeTrackCount = 0; ///< A mixer move: a track's own settings go to its other clips, linked or not
++bool mirroring = false;      ///< Inside a mirror or copy: the notifies it sends to the other clips are not new edits
 +
 +bool affectEntireDown = false; ///< AFFECT ENTIRE is held, and holdClip / holdAffectEntire describe the press
 +Clip* holdClip = nullptr;      ///< The clip it went down in
@@ -69296,7 +69841,7 @@ index 000000000..2a640ce4b
 +	int32_t loopLength; ///< The row's own length if it has one, else the clip's
 +};
 +
-+bool findLinkedSource(ModelStackWithAutoParam const* modelStack, Source& source) {
++bool findLinkedSource(ModelStackWithAutoParam const* modelStack, Source& source, bool wholeTrack = false) {
 +	if (suspendCount != 0 || mirroring || !modelStack->timelineCounterIsSet()) {
 +		return false;
 +	}
@@ -69344,7 +69889,7 @@ index 000000000..2a640ce4b
 +		return false; // Some other ParamManager (a backup): leave it
 +	}
 +	// A kit row links on its own switch; everything else on the track's
-+	if (drum != nullptr ? !rowLinked(drum, output) : !output->linkClips) {
++	if (drum != nullptr ? !rowLinked(drum, output) : !(output->linkClips || wholeTrack)) {
 +		return false;
 +	}
 +	source = Source{clip, output, drum, summaryIndex, kind, loopLength};
@@ -69418,11 +69963,18 @@ index 000000000..2a640ce4b
 +	suspendCount--;
 +}
 +
++WholeTrack::WholeTrack() {
++	wholeTrackCount++;
++}
++WholeTrack::~WholeTrack() {
++	wholeTrackCount--;
++}
++
 +void paramChanged(ModelStackWithAutoParam const* modelStack, int32_t oldValue, int32_t newValue, bool skip) {
 +	// Recorded automation, and a knob over this clip's own automation, stay out of this path: automationChanged()
 +	// handles recorded automation
 +	Source source;
-+	if (skip || newValue == oldValue || !findLinkedSource(modelStack, source)) {
++	if (skip || newValue == oldValue || !findLinkedSource(modelStack, source, wholeTrackCount != 0)) {
 +		return;
 +	}
 +
@@ -69627,10 +70179,10 @@ index 000000000..2a640ce4b
 +} // namespace deluge::link_clips
 diff --git a/src/deluge/gui/views/link_clips.h b/src/deluge/gui/views/link_clips.h
 new file mode 100644
-index 000000000..fc5528c13
+index 000000000..8886a726a
 --- /dev/null
 +++ b/src/deluge/gui/views/link_clips.h
-@@ -0,0 +1,91 @@
+@@ -0,0 +1,100 @@
 +/*
 + * Copyright © 2026 Synthstrom Audible Limited
 + *
@@ -69696,6 +70248,15 @@ index 000000000..fc5528c13
 +	~Suspend();
 +	Suspend(Suspend const&) = delete;
 +	Suspend& operator=(Suspend const&) = delete;
++};
++
++/// While one exists (Glass's mixer moving a track's level, pan, filter or sends), a move of a clip's own settings goes
++/// to the track's other clips even if it isn't linked. Values only: automation still follows the LINK switch
++struct WholeTrack {
++	WholeTrack();
++	~WholeTrack();
++	WholeTrack(WholeTrack const&) = delete;
++	WholeTrack& operator=(WholeTrack const&) = delete;
 +};
 +
 +/// AFFECT ENTIRE went down or up (Buttons, before the UI sees it)
@@ -72048,10 +72609,10 @@ index 000000000..803a77343
 +
 +} // namespace deluge::scenes
 diff --git a/src/deluge/gui/views/session_view.cpp b/src/deluge/gui/views/session_view.cpp
-index 2f4b4d209..74e71626b 100644
+index 2f4b4d209..8d29cd3d3 100644
 --- a/src/deluge/gui/views/session_view.cpp
 +++ b/src/deluge/gui/views/session_view.cpp
-@@ -35,11 +35,13 @@
+@@ -35,17 +35,20 @@
  #include "gui/ui/sound_editor.h"
  #include "gui/ui/ui.h"
  #include "gui/ui_timer_manager.h"
@@ -72065,7 +72626,14 @@ index 2f4b4d209..74e71626b 100644
  #include "gui/views/view.h"
  #include "gui/waveform/waveform_renderer.h"
  #include "hid/button.h"
-@@ -59,6 +61,7 @@
+ #include "hid/buttons.h"
+ #include "hid/display/display.h"
+ #include "hid/display/oled.h"
++#include "hid/glass_buttons.h"
+ #include "hid/led/indicator_leds.h"
+ #include "hid/led/pad_leds.h"
+ #include "hid/matrix/matrix_driver.h"
+@@ -59,6 +62,7 @@
  #include "model/clip/clip_instance.h"
  #include "model/clip/instrument_clip.h"
  #include "model/clip/instrument_clip_minder.h"
@@ -72073,7 +72641,7 @@ index 2f4b4d209..74e71626b 100644
  #include "model/instrument/instrument.h"
  #include "model/instrument/melodic_instrument.h"
  #include "model/note/note_row.h"
-@@ -223,6 +226,17 @@ ActionResult SessionView::buttonAction(deluge::hid::Button b, bool on, bool inCa
+@@ -223,6 +227,17 @@ ActionResult SessionView::buttonAction(deluge::hid::Button b, bool on, bool inCa
  		return clipCreationButtonPressed(b, on, inCardRoutine);
  	}
  
@@ -72091,7 +72659,7 @@ index 2f4b4d209..74e71626b 100644
  	// Clip-view button
  	if (b == CLIP_VIEW) {
  		bool isGridView = currentSong->sessionLayout == SessionLayoutType::SessionLayoutTypeGrid;
-@@ -400,9 +414,31 @@ moveAfterClipInstance:
+@@ -400,9 +415,31 @@ moveAfterClipInstance:
  
  	// Affect-entire button
  	else if (b == AFFECT_ENTIRE) {
@@ -72126,7 +72694,19 @@ index 2f4b4d209..74e71626b 100644
  		}
  	}
  
-@@ -706,6 +742,31 @@ ActionResult SessionView::padAction(int32_t xDisplay, int32_t yDisplay, int32_t
+@@ -664,7 +701,10 @@ doActualSimpleChange:
+ 		goto changeOutputType;
+ 	}
+ 	else if (b == KEYBOARD) {
+-		if (on && (currentUIMode == UI_MODE_NONE)) {
++		if (on && currentUIMode == UI_MODE_NONE && deluge::glass_buttons::mixerGesture()) {
++			// LEVEL/PAN held: Glass's mixer
++		}
++		else if (on && (currentUIMode == UI_MODE_NONE)) {
+ 			performanceView.timeKeyboardShortcutPress = AudioEngine::audioSampleTimer;
+ 			changeRootUI(&performanceView);
+ 		}
+@@ -706,6 +746,31 @@ ActionResult SessionView::padAction(int32_t xDisplay, int32_t yDisplay, int32_t
  		return ActionResult::DEALT_WITH;
  	}
  
@@ -72158,7 +72738,7 @@ index 2f4b4d209..74e71626b 100644
  	if (currentSong->sessionLayout == SessionLayoutType::SessionLayoutTypeGrid) {
  		return gridHandlePads(xDisplay, yDisplay, on);
  	}
-@@ -1521,6 +1582,40 @@ ActionResult SessionView::verticalScrollOneSquare(int32_t direction) {
+@@ -1521,6 +1586,40 @@ ActionResult SessionView::verticalScrollOneSquare(int32_t direction) {
  	return ActionResult::DEALT_WITH;
  }
  
@@ -72199,7 +72779,7 @@ index 2f4b4d209..74e71626b 100644
  bool SessionView::renderSidebar(uint32_t whichRows, RGB image[][kDisplayWidth + kSideBarWidth],
                                  uint8_t occupancyMask[][kDisplayWidth + kSideBarWidth]) {
  	if (!image) {
-@@ -1556,12 +1651,66 @@ void SessionView::drawStatusSquare(uint8_t yDisplay, RGB thisImage[]) {
+@@ -1556,12 +1655,66 @@ void SessionView::drawStatusSquare(uint8_t yDisplay, RGB thisImage[]) {
  	}
  	else {
  		thisColour = view.getClipMuteSquareColour(clip, thisColour);
@@ -72266,7 +72846,7 @@ index 2f4b4d209..74e71626b 100644
  	Clip* clip = getClipOnScreen(yDisplay);
  
  	// If no Clip, black
-@@ -1581,6 +1730,9 @@ void SessionView::drawSectionSquare(uint8_t yDisplay, RGB thisImage[]) {
+@@ -1581,6 +1734,9 @@ void SessionView::drawSectionSquare(uint8_t yDisplay, RGB thisImage[]) {
  			    && view.learnedThing == &currentSong->sections[clip->section].launchMIDICommand) {
  				thisColour = thisColour.dim();
  			}
@@ -72276,7 +72856,7 @@ index 2f4b4d209..74e71626b 100644
  		}
  	}
  }
-@@ -1588,34 +1740,41 @@ void SessionView::drawSectionSquare(uint8_t yDisplay, RGB thisImage[]) {
+@@ -1588,34 +1744,41 @@ void SessionView::drawSectionSquare(uint8_t yDisplay, RGB thisImage[]) {
  // Will now look in subfolders too if need be.
  Error setPresetOrNextUnlaunchedOne(InstrumentClip* clip, OutputType outputType, bool* instrumentAlreadyInSong,
                                     bool copyDrumsFromClip = true) {
@@ -72340,7 +72920,71 @@ index 2f4b4d209..74e71626b 100644
  	}
  
  	if (display->haveOLED()) {
-@@ -2219,6 +2378,9 @@ void SessionView::graphicsRoutine() {
+@@ -1694,6 +1857,63 @@ Clip* SessionView::createNewClip(OutputType outputType, int32_t yDisplay) {
+ 	return clip;
+ }
+ 
++/// Glass's SYNTH, KIT, MIDI, CV and AUDIO buttons in song view: a new track of that type, opened. In rows it goes above
++/// the last clip, in the grid in the current clip's section.
++PLACE_SDRAM_TEXT bool SessionView::createTrackAndOpen(OutputType type) {
++	if (playbackHandler.recording == RecordingMode::ARRANGEMENT) {
++		display->displayPopup(deluge::l10n::get(deluge::l10n::String::STRING_FOR_RECORDING_TO_ARRANGEMENT));
++		return false;
++	}
++	const int32_t numClips = currentSong->sessionClips.getNumElements();
++	Clip* clip;
++	if (currentSong->sessionLayout == SessionLayoutType::SessionLayoutTypeGrid) {
++		Clip* current = getCurrentClip();
++		const uint8_t section = (current != nullptr && current->section < kMaxNumSections) ? current->section : 0;
++		clip = createNewClip(type, -1);
++		if (clip == nullptr) {
++			return false; // Has shown why
++		}
++		clip = gridInsertNewTrackClip(clip, section);
++	}
++	else {
++		// Scroll so that the row above the last clip is on the pads, and stays there for the way back
++		currentSong->songViewYScroll =
++		    std::clamp<int32_t>(currentSong->songViewYScroll, numClips - (kDisplayHeight - 1), numClips);
++		clip = createNewClip(type, numClips - currentSong->songViewYScroll);
++	}
++	if (clip == nullptr) {
++		return false;
++	}
++	lastTypeCreated = type;
++	currentSong->setCurrentClip(clip);
++	currentSong->lastClipInstanceEnteredStartPos = -1;
++	transitionToViewForClip(clip);
++	return true;
++}
++
++/// The end of gridCreateClip() for a new track's first clip. Returns nullptr (and deletes it) if there was no memory.
++PLACE_SDRAM_TEXT Clip* SessionView::gridInsertNewTrackClip(Clip* newClip, uint8_t section) {
++	newClip->section = section;
++	if (newClip->type == ClipType::INSTRUMENT) {
++		static_cast<InstrumentClip*>(newClip)->onKeyboardScreen = false;
++	}
++	if (currentSong->sessionClips.insertClipAtIndex(newClip, 0) != Error::NONE) {
++		newClip->~Clip();
++		delugeDealloc(newClip);
++		display->displayError(Error::INSUFFICIENT_RAM);
++		return nullptr;
++	}
++	char modelStackMemory[MODEL_STACK_MAX_SIZE];
++	ModelStackWithTimelineCounter* modelStack =
++	    setupModelStackWithSong(modelStackMemory, currentSong)->addTimelineCounter(newClip);
++	resyncNewClip(newClip, modelStack);
++	if (newClip->output->getActiveClip() == nullptr) {
++		newClip->output->setActiveClip(modelStack);
++	}
++	gridSelectClipForPulsing(*newClip);
++	return newClip;
++}
++
+ Clip* SessionView::createNewAudioClip(int32_t yDisplay) {
+ 	actionLogger.deleteAllLogs();
+ 
+@@ -2219,6 +2439,9 @@ void SessionView::graphicsRoutine() {
  	if (view.potentiallyRenderVUMeter(PadLEDs::image)) {
  		PadLEDs::sendOutSidebarColours();
  	}
@@ -72350,7 +72994,7 @@ index 2f4b4d209..74e71626b 100644
  
  	if (display->haveOLED()) {
  		displayPotentialTempoChange(this);
-@@ -3289,7 +3451,12 @@ bool SessionView::gridRenderSidebar(uint32_t whichRows, RGB image[][kDisplayWidt
+@@ -3289,7 +3512,12 @@ bool SessionView::gridRenderSidebar(uint32_t whichRows, RGB image[][kDisplayWidt
  	// Section column
  	uint32_t sectionColumnIndex = kDisplayWidth;
  	for (int32_t y = (kGridHeight - 1); y >= 0; --y) {
@@ -72364,7 +73008,7 @@ index 2f4b4d209..74e71626b 100644
  			view.renderMacros(sectionColumnIndex, y, selectedMacro, image, occupancyMask);
  		}
  		else {
-@@ -3553,6 +3720,9 @@ Clip* SessionView::gridCreateClipInTrack(Output* targetOutput) {
+@@ -3553,6 +3781,9 @@ Clip* SessionView::gridCreateClipInTrack(Output* targetOutput) {
  
  	// New method is cloning full clip and emptying it
  	Clip* newClip = gridCloneClip(sourceClip);
@@ -72374,7 +73018,7 @@ index 2f4b4d209..74e71626b 100644
  
  	char modelStackMemory[MODEL_STACK_MAX_SIZE];
  	ModelStackWithTimelineCounter* modelStack =
-@@ -3722,9 +3892,9 @@ void SessionView::copyClipName(Clip* source, Clip* target, Output* targetOutput)
+@@ -3722,9 +3953,9 @@ void SessionView::copyClipName(Clip* source, Clip* target, Output* targetOutput)
  	if (source->name.isEmpty()) {
  		return;
  	}
@@ -72388,7 +73032,7 @@ index 2f4b4d209..74e71626b 100644
  	// If the name already exists on the target output, we'll append a number. We start from 2,
  	// because "BRIDGE" & "BRIDGE2" make more sense than "BRIDGE" & "BRIDGE1".
 diff --git a/src/deluge/gui/views/session_view.h b/src/deluge/gui/views/session_view.h
-index bec64c015..ca12760e8 100644
+index bec64c015..70bf89013 100644
 --- a/src/deluge/gui/views/session_view.h
 +++ b/src/deluge/gui/views/session_view.h
 @@ -41,6 +41,10 @@ extern float getTransitionProgress();
@@ -72410,6 +73054,22 @@ index bec64c015..ca12760e8 100644
  	bool calculateZoomPinSquares(uint32_t oldScroll, uint32_t newScroll, uint32_t newZoom, uint32_t oldZoom) override;
  	uint32_t getMaxLength() override;
  	bool setupScroll(uint32_t oldScroll) override;
+@@ -133,6 +138,7 @@ public:
+ 	UIModControllableContext getUIModControllableContext() override { return UIModControllableContext::SONG; }
+ 
+ 	Clip* createNewClip(OutputType outputType, int32_t yDisplay);
++	bool createTrackAndOpen(OutputType type);
+ 	bool createClip{false};
+ 	OutputType lastTypeCreated{OutputType::NONE};
+ 
+@@ -184,6 +190,7 @@ private:
+ 	void rowNeedsRenderingDependingOnSubMode(int32_t yDisplay);
+ 	void setCentralLEDStates();
+ 
++	Clip* gridInsertNewTrackClip(Clip* newClip, uint8_t section);
+ 	Clip* createNewAudioClip(int32_t yDisplay);
+ 	Clip* createNewInstrumentClip(OutputType outputType, int32_t yDisplay);
+ 
 diff --git a/src/deluge/gui/views/timeline_view.cpp b/src/deluge/gui/views/timeline_view.cpp
 index 8b6a5969b..5a75f5bc7 100644
 --- a/src/deluge/gui/views/timeline_view.cpp
@@ -72427,7 +73087,7 @@ index 8b6a5969b..5a75f5bc7 100644
  	}
  	else {
 diff --git a/src/deluge/gui/views/view.cpp b/src/deluge/gui/views/view.cpp
-index 24644d5db..6334febb4 100644
+index 24644d5db..804dfb459 100644
 --- a/src/deluge/gui/views/view.cpp
 +++ b/src/deluge/gui/views/view.cpp
 @@ -29,15 +29,20 @@
@@ -73022,7 +73682,41 @@ index 24644d5db..6334febb4 100644
  			knobPos += kKnobPosOffset;
  		}
  		// is it not just a param? then its a patch cable
-@@ -1564,6 +1973,7 @@ void View::modButtonAction(uint8_t whichButton, bool on) {
+@@ -1522,6 +1931,14 @@ static const uint32_t modButtonUIModes[] = {UI_MODE_AUDITIONING,
+                                             UI_MODE_LOADING_SONG_UNESSENTIAL_SAMPLES_ARMED,
+                                             0};
+ 
++void View::undoVUMeterToggle() {
++	if (vuMeterToggledByPress) {
++		vuMeterToggledByPress = false;
++		displayVUMeter = !displayVUMeter;
++		uiNeedsRendering(getRootUI(), 0);
++	}
++}
++
+ void View::modButtonAction(uint8_t whichButton, bool on) {
+ 	RootUI* rootUI = getRootUI();
+ 
+@@ -1535,6 +1952,10 @@ void View::modButtonAction(uint8_t whichButton, bool on) {
+ 
+ 	clearModEncoderCenterHolds();
+ 
++	if (on) {
++		vuMeterToggledByPress = false;
++	}
++
+ 	if (activeModControllableModelStack.modControllable) {
+ 		if (on) {
+ 			if (isUIModeWithinRange(modButtonUIModes) || (rootUI == &performanceView)) {
+@@ -1547,6 +1968,7 @@ void View::modButtonAction(uint8_t whichButton, bool on) {
+ 						// toggle displaying VU Meter on / off
+ 						if (whichButton == 0) {
+ 							displayVUMeter = !displayVUMeter;
++							vuMeterToggledByPress = true;
+ 						}
+ 					}
+ 					// refresh sidebar if VU meter previously rendered is still showing
+@@ -1564,6 +1986,7 @@ void View::modButtonAction(uint8_t whichButton, bool on) {
  
  				setKnobIndicatorLevels();
  				setModLedStates();
@@ -73030,7 +73724,7 @@ index 24644d5db..6334febb4 100644
  			}
  		}
  		else {
-@@ -1571,6 +1981,118 @@ void View::modButtonAction(uint8_t whichButton, bool on) {
+@@ -1571,6 +1994,118 @@ void View::modButtonAction(uint8_t whichButton, bool on) {
  			    whichButton, false, (ParamManagerForTimeline*)activeModControllableModelStack.paramManager);
  		}
  	}
@@ -73149,7 +73843,7 @@ index 24644d5db..6334febb4 100644
  }
  
  void View::setModLedStates() {
-@@ -1601,6 +2123,8 @@ void View::setModLedStates() {
+@@ -1601,6 +2136,8 @@ void View::setModLedStates() {
  		affectEntire = (uiContextType == UIType::INSTRUMENT_CLIP) ? ((InstrumentClip*)clip)->affectEntire : true;
  	}
  	indicator_leds::setLedState(IndicatorLED::AFFECT_ENTIRE, affectEntire);
@@ -73158,7 +73852,7 @@ index 24644d5db..6334febb4 100644
  
  	bool onAutomationClipView = false;
  
-@@ -2153,8 +2677,8 @@ oledDrawString:
+@@ -2153,8 +2690,8 @@ oledDrawString:
  			}
  
  			if (clip) {
@@ -73169,7 +73863,7 @@ index 24644d5db..6334febb4 100644
  				if (clip->name.isEmpty()) {
  					info.append("Section ");
  					info.appendInt(clip->section + 1);
-@@ -2310,7 +2834,8 @@ bool isRoutedToTranspose(const Output* output) {
+@@ -2310,7 +2847,8 @@ bool isRoutedToTranspose(const Output* output) {
  } // namespace
  
  void View::navigateThroughPresetsForInstrumentClip(int32_t offset, ModelStackWithTimelineCounter* modelStack,
@@ -73179,7 +73873,7 @@ index 24644d5db..6334febb4 100644
  
  	AudioEngine::logAction("navigateThroughPresets");
  
-@@ -2565,8 +3090,8 @@ gotAnInstrument:
+@@ -2565,8 +3103,8 @@ gotAnInstrument:
  	// Or if we're on a Kit or Synth...
  	else {
  
@@ -73190,7 +73884,7 @@ index 24644d5db..6334febb4 100644
  		if (results.error == Error::NO_ERROR_BUT_GET_OUT) {
  getOut:
  			display->removeWorkingAnimation();
-@@ -2668,7 +3193,7 @@ bool View::setClipRoutedToTranspose(ModelStackWithTimelineCounter* modelStack, b
+@@ -2668,7 +3206,7 @@ bool View::setClipRoutedToTranspose(ModelStackWithTimelineCounter* modelStack, b
  	if (clip->output->type != OutputType::MIDI_OUT || isRoutedToTranspose(clip->output) == on) {
  		return false;
  	}
@@ -73200,7 +73894,7 @@ index 24644d5db..6334febb4 100644
  	// In chromatic mode, clip view takes the clip out of scale mode when it regains focus from the menu
  	return isRoutedToTranspose(clip->output) == on;
 diff --git a/src/deluge/gui/views/view.h b/src/deluge/gui/views/view.h
-index bb8300217..84be4ec9c 100644
+index bb8300217..d6d485423 100644
 --- a/src/deluge/gui/views/view.h
 +++ b/src/deluge/gui/views/view.h
 @@ -78,7 +78,12 @@ public:
@@ -73227,7 +73921,16 @@ index bb8300217..84be4ec9c 100644
  	                                             TransposeRouting transposeRouting = TransposeRouting::KEEP);
  	/// Routes a MIDI clip to transpose or back to a MIDI channel, for its Actions menu. Returns whether it changed.
  	bool setClipRoutedToTranspose(ModelStackWithTimelineCounter* modelStack, bool on);
-@@ -161,9 +167,22 @@ public:
+@@ -155,15 +161,31 @@ public:
+ 
+ 	// vu meter rendering
+ 	bool displayVUMeter;
++	bool vuMeterToggledByPress = false; ///< LEVEL/PAN's last press switched the VU meter
++	/// LEVEL/PAN turned out to be held for something else: put the VU meter back
++	void undoVUMeterToggle();
+ 	bool potentiallyRenderVUMeter(RGB image[][kDisplayWidth + kSideBarWidth]);
+ 
+ 	void getParameterNameFromModEncoder(int32_t whichModEncoder, char* parameterName);
  
  	bool isClipContext();
  
@@ -73250,7 +73953,7 @@ index bb8300217..84be4ec9c 100644
  private:
  	void clearModEncoderCenterHolds();
  	void instrumentBeenEdited();
-@@ -183,6 +202,13 @@ private:
+@@ -183,6 +205,13 @@ private:
  	                                    ModelStackWithAutoParam* modelStackWithParam, bool noteTailsAllowedBefore);
  	ModelStackWithAutoParam* getModelStackWithParam(int32_t whichModEncoder, bool& noteTailsAllowedBefore);
  
@@ -73292,6 +73995,24 @@ index 10a7a48c3..b9a9b31ac 100644
  			// If we just looked at the length of one entire cluster...
  			if (investigatingAWholeCluster) {
  
+diff --git a/src/deluge/hid/bribes_version.h b/src/deluge/hid/bribes_version.h
+new file mode 100644
+index 000000000..41b9041fa
+--- /dev/null
++++ b/src/deluge/hid/bribes_version.h
+@@ -0,0 +1,12 @@
++/*
++ * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public
++ * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later
++ * version.
++ */
++
++#pragma once
++#include <cstdint>
++
++/// The Bribeluge version, as Glass is told it (FEATURES, 0x5D) to say when a newer one is out. CHANGE IT IN EVERY
++/// RELEASE: left behind, Glass calls the newest firmware out of date. The release checklist has it.
++constexpr uint8_t kBribesVersion[3] = {1, 81, 3};
 diff --git a/src/deluge/hid/buttons.cpp b/src/deluge/hid/buttons.cpp
 index 21f193b96..3284a0f1a 100644
 --- a/src/deluge/hid/buttons.cpp
@@ -74132,11 +74853,382 @@ index 8ba4446a9..b40f41e82 100644
  	NumericLayerBasicText popup;
  	NumericLayer* topLayer = nullptr;
  	int8_t nextTransitionDirection = 0;
+diff --git a/src/deluge/hid/glass_buttons.cpp b/src/deluge/hid/glass_buttons.cpp
+new file mode 100644
+index 000000000..9c081c414
+--- /dev/null
++++ b/src/deluge/hid/glass_buttons.cpp
+@@ -0,0 +1,307 @@
++/*
++ * Glass's row of Deluge buttons. See glass_buttons.h.
++ *
++ * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public
++ * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later
++ * version.
++ */
++
++#include "hid/glass_buttons.h"
++#include "definitions_cxx.hpp"
++#include "gui/l10n/l10n.h"
++#include "gui/ui/audio_recorder.h"
++#include "gui/ui/keyboard/keyboard_screen.h"
++#include "gui/ui/load/load_instrument_preset_ui.h"
++#include "gui/ui/load/load_song_ui.h"
++#include "gui/ui/sound_editor.h"
++#include "gui/ui/ui.h"
++#include "gui/views/arranger_view.h"
++#include "gui/views/audio_clip_view.h"
++#include "gui/views/automation_view.h"
++#include "gui/views/instrument_clip_view.h"
++#include "gui/views/performance_view.h"
++#include "gui/views/session_view.h"
++#include "gui/views/view.h"
++#include "hid/button.h"
++#include "hid/buttons.h"
++#include "hid/display/display.h"
++#include "hid/hid_sysex.h"
++#include "model/clip/clip.h"
++#include "model/clip/clip_instance.h"
++#include "model/clip/instrument_clip.h"
++#include "model/instrument/instrument.h"
++#include "model/output.h"
++#include "model/song/song.h"
++#include "playback/playback_handler.h"
++
++namespace deluge::glass_buttons {
++namespace {
++
++namespace button = deluge::hid::button;
++
++int32_t goal = -1;  ///< The Id being carried out, or -1
++uint8_t how = 0;    ///< See How
++int32_t settle = 0; ///< Runs to let a new clip's page settle (and Glass hear of it) before opening something on it
++bool closedSomething = false; ///< A menu, browser or picker was closed on the way
++int32_t waits = 0;            ///< Runs spent waiting for the Deluge to finish something (20 ms each)
++int32_t steps = 0;            ///< Buttons pressed on the way
++bool down = false;            ///< `held` is pressed, to be let go on the next run, like a finger
++deluge::hid::Button held = button::BACK;
++
++constexpr int32_t kMaxWaits = 100; ///< 2 s
++constexpr int32_t kMaxSteps = 16;  ///< Browsers go up a folder per BACK
++constexpr int32_t kSettle = 6;
++
++/// Press a button. False if the card is busy: try again.
++PLACE_SDRAM_TEXT bool press(deluge::hid::Button b, bool shift = false) {
++	// Someone holding the real SHIFT (or a sticky one) keeps it
++	const bool addShift = shift && !Buttons::isShiftButtonPressed();
++	if (addShift) {
++		Buttons::buttonAction(button::SHIFT, true, false);
++	}
++	const ActionResult result = Buttons::buttonAction(b, true, false);
++	if (addShift) {
++		Buttons::ignoreCurrentShiftForSticky();
++		Buttons::buttonAction(button::SHIFT, false, false);
++	}
++	if (result == ActionResult::REMIND_ME_OUTSIDE_CARD_ROUTINE) {
++		return false;
++	}
++	held = b;
++	down = true;
++	return true;
++}
++
++/// Press, and that's the job done. If the card is busy it stays the goal.
++PLACE_SDRAM_TEXT void pressLast(deluge::hid::Button b, bool shift = false) {
++	const int32_t was = goal;
++	goal = -1; // First: the press can load from the card, which runs the UI timers
++	if (!press(b, shift)) {
++		goal = was;
++	}
++}
++
++/// The arranger's instance of a clip, opened as a tap on it would. False if the arranger doesn't have it.
++PLACE_SDRAM_TEXT bool openInArranger(Clip const* clip) {
++	for (Output* o = currentSong->firstOutput; o != nullptr; o = o->next) {
++		for (int32_t k = 0; k < o->clipInstances.getNumElements(); k++) {
++			ClipInstance* instance = o->clipInstances.getElement(k);
++			if (instance->clip == clip) {
++				arrangerView.openClipInstance(o, instance);
++				return true;
++			}
++		}
++	}
++	return false;
++}
++
++PLACE_SDRAM_TEXT void goToClip(UI* root) {
++	Clip* clip = getCurrentClip();
++	if (root == &performanceView) {
++		press(button::KEYBOARD); // Back to song view or the arranger, and on from there
++	}
++	else if (root == &sessionView || root == &arrangerView) {
++		if (clip == nullptr || playbackHandler.recording == RecordingMode::ARRANGEMENT) {
++			goal = -1; // Nothing to open, or the Deluge's own CLIP would refuse too
++		}
++		else if (root == &sessionView) {
++			pressLast(button::CLIP_VIEW);
++		}
++		else if (openInArranger(clip)) {
++			goal = -1;
++		}
++		else {
++			press(button::SESSION_VIEW); // A clip only song view has: go through there
++		}
++	}
++	else if (root == &automationView && automationView.onArrangerView) {
++		press(button::CLIP_VIEW); // To the arranger, and on from there
++	}
++	else if (closedSomething) {
++		goal = -1; // The menu is closed and its clip is there, in the view it was in
++	}
++	else if (root == &keyboardScreen) {
++		pressLast(button::KEYBOARD);
++	}
++	else if (root == &automationView) {
++		pressLast(button::CLIP_VIEW);
++	}
++	else {
++		goal = -1; // Already on the clip's steps
++	}
++}
++
++constexpr OutputType kTypes[] = {OutputType::SYNTH, OutputType::KIT, OutputType::MIDI_OUT, OutputType::CV,
++                                 OutputType::AUDIO};
++constexpr deluge::hid::Button kButtons[] = {button::SYNTH, button::KIT, button::MIDI, button::CV};
++
++/// A new track, made in song view, and then its picker or presets if that's what was asked for
++PLACE_SDRAM_TEXT void newTrack(UI* root) {
++	if (root == &sessionView) {
++		const int32_t was = goal;
++		goal = -1; // First: making a track loads from the card, which runs the UI timers
++		if (sessionView.createTrackAndOpen(kTypes[was - SYNTH]) && how != NEW_TRACK && goal < 0) {
++			goal = was;
++			how = how == NEW_TRACK_TYPES ? THIS_TRACK_TYPES : THIS_TRACK_PRESETS;
++			settle = kSettle;
++		}
++	}
++	else if (root == &performanceView) {
++		press(button::KEYBOARD);
++	}
++	else if (root == &automationView && automationView.onArrangerView) {
++		press(button::CLIP_VIEW);
++	}
++	else {
++		press(button::SESSION_VIEW); // From a clip the arranger opened: to the arranger, and on from there
++	}
++}
++
++/// The preset browser for this clip's track, as LOAD + the button, or why not
++PLACE_SDRAM_TEXT void openPresets(InstrumentClip* clip, OutputType type) {
++	Output* output = clip->output;
++	if (output->type != type && (output->type == OutputType::KIT || type == OutputType::KIT)
++	    && (!clip->isEmpty() || !output->isEmpty())) {
++		display->displayPopup(l10n::get(l10n::String::STRING_FOR_CANT_CONVERT_TYPE));
++		return;
++	}
++	loadInstrumentPresetUI.setupLoadInstrument(type, static_cast<Instrument*>(output), clip);
++	openUI(&loadInstrumentPresetUI);
++}
++
++PLACE_SDRAM_TEXT void trackType(UI* root) {
++	if (how >= NEW_TRACK) {
++		newTrack(root);
++		return;
++	}
++	const int32_t which = goal - SYNTH;
++	Clip* clip = getCurrentClip();
++	const bool inClip = clip != nullptr
++	                    && (root == &instrumentClipView || root == &keyboardScreen || root == &audioClipView
++	                        || (root == &automationView && !automationView.onArrangerView));
++	if (!inClip || goal == AUDIO) {
++		goal = -1;
++	}
++	else if (clip->type == ClipType::AUDIO) {
++		goal = -1;
++		display->displayPopup(l10n::get(l10n::String::STRING_FOR_CANT_CONVERT_TYPE));
++	}
++	else if (how == THIS_TRACK_PRESETS && goal <= KIT) {
++		goal = -1;
++		openPresets(static_cast<InstrumentClip*>(clip), kTypes[which]);
++	}
++	else {
++		pressLast(kButtons[which], how == THIS_TRACK_TYPES);
++	}
++}
++} // namespace
++
++PLACE_SDRAM_TEXT void queue(uint8_t id, uint8_t how_) {
++	if (id >= NUM_IDS || how_ >= NUM_HOWS) {
++		return;
++	}
++	goal = id;
++	how = how_;
++	settle = 0;
++	closedSomething = false;
++	waits = 0;
++	steps = 0;
++}
++
++bool pending() {
++	return goal >= 0 || down;
++}
++
++PLACE_SDRAM_TEXT bool run() {
++	if (down) {
++		if (Buttons::buttonAction(held, false, false) == ActionResult::REMIND_ME_OUTSIDE_CARD_ROUTINE) {
++			return true;
++		}
++		down = false;
++		return goal >= 0;
++	}
++	if (goal < 0) {
++		return false;
++	}
++	UI* root = getRootUI();
++	UI* now = getCurrentUI();
++	if (currentSong == nullptr || root == nullptr || now == nullptr || steps >= kMaxSteps) {
++		goal = -1;
++		return false;
++	}
++	if (goal == SELECT) {
++		pressLast(button::SELECT_ENC, how == 1);
++		return pending();
++	}
++	if (goal == UNDO || goal == REDO) {
++		if (now == root) {
++			pressLast(button::BACK, goal == REDO);
++		}
++		else {
++			goal = -1; // BACK would close what's open instead
++		}
++		return pending();
++	}
++	if (goal == BACK) {
++		if (now != root) {
++			pressLast(button::BACK);
++			return pending();
++		}
++		goal = root == &sessionView ? -1 : SONG;
++		if (goal < 0) {
++			return false;
++		}
++	}
++	// Mid animation, a pad held, a song loading: wait for it, a while
++	if (currentUIMode != UI_MODE_NONE || loadSongUI.isLoadingSong()) {
++		if (++waits > kMaxWaits) {
++			goal = -1;
++		}
++		return pending();
++	}
++	if (now == &audioRecorder) {
++		goal = -1; // Any button there ends the recording
++		return false;
++	}
++	if (settle > 0) {
++		settle--;
++		return true;
++	}
++	steps++;
++	if (now != root && now != &soundEditor) {
++		closedSomething = true;
++		press(button::BACK); // A browser, a picker, the waveform...: out of it, a level at a time
++	}
++	else if (goal == SONG) {
++		pressLast(root == &performanceView ? button::KEYBOARD : button::SESSION_VIEW);
++	}
++	else if (now == &soundEditor) {
++		closedSomething = true;
++		soundEditor.exitCompletely();
++	}
++	else if (goal == CLIP) {
++		goToClip(root);
++	}
++	else {
++		trackType(root);
++	}
++	return pending();
++}
++
++PLACE_SDRAM_TEXT bool mixerGesture() {
++	if (!Buttons::isButtonPressed(button::fromXY(modButtonX[0], modButtonY[0])) || !HIDSysex::glassConnected()) {
++		return false;
++	}
++	const bool open = HIDSysex::toggleGlassMixer();
++	if (display->haveOLED()) {
++		display->displayPopup(open ? "Glass mixer" : "Glass song");
++	}
++	else {
++		display->displayPopup(open ? "MIX" : "SONG");
++	}
++	view.undoVUMeterToggle(); // LEVEL/PAN was the start of this, not a tap for the VU meter
++	view.stopModButtonBlink();
++	return true;
++}
++
++} // namespace deluge::glass_buttons
+diff --git a/src/deluge/hid/glass_buttons.h b/src/deluge/hid/glass_buttons.h
+new file mode 100644
+index 000000000..52b1aad87
+--- /dev/null
++++ b/src/deluge/hid/glass_buttons.h
+@@ -0,0 +1,52 @@
++/*
++ * Glass's row of Deluge buttons (host 03 21): SONG, CLIP, the track types, BACK, UNDO, REDO and SHIFT + SELECT.
++ *
++ * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public
++ * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later
++ * version.
++ */
++
++#pragma once
++#include <cstdint>
++
++namespace deluge::glass_buttons {
++
++/// As host 03 21 numbers them
++enum Id : uint8_t {
++	SONG,  ///< The SONG button, from anywhere: open browsers and pickers are backed out of first
++	CLIP,  ///< To the current clip's page, from anywhere. In a menu it closes the menu
++	SYNTH, ///< The track types: see How
++	KIT,
++	MIDI,
++	CV,
++	AUDIO, ///< New tracks only
++	BACK,  ///< Out of a menu, browser or picker a level, else to song view. Never undo
++	UNDO,  ///< Only with nothing open on top, where the Deluge's BACK is undo
++	REDO,
++	SELECT, ///< SELECT itself, with SHIFT if `how` is 1
++	NUM_IDS,
++};
++
++/// What a track type is wanted for. The NEW ones work from anywhere, by way of song view
++enum How : uint8_t {
++	THIS_TRACK,         ///< Make the clip's track that type, as the button
++	THIS_TRACK_TYPES,   ///< SHIFT + the button: synth types or drum machines
++	THIS_TRACK_PRESETS, ///< LOAD + the button: its preset browser
++	NEW_TRACK,
++	NEW_TRACK_TYPES,
++	NEW_TRACK_PRESETS,
++	NUM_HOWS,
++};
++
++/// Press this button next time run() is called
++void queue(uint8_t id, uint8_t how);
++/// Whether run() has something to do
++bool pending();
++/// One step, from the UI timer, outside the card routine. Returns whether it wants to run again.
++bool run();
++
++/// LEVEL/PAN held + KEYBOARD in song view or the arranger: Glass opens its mixer, or closes it. False if LEVEL/PAN
++/// isn't held or no Glass is connected, and KEYBOARD should do what it always does.
++bool mixerGesture();
++
++} // namespace deluge::glass_buttons
 diff --git a/src/deluge/hid/hid_sysex.cpp b/src/deluge/hid/hid_sysex.cpp
-index 51a40bfd2..d07537ef8 100644
+index 51a40bfd2..f6c8362ce 100644
 --- a/src/deluge/hid/hid_sysex.cpp
 +++ b/src/deluge/hid/hid_sysex.cpp
-@@ -1,15 +1,86 @@
+@@ -1,15 +1,95 @@
  #include "hid/hid_sysex.h"
 +#include "drivers/usb/usb_audio.h"
 +#include "dsp/drum_synth/drum_synth.h"
@@ -74168,16 +75260,20 @@ index 51a40bfd2..d07537ef8 100644
 +#include "gui/views/audio_clip_view.h"
 +#include "gui/views/automation_view.h"
 +#include "gui/views/instrument_clip_view.h"
++#include "gui/views/link_clips.h"
 +#include "gui/views/performance_view.h"
++#include "gui/views/session_view.h"
 +#include "gui/views/view.h"
 +#include "gui/waveform/waveform_basic_navigator.h"
 +#include "gui/waveform/waveform_render_data.h"
 +#include "gui/waveform/waveform_renderer.h"
++#include "hid/bribes_version.h"
 +#include "hid/button.h"
 +#include "hid/buttons.h"
  #include "hid/display/oled.h"
  #include "hid/display/seven_segment.h"
 +#include "hid/encoders.h"
++#include "hid/glass_buttons.h"
  #include "io/midi/midi_device.h"
  #include "io/midi/midi_engine.h"
  #include "io/midi/sysex.h"
@@ -74188,19 +75284,24 @@ index 51a40bfd2..d07537ef8 100644
 +#include "model/clip/instrument_clip.h"
 +#include "model/drum/drum.h"
 +#include "model/instrument/kit.h"
++#include "model/instrument/midi_instrument.h"
 +#include "model/note/note_row.h"
 +#include "model/output.h"
 +#include "model/sample/sample.h"
 +#include "model/sample/sample_cache.h"
 +#include "model/sample/sample_holder_for_voice.h"
++#include "model/song/clip_iterators.h"
 +#include "model/song/song.h"
 +#include "model/sync.h"
 +#include "model/voice/voice.h"
 +#include "model/voice/voice_sample.h"
++#include "modulation/midi/midi_param.h"
++#include "modulation/midi/midi_param_collection.h"
 +#include "modulation/patch/patch_cable_set.h"
 +#include "playback/mode/arrangement.h"
 +#include "playback/mode/session.h"
 +#include "playback/playback_handler.h"
++#include "processing/audio_output.h"
  #include "processing/engines/audio_engine.h"
 +#include "processing/engines/cpu_meter.h"
 +#include "processing/sound/bribe_schema.h"
@@ -74223,7 +75324,7 @@ index 51a40bfd2..d07537ef8 100644
  #include <cstring>
  
  MIDICable* midiDisplayCable = nullptr;
-@@ -17,6 +88,6566 @@ int32_t midiDisplayUntil = 0;
+@@ -17,6 +97,7519 @@ int32_t midiDisplayUntil = 0;
  uint8_t* oledDeltaImage = nullptr;
  bool oledDeltaForce = true;
  
@@ -74299,7 +75400,13 @@ index 51a40bfd2..d07537ef8 100644
 +/// SVF-N (then OFF); osc types up to BRIBERSAW, CHIP, then SAMPLE DX7 DRUM_SYNTH INPUT_L INPUT_R INPUT_STEREO.
 +/// Raise it when a list Glass numbers changes order.
 +constexpr uint8_t kFeaturesHeader[7] = {0xF0, 0x00, 0x21, 0x7B, 0x01, 0x02, 0x5D};
-+constexpr uint8_t kFeatureLevel = 1;
++/// Level 3: takes the button row (host 33), sends SHOW MIXER (0x60), and the Bribeluge version (three numbers) after
++/// the level here. Level 4: puts CCs on a MIDI track's gold knobs (hosts 34, 35). (2 and 3 were test builds.)
++constexpr uint8_t kFeatureLevel = 4;
++
++/// SHOW MIXER (0x60), when LEVEL/PAN + KEYBOARD asks for it: version, 1 open the mixer page or 0 close it
++constexpr uint8_t kShowMixerHeader[7] = {0xF0, 0x00, 0x21, 0x7B, 0x01, 0x02, 0x60};
++int32_t pendingShowMixer = -1;
 +bool featuresSent = false;
 +
 +// Engine codes: a drum_synth::Engine number (0 up, append-only, saved with sounds), or one of these
@@ -74411,7 +75518,7 @@ index 51a40bfd2..d07537ef8 100644
 +	if (name != nullptr) {
 +		while (n < kStateNameMax && name[n] != '\0') {
 +			const char c = name[n];
-+			out[1 + n] = (c >= 0x20 && c <= 0x7E) ? c : '?';
++			out[1 + n] = (c >= 0x20 && c <= 0x7E) ? c : c == '\n' ? ' ' : '?';
 +			n++;
 +		}
 +	}
@@ -74424,7 +75531,7 @@ index 51a40bfd2..d07537ef8 100644
 +	int32_t n = 0;
 +	for (; n < kTextMax && n < static_cast<int32_t>(text.size()) && text[n] != '\0'; n++) {
 +		const char c = text[n];
-+		out[1 + n] = (c >= 0x20 && c <= 0x7E) ? c : '?';
++		out[1 + n] = (c >= 0x20 && c <= 0x7E) ? c : c == '\n' ? ' ' : '?';
 +	}
 +	out[0] = n;
 +	return n + 1;
@@ -74519,7 +75626,7 @@ index 51a40bfd2..d07537ef8 100644
 +	int32_t n = 0;
 +	for (; n < max && n < static_cast<int32_t>(english.size()); n++) {
 +		const char c = english[n];
-+		out[1 + n] = (c >= 0x20 && c <= 0x7E) ? c : '?';
++		out[1 + n] = (c >= 0x20 && c <= 0x7E) ? c : c == '\n' ? ' ' : '?';
 +	}
 +	out[0] = n;
 +	return n + 1;
@@ -74696,9 +75803,162 @@ index 51a40bfd2..d07537ef8 100644
 +	return 1;
 +}
 +
++// ---- LOCK: Glass stays on one track (and kit row) while the hardware goes elsewhere ----
++// MIRROR (no lock) is the default: Glass shows and edits what the Deluge is on. Host 03 20 01 <hi> <lo> <row> locks
++// to the track at that OUTPUTS index (row = its kit row index, 127 = the kit's selected one); 03 20 00 unlocks, and a
++// new subscription (03 00) does too. From then on STATE, KIT_ROWS, PARAMS, GOLD, PANEL, SOUND, KIT_SAMPLES and every
++// Glass edit go to that track's clip: the one the hardware is in if it's on that track, else its active clip, else
++// its first clip. The 7SEG/OLED mirror and TEXT stay the hardware's. Anything that opens a screen on the Deluge
++// (shortcut pads, settings, sample markers) is refused while Glass shows another sound than the hardware edits.
++// LOCK (0x5E) reports it: version, locked, OUTPUTS index (2 bytes), row (127 = none), dropped (1 = the firmware let
++// go: the track or row went away, or the song changed). Sent on every subscription and when it changes.
++constexpr uint8_t kLockHeader[7] = {0xF0, 0x00, 0x21, 0x7B, 0x01, 0x02, 0x5E};
++Output* lockOutput = nullptr; ///< The locked track, nullptr = MIRROR
++Drum* lockDrum = nullptr;     ///< On a locked kit: the row Glass shows (nullptr = the kit's selected row)
++Song* lockSong = nullptr;     ///< The song the lock was made in: a new song drops it, its outputs are gone
++bool lockDropped = false;     ///< The firmware let go of the lock; reported once in LOCK
++uint8_t lastLock[6];
++int32_t lastLockLen = 0;
++
++PLACE_SDRAM_TEXT void dropLock() {
++	lockOutput = nullptr;
++	lockDrum = nullptr;
++	lockSong = nullptr;
++	lockDropped = true;
++}
++
++/// Index of a track in the song's output list, or -1 if it isn't there
++PLACE_SDRAM_TEXT int32_t outputIndexOf(Output* output) {
++	int32_t n = 0;
++	for (Output* o = currentSong != nullptr ? currentSong->firstOutput : nullptr; o != nullptr; o = o->next, n++) {
++		if (o == output) {
++			return n;
++		}
++	}
++	return -1;
++}
++
++/// The locked track, checked against the song every time (deleted tracks, clip type changes and song loads)
++PLACE_SDRAM_TEXT Output* lockedOutput() {
++	if (lockOutput != nullptr && (currentSong == nullptr || currentSong != lockSong || outputIndexOf(lockOutput) < 0)) {
++		dropLock();
++	}
++	return lockOutput;
++}
++
++/// The clip Glass shows and edits: the hardware's, or when locked the locked track's
++PLACE_SDRAM_TEXT Clip* glassClip() {
++	if (currentSong == nullptr) {
++		return nullptr;
++	}
++	Output* locked = lockedOutput();
++	if (locked == nullptr) {
++		return currentSong->getCurrentClip();
++	}
++	Clip* current = currentSong->getCurrentClip();
++	if (current != nullptr && current->output == locked) {
++		return current;
++	}
++	Clip* clip = locked->getActiveClip();
++	if (clip == nullptr) {
++		clip = currentSong->getClipWithOutput(locked);
++	}
++	if (clip == nullptr) {
++		dropLock();
++		return current;
++	}
++	return clip;
++}
++
++/// The kit row Glass shows: the locked row on a locked kit, else the kit's selected row
++PLACE_SDRAM_TEXT Drum* glassDrum(Kit* kit) {
++	if (kit != nullptr && lockDrum != nullptr && lockedOutput() == kit) {
++		for (Drum* d = kit->firstDrum; d != nullptr; d = d->next) {
++			if (d == lockDrum) {
++				return d;
++			}
++		}
++		lockDrum = nullptr; // The row went away: show the kit's own
++	}
++	return kit != nullptr ? kit->selectedDrum : nullptr;
++}
++
++/// True when Glass shows what the hardware edits: no lock, or locked on the hardware's own clip and row. Actions that
++/// open a screen on the Deluge (they act on the hardware's sound) only run then.
++PLACE_SDRAM_TEXT bool glassIsHardware() {
++	if (lockedOutput() == nullptr) {
++		return true;
++	}
++	Clip* current = currentSong->getCurrentClip();
++	if (current == nullptr || glassClip() != current) {
++		return false;
++	}
++	if (current->output->type == OutputType::KIT) {
++		auto* kit = static_cast<Kit*>(current->output);
++		return glassDrum(kit) == kit->selectedDrum;
++	}
++	return true;
++}
++
++/// 03 20: lock on the track at OUTPUTS index `index` (and kit row `row`, 127 = the selected one), or unlock
++PLACE_SDRAM_TEXT void setLock(bool on, int32_t index, int32_t row) {
++	lockDropped = false;
++	lockOutput = nullptr;
++	lockDrum = nullptr;
++	lockSong = nullptr;
++	if (!on || currentSong == nullptr) {
++		return;
++	}
++	Output* o = currentSong->firstOutput;
++	for (int32_t n = 0; o != nullptr && n < index; n++) {
++		o = o->next;
++	}
++	if (o == nullptr) {
++		return;
++	}
++	lockOutput = o;
++	lockSong = currentSong;
++	if (o->type == OutputType::KIT && row != 127) {
++		Drum* d = static_cast<Kit*>(o)->firstDrum;
++		for (int32_t n = 0; d != nullptr && n < row; n++) {
++			d = d->next;
++		}
++		lockDrum = d;
++	}
++	else if (o->type == OutputType::KIT) {
++		lockDrum = static_cast<Kit*>(o)->selectedDrum;
++	}
++	if (glassClip() == nullptr || lockOutput == nullptr) {
++		dropLock(); // A track with no clip: nothing to show
++	}
++}
++
++/// The LOCK body. Returns its length.
++PLACE_SDRAM_TEXT int32_t buildLock(uint8_t* out) {
++	Output* locked = lockedOutput();
++	const int32_t index = locked != nullptr ? outputIndexOf(locked) : 0x3FFF;
++	int32_t row = 127;
++	if (locked != nullptr && locked->type == OutputType::KIT) {
++		Drum* drum = glassDrum(static_cast<Kit*>(locked));
++		row = 0;
++		for (Drum* d = static_cast<Kit*>(locked)->firstDrum; d != nullptr && d != drum; d = d->next) {
++			row++;
++		}
++		row = std::min<int32_t>(row, 126);
++	}
++	int32_t i = 0;
++	out[i++] = kStateVersion;
++	out[i++] = locked != nullptr ? 1 : 0;
++	out[i++] = (index >> 7) & 0x7F;
++	out[i++] = index & 0x7F;
++	out[i++] = row;
++	out[i++] = lockDropped ? 1 : 0;
++	return i;
++}
++
 +/// The STATE body after the header and sequence byte. Returns its length.
 +int32_t buildState(uint8_t* out) {
-+	Clip* clip = (currentSong != nullptr) ? currentSong->getCurrentClip() : nullptr;
++	Clip* clip = glassClip();
 +	Output* output = (clip != nullptr) ? clip->output : nullptr;
 +
 +	Sound* sound = nullptr;
@@ -74709,7 +75969,7 @@ index 51a40bfd2..d07537ef8 100644
 +	}
 +	else if (output != nullptr && output->type == OutputType::KIT) {
 +		kit = static_cast<Kit*>(output);
-+		drum = kit->selectedDrum;
++		drum = glassDrum(kit);
 +		if (drum != nullptr && drum->type == DrumType::SOUND) {
 +			sound = static_cast<SoundDrum*>(drum);
 +		}
@@ -74749,7 +76009,7 @@ index 51a40bfd2..d07537ef8 100644
 +
 +/// The KIT_ROWS body: version, row count, one engine code per row. Returns 0 when not on a kit.
 +int32_t buildRows(uint8_t* out) {
-+	Clip* clip = (currentSong != nullptr) ? currentSong->getCurrentClip() : nullptr;
++	Clip* clip = glassClip();
 +	Output* output = (clip != nullptr) ? clip->output : nullptr;
 +	if (output == nullptr || output->type != OutputType::KIT) {
 +		return 0;
@@ -75272,7 +76532,7 @@ index 51a40bfd2..d07537ef8 100644
 +
 +/// The sound being played and its params: the synth, or the kit's selected row. False if neither.
 +bool currentSoundAndParams(Sound*& sound, ParamManagerForTimeline*& params) {
-+	Clip* clip = getCurrentClip();
++	Clip* clip = glassClip();
 +	if (clip == nullptr || clip->type != ClipType::INSTRUMENT || clip->output == nullptr) {
 +		return false;
 +	}
@@ -75282,7 +76542,7 @@ index 51a40bfd2..d07537ef8 100644
 +		params = &clip->paramManager;
 +	}
 +	else if (clip->output->type == OutputType::KIT) {
-+		Drum* drum = static_cast<Kit*>(clip->output)->selectedDrum;
++		Drum* drum = glassDrum(static_cast<Kit*>(clip->output));
 +		if (drum == nullptr || drum->type != DrumType::SOUND) {
 +			return false;
 +		}
@@ -75423,7 +76683,7 @@ index 51a40bfd2..d07537ef8 100644
 +	const int32_t countAt = i++;
 +	int32_t count = 0;
 +	const bool drumEngine = sound->sources[0].oscType == OscType::DRUM_SYNTH;
-+	const bool editing = getCurrentUI() == &soundEditor;
++	const bool editing = getCurrentUI() == &soundEditor && glassIsHardware(); // The open knob is the hardware's
 +	PatchedParamSet* patched = params->getPatchedParamSet();
 +	UnpatchedParamSet* unpatched = params->getUnpatchedParamSet();
 +	for (int32_t k = 0; k < kNumKnobs; k++) {
@@ -75606,7 +76866,7 @@ index 51a40bfd2..d07537ef8 100644
 +
 +// ---- Gold knobs: what each of the 8 mod buttons puts on the two gold knobs ----
 +constexpr uint8_t kGoldHeader[7] = {0xF0, 0x00, 0x21, 0x7B, 0x01, 0x02, 0x55};
-+constexpr int32_t kGoldBodyMax = 4 + 16 * (6 + kStateNameMax);
++constexpr int32_t kGoldBodyMax = 4 + 16 * (6 + kStateNameMax) + 17; // (17: a MIDI track's CC numbers)
 +PLACE_SDRAM_BSS uint8_t lastGold[kGoldBodyMax];
 +int32_t lastGoldLen = 0;
 +
@@ -75653,14 +76913,99 @@ index 51a40bfd2..d07537ef8 100644
 +	deluge::l10n::chosenLanguage = language;
 +}
 +
++/// The MIDI track Glass shows and its clip's params, or nullptr if it isn't one
++PLACE_SDRAM_TEXT MIDIInstrument* glassMidi(ParamManagerForTimeline*& params) {
++	Clip* clip = glassClip();
++	if (clip == nullptr || clip->type != ClipType::INSTRUMENT || clip->output == nullptr
++	    || clip->output->type != OutputType::MIDI_OUT || !clip->paramManager.containsAnyMainParamCollections()) {
++		return nullptr;
++	}
++	params = &clip->paramManager;
++	return static_cast<MIDIInstrument*>(clip->output);
++}
++
++/// GOLD for a MIDI track: the CC on each knob. Only reads: a CC that was never turned has no param yet, and stays so.
++/// Returns the length after the two bytes that open it.
++PLACE_SDRAM_TEXT int32_t buildMidiGold(uint8_t* out, MIDIInstrument* midi, ParamManagerForTimeline* params) {
++	int32_t i = 0;
++	out[i++] = midi->modKnobMode < kNumModButtons ? midi->modKnobMode : 127;
++	uint8_t ccs[kNumModButtons * 2];
++	int32_t n = 0;
++	for (int32_t button = 0; button < kNumModButtons; button++) {
++		for (int32_t w = 1; w >= 0; w--) {
++			const int32_t cc = midi->modKnobCCAssignments[button * kNumPhysicalModKnobs + w];
++			const bool none = cc < 0 || cc >= CC_NUMBER_NONE;
++			const bool real = !none && cc < kNumRealCCNumbers;
++			int32_t knobPos = 0;
++			char name[kStateNameMax + 1] = {0};
++			if (real) {
++				MIDIParam* param = params->getMIDIParamCollection()->params.getOrCreateParamFromCC(cc, 0, false);
++				knobPos =
++				    param != nullptr ? MIDIParamCollection::autoparamValueToCC(param->param.getCurrentValue()) : 0;
++				const std::string_view label = midi->getNameFromCC(cc);
++				if (label.empty()) {
++					snprintf(name, sizeof(name), "CC %d", static_cast<int>(cc));
++				}
++				else {
++					snprintf(name, sizeof(name), "%.*s", static_cast<int>(label.size()), label.data());
++				}
++			}
++			else if (!none) {
++				// Pitch bend rests in the middle, the mod wheel and channel pressure at 0
++				const int32_t dimension = cc == CC_NUMBER_PITCH_BEND   ? X_PITCH_BEND
++				                          : cc == CC_NUMBER_AFTERTOUCH ? Z_PRESSURE
++				                                                       : Y_SLIDE_TIMBRE;
++				ExpressionParamSet* expression = params->getExpressionParamSet();
++				const int32_t value = expression != nullptr ? expression->params[dimension].getCurrentValue() : 0;
++				knobPos =
++				    cc == CC_NUMBER_PITCH_BEND ? MIDIParamCollection::autoparamValueToCC(value) : (value >> 24) - 64;
++				strncpy(name,
++				        englishOf(cc == CC_NUMBER_PITCH_BEND   ? deluge::l10n::String::STRING_FOR_PITCH_BEND
++				                  : cc == CC_NUMBER_AFTERTOUCH ? deluge::l10n::String::STRING_FOR_CHANNEL_PRESSURE
++				                                               : deluge::l10n::String::STRING_FOR_MOD_WHEEL)
++				            .data(),
++				        sizeof(name) - 1);
++			}
++			else {
++				strncpy(name, englishOf(deluge::l10n::String::STRING_FOR_NONE).data(), sizeof(name) - 1);
++			}
++			const int32_t pos = none ? 0 : std::clamp<int32_t>(knobPos + kKnobPosOffset, 0, 127);
++			const int32_t shown =
++			    8192
++			    + (real ? pos
++			            : view.calculateKnobPosForDisplay(P::Kind::EXPRESSION, 0,
++			                                              none ? 0 : std::clamp<int32_t>(knobPos + 64, 0, 128)));
++			out[i++] = none ? 4 : real ? 8 : 0;
++			out[i++] = pos;
++			out[i++] = (shown >> 7) & 0x7F;
++			out[i++] = shown & 0x7F;
++			i += putName(out + i, name);
++			ccs[n++] = none ? 127 : cc;
++		}
++	}
++	out[i++] = 1; // Its CC numbers follow
++	memcpy(out + i, ccs, n);
++	return i + n;
++}
++bool goldIsMidi = false; ///< The last GOLD was a MIDI track's: watched on the fast timer, as nothing else polls one
++
 +/// GOLD body: version, open, the mod button lit (127 if none), then for each mod button 0-7 its upper knob and its
 +/// lower knob: flags (1 bipolar, 2 a patch cable whose position covers -100% to +100%, 4 nothing assigned), position
-+/// (0 to 127), the value the Deluge shows (2 bytes, plus 8192) and the English name
++/// (0 to 127), the value the Deluge shows (2 bytes, plus 8192) and the English name. On a MIDI track flag 8 is a CC (0
++/// to 127, shown as it's sent), the name is its label from the track's MIDI device file or "CC 74", and after the 16
++/// knobs come a 1 and their 16 CC numbers in the same order (120 pitch bend, 121 channel pressure, 122 mod wheel, 127
++/// none).
 +int32_t buildGold(uint8_t* out) {
 +	int32_t i = 0;
 +	out[i++] = kStateVersion;
 +	Sound* sound = nullptr;
 +	ParamManagerForTimeline* params = nullptr;
++	MIDIInstrument* midi = glassMidi(params);
++	goldIsMidi = midi != nullptr;
++	if (midi != nullptr) {
++		out[i++] = 1;
++		return i + buildMidiGold(out + i, midi, params);
++	}
 +	if (!currentSoundAndParams(sound, params)) {
 +		out[i++] = 0;
 +		return i;
@@ -76060,7 +77405,7 @@ index 51a40bfd2..d07537ef8 100644
 +
 +/// The sound and its params as a knob turn sees them: in its clip, and on its note row for a kit row
 +ModelStackWithThreeMainThings* panelModelStack(void* memory, Sound* sound, ParamManagerForTimeline* params) {
-+	Clip* clip = getCurrentClip();
++	Clip* clip = glassClip();
 +	NoteRow* row = nullptr;
 +	int32_t rowIndex = 0;
 +	if (clip->output->type == OutputType::KIT) {
@@ -76523,8 +77868,8 @@ index 51a40bfd2..d07537ef8 100644
 +	}
 +}
 +
-+void applyBrophet(ModelStackWithThreeMainThings* modelStack, Sound* sound, ParamManagerForTimeline* params, int32_t id,
-+                  int32_t pos) {
++PLACE_SDRAM_TEXT void applyBrophet(ModelStackWithThreeMainThings* modelStack, Sound* sound,
++                                   ParamManagerForTimeline* params, int32_t id, int32_t pos) {
 +	const BrophetControl& c = kBrophet[id];
 +	auto& patch = sound->sources[0].editDrumPatch();
 +	pos = std::clamp<int32_t>(pos, 0, kPanelMax);
@@ -78672,7 +80017,7 @@ index 51a40bfd2..d07537ef8 100644
 +		any = true;
 +	}
 +	if (any) {
-+		static_cast<Instrument*>(getCurrentClip()->output)->beenEdited();
++		static_cast<Instrument*>(glassClip()->output)->beenEdited();
 +		// The gold knob lights and an open menu follow, as they do for automation
 +		view.notifyParamAutomationOccurred(params);
 +		uiTimerManager.setTimer(TimerName::COMPANION_WAVE, 10); // Answer soon with where everything landed
@@ -78988,7 +80333,7 @@ index 51a40bfd2..d07537ef8 100644
 +		any = true;
 +	}
 +	if (any) {
-+		static_cast<Instrument*>(getCurrentClip()->output)->beenEdited();
++		static_cast<Instrument*>(glassClip()->output)->beenEdited();
 +		view.notifyParamAutomationOccurred(params);
 +		uiTimerManager.setTimer(TimerName::COMPANION_WAVE, 10);
 +	}
@@ -79008,8 +80353,8 @@ index 51a40bfd2..d07537ef8 100644
 +	pendingOpenSetting = -1;
 +	Sound* sound = nullptr;
 +	ParamManagerForTimeline* params = nullptr;
-+	if (browserIsOpen() || !currentSoundAndParams(sound, params) || getRootUI() == nullptr) {
-+		return;
++	if (browserIsOpen() || !currentSoundAndParams(sound, params) || getRootUI() == nullptr || !glassIsHardware()) {
++		return; // Locked on another sound: the setting would open for the hardware's
 +	}
 +	int32_t source = 0;
 +	MenuItem* item = companionSettingItem(which, source);
@@ -79030,6 +80375,9 @@ index 51a40bfd2..d07537ef8 100644
 +uint8_t lastTransport[12];
 +int32_t lastTransportLen = 0;
 +constexpr int32_t kMaxOutputs = 48;
++int32_t put14(uint8_t* out, uint32_t v);
++bool mixerOn = false; ///< Glass's mixer page is open
++uint32_t mixerUntil = 0;
 +constexpr int32_t kMaxClips = 64;
 +constexpr int32_t kSongNameMax = 12;
 +constexpr int32_t kMaxInstances = 64;
@@ -79077,14 +80425,17 @@ index 51a40bfd2..d07537ef8 100644
 +}
 +
 +/// TRANSPORT body: version, flags (1 playing, 2 recording, 4 arrangement playing, 8 metronome, 16 recording to the
-+/// arrangement), tempo times 100 (3 bytes), view code
++/// arrangement, 32 the tablet can leave a clip for song view and open clips from there, 64 it has the mixer), tempo
++/// times 100 (3 bytes), view code
 +int32_t buildTransport(uint8_t* out) {
 +	int32_t i = 0;
 +	const bool playing = playbackHandler.isEitherClockActive();
 +	out[i++] = kStateVersion;
 +	out[i++] = (playing ? 1 : 0) | (playbackHandler.isCurrentlyRecording() ? 2 : 0)
 +	           | (playing && currentPlaybackMode == &arrangement ? 4 : 0) | (playbackHandler.metronomeOn ? 8 : 0)
-+	           | (playbackHandler.recording == RecordingMode::ARRANGEMENT ? 16 : 0);
++	           | (playbackHandler.recording == RecordingMode::ARRANGEMENT ? 16 : 0)
++	           | 32  // This firmware takes SONG (8 6) and open clip (31)
++	           | 64; // and has the mixer (36 to 38)
 +	const int32_t bpm = std::clamp<int32_t>(
 +	    static_cast<int32_t>(playbackHandler.calculateBPMForDisplay() * 100.0f + 0.5f), 0, (1 << 21) - 1);
 +	out[i++] = (bpm >> 14) & 0x7F;
@@ -79094,10 +80445,59 @@ index 51a40bfd2..d07537ef8 100644
 +	return i;
 +}
 +
++/// The colour a track's clips have on the pads. Grid view gives the track one; rows view colours each clip by its
++/// notes, so there it's the row with the most of them (a clip with none: what its first or root note would be)
++PLACE_SDRAM_TEXT RGB trackColour(Output* output) {
++	if (currentSong->sessionLayout == SessionLayoutType::SessionLayoutTypeGrid && output->colour != 0) {
++		return RGB::fromHue(output->colour);
++	}
++	Clip* clip = output->getActiveClip();
++	if (clip == nullptr) {
++		clip = currentSong->getClipWithOutput(output);
++	}
++	if (clip == nullptr) {
++		return RGB::fromHue(output->colour);
++	}
++	if (clip->type == ClipType::AUDIO) {
++		return static_cast<AudioClip*>(clip)->getColour();
++	}
++	auto* instrumentClip = static_cast<InstrumentClip*>(clip);
++	const bool isKit = output->type == OutputType::KIT;
++	int32_t y = isKit ? 0 : currentSong->key.rootNote;
++	int8_t offset = 0;
++	int32_t most = 0;
++	for (int32_t r = 0; r < instrumentClip->noteRows.getNumElements(); r++) {
++		NoteRow* row = instrumentClip->noteRows.getElement(r);
++		const int32_t notes = row->notes.getNumElements();
++		if (notes > most || (isKit && r == 0)) {
++			most = notes;
++			y = isKit ? r : row->y;
++			offset = row->getColourOffset(instrumentClip);
++		}
++	}
++	return instrumentClip->getMainColourFromY(y, offset);
++}
++
++/// A MIDI or CV track has no name of its own: its channel
++PLACE_SDRAM_TEXT void channelName(Output* output, char* name, size_t size) {
++	const int32_t channel = static_cast<NonAudioInstrument*>(output)->getChannel();
++	if (output->type == OutputType::CV) {
++		snprintf(name, size, channel < 2 ? "CV %d" : "CV 1+2", static_cast<int>(channel + 1));
++	}
++	else if (channel < 16) {
++		const int32_t suffix = static_cast<MIDIInstrument*>(output)->channelSuffix;
++		const char letter[2] = {suffix >= 0 && suffix < 26 ? static_cast<char>('A' + suffix) : '\0', '\0'};
++		snprintf(name, size, "MIDI %d%s", static_cast<int>(channel + 1), letter);
++	}
++	else {
++		snprintf(name, size, "%s", static_cast<MIDIInstrument*>(output)->sendsToMPE() ? "MIDI MPE" : "MIDI TRANSP");
++	}
++}
++
 +/// OUTPUTS body: version, count, index of the current one (127 none), then per output (arranger order, top first):
 +/// type, flags (1 muted in the arranger, 2 soloing in the arranger, 4 has a clip active), colour r g b (7 bits each),
 +/// name
-+int32_t buildOutputs(uint8_t* out) {
++PLACE_SDRAM_TEXT int32_t buildOutputs(uint8_t* out) {
 +	int32_t i = 0;
 +	out[i++] = kStateVersion;
 +	const int32_t countAt = i++;
@@ -79112,13 +80512,16 @@ index 51a40bfd2..d07537ef8 100644
 +		out[i++] = static_cast<uint8_t>(o->type) & 0x7F;
 +		out[i++] = (o->mutedInArrangementMode ? 1 : 0) | (o->soloingInArrangementMode ? 2 : 0)
 +		           | (o->getActiveClip() != nullptr ? 4 : 0);
-+		const RGB rgb = RGB::fromHue(o->colour);
++		const RGB rgb = trackColour(o);
 +		out[i++] = rgb.r >> 1;
 +		out[i++] = rgb.g >> 1;
 +		out[i++] = rgb.b >> 1;
 +		char name[kSongNameMax + 1];
 +		strncpy(name, o->name.get(), kSongNameMax);
 +		name[kSongNameMax] = 0;
++		if (name[0] == 0 && (o->type == OutputType::MIDI_OUT || o->type == OutputType::CV)) {
++			channelName(o, name, sizeof(name));
++		}
 +		i += putName(out + i, name);
 +	}
 +	out[countAt] = n;
@@ -79331,7 +80734,7 @@ index 51a40bfd2..d07537ef8 100644
 +
 +/// The kit clip being played, or nullptr
 +InstrumentClip* currentKitClip() {
-+	Clip* clip = getCurrentClip();
++	Clip* clip = glassClip();
 +	if (clip == nullptr || clip->type != ClipType::INSTRUMENT || clip->output == nullptr
 +	    || clip->output->type != OutputType::KIT) {
 +		return nullptr;
@@ -79365,7 +80768,7 @@ index 51a40bfd2..d07537ef8 100644
 +	uint32_t sounding = 0;
 +	InstrumentClip* clip = currentKitClip();
 +	if (clip != nullptr) {
-+		Drum* selected = static_cast<Kit*>(clip->output)->selectedDrum;
++		Drum* selected = glassDrum(static_cast<Kit*>(clip->output));
 +		for (int32_t r = 0; r < clip->noteRows.getNumElements() && count < kMaxKitSampleRows; r++) {
 +			NoteRow* row = clip->noteRows.getElement(r);
 +			AudioFile* file = rowSample(row);
@@ -79456,7 +80859,8 @@ index 51a40bfd2..d07537ef8 100644
 +	sendIfChanged(kSoundHeader, soundBody, soundLen, lastSound, lastSoundLen, force, 0);
 +	// An engine panel or the sound's settings are showing: watch them on their own fast timer, so a knob turned on
 +	// the Deluge moves them right away
-+	if ((panel[1] != 0 || soundBody[1] != 0) && !uiTimerManager.isTimerSet(TimerName::COMPANION_PANEL)) {
++	if ((panel[1] != 0 || soundBody[1] != 0 || mixerOn || goldIsMidi)
++	    && !uiTimerManager.isTimerSet(TimerName::COMPANION_PANEL)) {
 +		uiTimerManager.setTimer(TimerName::COMPANION_PANEL, kPanelPollMs);
 +	}
 +
@@ -79523,15 +80927,367 @@ index 51a40bfd2..d07537ef8 100644
 +	return songView || playbackHandler.isEitherClockActive() || (paramsBodyLen > 2) || kitSamplesLen > 2;
 +}
 +
++// ---- Mixer: a strip per track, for Glass's MIXER page. Only while that page is open: 03 24 <1> about once a second
++// keeps it going (it stops 3 s after the last), 03 24 <0> ends it. No audio code: these are the tracks' own settings.
++//
++// MIXER (0x5F) body: version, number of tracks, number of strips in this message, then per strip: its track (OUTPUTS
++// index), flags, and the controls below, two bytes each. Everything on opening, then only the strips that changed.
++// 03 25 <track> <control> <hi> <lo> moves a control; 03 26 <track> <action> is a button: 0 mute, 1 solo,
++// 8 + control puts that control back to its default.
++//
++// Level and the rest live in each clip, so one move goes to the clip the track plays, and its other clips move by as
++// much (LINK's way, whether or not the track is linked): launching another clip doesn't jump the level.
++constexpr uint8_t kMixerHeader[7] = {0xF0, 0x00, 0x21, 0x7B, 0x01, 0x02, 0x5F};
++enum MixerControl : uint8_t {
++	MIXER_LEVEL,
++	MIXER_PAN,
++	MIXER_HPF,
++	MIXER_LPF,
++	MIXER_REVERB,
++	MIXER_DELAY,
++	MIXER_SATURATION,
++	NUM_MIXER_CONTROLS,
++};
++constexpr uint8_t kMixerSettings = 1; ///< It makes sound here (not MIDI or CV), so it has the controls
++constexpr uint8_t kMixerHasHpf = 2;
++constexpr uint8_t kMixerHasLpf = 4;
++constexpr uint8_t kMixerMuted = 8;
++constexpr uint8_t kMixerSolo = 16;
++constexpr uint8_t kMixerArmed = 32; ///< About to start or stop
++constexpr int32_t kMixerStripLen = 1 + 2 * NUM_MIXER_CONTROLS;
++constexpr int32_t kMixerPolls = 2; ///< Every second COMPANION_PANEL poll: 30 ms
++
++int32_t mixerCount = -1; ///< Tracks last sent, -1 = send every strip
++PLACE_SDRAM_BSS uint8_t mixerSent[kMaxOutputs][kMixerStripLen];
++
++struct PendingMixer {
++	uint8_t track;
++	uint8_t control; ///< A MixerControl, or for a button its action
++	bool button;
++	uint16_t pos;
++};
++constexpr int32_t kMaxPendingMixer = 16;
++PendingMixer pendingMixer[kMaxPendingMixer];
++int32_t numPendingMixer = 0;
++
++/// Latest move of each control wins until the UI timer runs; buttons queue up
++PLACE_SDRAM_TEXT void queueMixer(uint8_t track, uint8_t control, bool button, uint16_t pos) {
++	if (!button) {
++		for (int32_t k = 0; k < numPendingMixer; k++) {
++			PendingMixer& p = pendingMixer[k];
++			if (!p.button && p.track == track && p.control == control) {
++				p.pos = pos;
++				return;
++			}
++		}
++	}
++	if (numPendingMixer < kMaxPendingMixer) {
++		pendingMixer[numPendingMixer++] = {track, control, button, pos};
++	}
++}
++
++/// The clip whose settings the strip shows: the one the track plays (or last played), else its first
++PLACE_SDRAM_TEXT Clip* mixerClip(Output* output) {
++	Clip* clip = output->getActiveClip();
++	return clip != nullptr ? clip : currentSong->getClipWithOutput(output);
++}
++
++/// Whether the arranger's mutes and solos are the ones that count now, rather than song view's
++PLACE_SDRAM_TEXT bool mixerInArranger() {
++	if (playbackHandler.playbackState) {
++		return currentPlaybackMode == &arrangement;
++	}
++	return getRootUI() == &arrangerView || currentSong->lastClipInstanceEnteredStartPos != -1;
++}
++
++struct MixerParam {
++	int32_t id;     ///< -1 = this track doesn't have it
++	bool unpatched; ///< In the unpatched set, else the patched one
++	int32_t neutral;
++};
++
++PLACE_SDRAM_TEXT MixerParam mixerParam(Output* output, int32_t control) {
++	constexpr MixerParam kNone{-1, false, 0};
++	if (output->type == OutputType::SYNTH) {
++		Sound* sound = static_cast<SoundInstrument*>(output);
++		const bool tb303 = sound->getSynthMode() == SynthMode::TB303;
++		switch (control) {
++		case MIXER_LEVEL:
++			return {P::GLOBAL_VOLUME_POST_FX, false,
++			        getParamFromUserValue(P::GLOBAL_VOLUME_POST_FX, kDefaultSoundVolumeUserValue)};
++		case MIXER_PAN:
++			return {P::LOCAL_PAN, false, 0};
++		case MIXER_HPF: // The 303 has none
++			return (!tb303 && knobAvailable(KnobRule::HPF, sound)) ? MixerParam{P::LOCAL_HPF_FREQ, false, INT32_MIN}
++			                                                       : kNone;
++		case MIXER_LPF: // The 303's is its cutoff
++			return (tb303 || knobAvailable(KnobRule::LPF, sound)) ? MixerParam{P::LOCAL_LPF_FREQ, false, INT32_MAX}
++			                                                      : kNone;
++		case MIXER_REVERB:
++			return {P::GLOBAL_REVERB_AMOUNT, false, INT32_MIN};
++		case MIXER_DELAY:
++			return {P::GLOBAL_DELAY_FEEDBACK, false, INT32_MIN};
++		case MIXER_SATURATION:
++			return {P::UNPATCHED_SATURATION, true, INT32_MIN};
++		default:
++			return kNone;
++		}
++	}
++	GlobalEffectableForClip* effectable = nullptr;
++	if (output->type == OutputType::KIT) {
++		effectable = static_cast<Kit*>(output);
++	}
++	else if (output->type == OutputType::AUDIO) {
++		effectable = static_cast<AudioOutput*>(output);
++	}
++	else {
++		return kNone;
++	}
++	switch (control) {
++	case MIXER_LEVEL: // As GlobalEffectable sets a new kit's and a new audio track's
++		return {P::UNPATCHED_VOLUME, true, output->type == OutputType::KIT ? 0 : -536870912};
++	case MIXER_PAN:
++		return {P::UNPATCHED_PAN, true, 0};
++	case MIXER_HPF:
++		return effectable->hpfMode != FilterMode::OFF ? MixerParam{P::UNPATCHED_HPF_FREQ, true, INT32_MIN} : kNone;
++	case MIXER_LPF:
++		return effectable->lpfMode != FilterMode::OFF ? MixerParam{P::UNPATCHED_LPF_FREQ, true, INT32_MAX} : kNone;
++	case MIXER_REVERB:
++		return {P::UNPATCHED_REVERB_SEND_AMOUNT, true, INT32_MIN};
++	case MIXER_DELAY:
++		return {P::UNPATCHED_DELAY_AMOUNT, true, INT32_MIN};
++	case MIXER_SATURATION:
++		return {P::UNPATCHED_SATURATION, true, INT32_MIN};
++	default:
++		return kNone;
++	}
++}
++
++/// The track's clip when it has settings to mix, else nullptr
++PLACE_SDRAM_TEXT Clip* mixerSettingsClip(Output* output) {
++	if (output->type != OutputType::SYNTH && output->type != OutputType::KIT && output->type != OutputType::AUDIO) {
++		return nullptr;
++	}
++	Clip* clip = mixerClip(output);
++	return clip != nullptr && clip->paramManager.containsAnyMainParamCollections() ? clip : nullptr;
++}
++
++PLACE_SDRAM_TEXT void buildMixerStrip(Output* output, bool arranger, uint8_t* out) {
++	uint8_t flags = 0;
++	if (arranger) {
++		flags |=
++		    (output->mutedInArrangementMode ? kMixerMuted : 0) | (output->soloingInArrangementMode ? kMixerSolo : 0);
++	}
++	else {
++		flags |= kMixerMuted;
++		for (int32_t c = 0; c < currentSong->sessionClips.getNumElements(); c++) {
++			Clip* clip = currentSong->sessionClips.getClipAtIndex(c);
++			if (clip->output != output) {
++				continue;
++			}
++			if (clip->activeIfNoSolo || clip->soloingInSessionMode) {
++				flags &= ~kMixerMuted;
++			}
++			flags |=
++			    (clip->soloingInSessionMode ? kMixerSolo : 0) | (clip->armState != ArmState::OFF ? kMixerArmed : 0);
++		}
++	}
++	memset(out, 0, kMixerStripLen);
++	Clip* clip = mixerSettingsClip(output);
++	if (clip != nullptr) {
++		flags |= kMixerSettings;
++		for (int32_t c = 0; c < NUM_MIXER_CONTROLS; c++) {
++			const MixerParam param = mixerParam(output, c);
++			if (param.id < 0) {
++				continue;
++			}
++			flags |= (c == MIXER_HPF ? kMixerHasHpf : 0) | (c == MIXER_LPF ? kMixerHasLpf : 0);
++			const int32_t value = param.unpatched ? clip->paramManager.getUnpatchedParamSet()->getValue(param.id)
++			                                      : clip->paramManager.getPatchedParamSet()->getValue(param.id);
++			put14(out + 1 + 2 * c, panelFromStandard(value));
++		}
++	}
++	out[0] = flags;
++}
++
++/// Send the strips that changed (all of them after opening, or when a track came or went). Whatever there wasn't room
++/// for goes on the next poll.
++PLACE_SDRAM_TEXT void sendMixer() {
++	PLACE_SDRAM_BSS static uint8_t body[3 + kMaxOutputs * (1 + kMixerStripLen)];
++	int32_t count = 0;
++	for (Output* o = currentSong->firstOutput; o != nullptr && count < kMaxOutputs; o = o->next) {
++		count++;
++	}
++	const bool all = count != mixerCount;
++	const bool arranger = mixerInArranger();
++	int32_t i = 0;
++	body[i++] = kStateVersion;
++	body[i++] = count;
++	const int32_t stripsAt = i++;
++	int32_t strips = 0;
++	int32_t n = 0;
++	for (Output* o = currentSong->firstOutput; o != nullptr && n < count; o = o->next, n++) {
++		uint8_t* strip = body + i + 1;
++		buildMixerStrip(o, arranger, strip);
++		if (all || memcmp(strip, mixerSent[n], kMixerStripLen) != 0) {
++			body[i] = n;
++			i += 1 + kMixerStripLen;
++			strips++;
++		}
++	}
++	body[stripsAt] = strips;
++	if ((strips == 0 && !all) || !sendFramed(*midiStateCable, kMixerHeader, false, body, i)) {
++		return;
++	}
++	mixerCount = count;
++	for (int32_t k = stripsAt + 1; k < i; k += 1 + kMixerStripLen) {
++		memcpy(mixerSent[body[k]], body + k + 1, kMixerStripLen);
++	}
++}
++
++/// Move one control of a track, in every one of its clips
++PLACE_SDRAM_TEXT void moveMixer(Output* output, int32_t control, int32_t value, MixerParam const& param) {
++	Clip* clip = mixerSettingsClip(output);
++	if (clip == nullptr) {
++		return;
++	}
++	ModControllable* modControllable = output->toModControllable();
++	char memory[MODEL_STACK_MAX_SIZE];
++	if (control == MIXER_DELAY && !param.unpatched) {
++		// A clip whose feedback still follows its amount gets its own first, each clip its own value. Setting the
++		// amount below then finds nothing left to split
++		deluge::link_clips::Suspend eachItsOwn;
++		for (Clip* each : AllClips::everywhere(currentSong)) {
++			if (each->output == output && each->paramManager.containsAnyMainParamCollections()) {
++				splitDelayFeedback(setupModelStackWithThreeMainThingsButNoNoteRow(memory, currentSong, modControllable,
++				                                                                  each, &each->paramManager));
++			}
++		}
++	}
++	ModelStackWithThreeMainThings* modelStack =
++	    setupModelStackWithThreeMainThingsButNoNoteRow(memory, currentSong, modControllable, clip, &clip->paramManager);
++	{
++		deluge::link_clips::WholeTrack wholeTrack;
++		if (param.unpatched) {
++			setUnpatched(modelStack, param.id, value);
++		}
++		else {
++			setPatched(modelStack, param.id, value);
++		}
++	}
++	if (output->type != OutputType::AUDIO) {
++		static_cast<Instrument*>(output)->beenEdited();
++	}
++	view.notifyParamAutomationOccurred(&clip->paramManager); // The gold knobs and an open menu follow
++}
++
++/// Mute, right away as on a mixer: the clip that plays stops, and the same one comes back in time when unmuted
++PLACE_SDRAM_TEXT void muteMixer(Output* output) {
++	if (mixerInArranger()) {
++		arrangerView.toggleMute(output);
++		return;
++	}
++	bool stopped = false;
++	for (int32_t c = 0; c < currentSong->sessionClips.getNumElements(); c++) {
++		Clip* clip = currentSong->sessionClips.getClipAtIndex(c);
++		if (clip->output == output && (clip->activeIfNoSolo || clip->soloingInSessionMode)) {
++			session.toggleClipStatus(clip, nullptr, true, kInternalButtonPressLatency);
++			stopped = true;
++			break; // A track plays one clip at a time, and this may have changed the list
++		}
++	}
++	Clip* clip = output->getActiveClip();
++	if (!stopped) {
++		if (clip == nullptr || currentSong->sessionClips.getIndexForClip(clip) < 0) {
++			clip = nullptr;
++			for (int32_t c = 0; c < currentSong->sessionClips.getNumElements() && clip == nullptr; c++) {
++				Clip* first = currentSong->sessionClips.getClipAtIndex(c);
++				clip = first->output == output ? first : nullptr;
++			}
++		}
++		if (clip != nullptr) {
++			session.toggleClipStatus(clip, nullptr, true, kInternalButtonPressLatency);
++		}
++	}
++	uiNeedsRendering(getCurrentUI(), 0xFFFFFFFF, 0xFFFFFFFF);
++}
++
++PLACE_SDRAM_TEXT void soloMixer(Output* output) {
++	if (mixerInArranger()) {
++		arrangerView.toggleSolo(output);
++		return;
++	}
++	// The clip that's soloing or playing, else the one it last played, else its first
++	Clip* pick = nullptr;
++	int32_t best = 0;
++	for (int32_t c = 0; c < currentSong->sessionClips.getNumElements(); c++) {
++		Clip* clip = currentSong->sessionClips.getClipAtIndex(c);
++		if (clip->output != output) {
++			continue;
++		}
++		const int32_t rank = clip->soloingInSessionMode        ? 4
++		                     : clip->activeIfNoSolo            ? 3
++		                     : clip == output->getActiveClip() ? 2
++		                                                       : 1;
++		if (rank > best) {
++			best = rank;
++			pick = clip;
++		}
++	}
++	if (pick != nullptr) {
++		session.soloClipAction(pick, true, kInternalButtonPressLatency);
++		uiNeedsRendering(getCurrentUI(), 0xFFFFFFFF, 0xFFFFFFFF);
++	}
++}
++
++PLACE_SDRAM_TEXT void runPendingMixer() {
++	const int32_t count = numPendingMixer;
++	numPendingMixer = 0;
++	if (currentSong == nullptr || browserIsOpen()) {
++		return; // Loading a preset or song swaps tracks and params over several steps
++	}
++	for (int32_t k = 0; k < count; k++) {
++		const PendingMixer p = pendingMixer[k];
++		Output* output = currentSong->firstOutput;
++		for (int32_t n = 0; output != nullptr && n < p.track; n++) {
++			output = output->next;
++		}
++		if (output == nullptr) {
++			continue;
++		}
++		if (p.button && p.control == 0) {
++			muteMixer(output);
++		}
++		else if (p.button && p.control == 1) {
++			soloMixer(output);
++		}
++		else {
++			const int32_t control = p.button ? p.control - 8 : p.control;
++			const MixerParam param =
++			    control >= 0 && control < NUM_MIXER_CONTROLS ? mixerParam(output, control) : MixerParam{-1, false, 0};
++			if (param.id >= 0) {
++				moveMixer(output, control, p.button ? param.neutral : standardFromPanel(p.pos), param);
++			}
++		}
++	}
++	uiTimerManager.setTimer(TimerName::COMPANION_WAVE, 10); // The rest of Glass follows
++}
++
 +// ---- Tablet actions, run from the COMPANION_PICK UI timer (MIDI can arrive inside the SD card routine) ----
 +int32_t pendingMarkerType = -1; ///< Waveform drag: marker type (0-3 MarkerType, 6 start offset)
 +int32_t pendingMarkerFraction = 0;
 +int32_t pendingKnobX = -1; ///< Knob tap: its shortcut pad
 +int32_t pendingKnobY = 0;
-+int32_t pendingCommand = -1; ///< Top bar: 0 play, 1 record, 2 select, 3 back, 4 select left, 5 select right
++int32_t pendingCommand = -1; ///< Top bar: 0 play, 1 record, 2 select, 3 back, 4 select left, 5 select right, 6 song
 +bool pendingCommandDown = false;
-+int32_t pendingClip = -1;      ///< Session clip to launch or stop
-+int32_t pendingSection = -1;   ///< Section to launch
++int32_t pendingClip = -1;        ///< Session clip to launch or stop
++int32_t pendingOpenClip = -1;    ///< Session clip to open in its clip view (from song view)
++int32_t pendingOpenLane = -1;    ///< Arranger: the track (output index) whose clip instance to open...
++int32_t pendingOpenInstance = 0; ///< ...and which of its instances in the window, counted as ARRANGER lists them
++int32_t pendingSection = -1;     ///< Section to launch
++int32_t pendingLock = -1;        ///< 03 20: 0 MIRROR, 1 LOCK (run from the UI timer: a song load moves outputs)
++int32_t pendingLockIndex = 0;
++int32_t pendingLockRow = 127;
 +int32_t pendingModButton = -1; ///< Gold knob tap: the mod button to press
 +
 +// ---- Knob moves from the tablet: any PARAMS knob or switch, and the gold knobs. Latest move of each wins until the UI
@@ -79546,7 +81302,10 @@ index 51a40bfd2..d07537ef8 100644
 +PendingKnob pendingKnobs[kMaxPendingKnobs];
 +int32_t numPendingKnobs = 0;
 +int32_t pendingGold[kNumModButtons * 2];
-+uint32_t pendingGoldMask = 0; ///< Bit button * 2 + knob (1 upper, 0 lower)
++uint32_t pendingGoldMask = 0;                          ///< Bit button * 2 + knob (1 upper, 0 lower)
++PLACE_SDRAM_BSS uint8_t pendingCc[kNumModButtons * 2]; ///< 03 22: the CC to put on that gold knob
++uint16_t pendingCcMask = 0;                            ///< Which of them, as pendingGoldMask
++int8_t pendingCcNames = -1;                            ///< 03 23: send the CC names from this CC on
 +
 +void queueKnob(uint8_t group, uint8_t x, uint8_t y, uint16_t pos) {
 +	for (int32_t k = 0; k < numPendingKnobs; k++) {
@@ -79674,26 +81433,187 @@ index 51a40bfd2..d07537ef8 100644
 +		any |= applyKnob(modelStack, sound, params, pendingKnobs[k]);
 +	}
 +	if (any) {
-+		static_cast<Instrument*>(getCurrentClip()->output)->beenEdited();
++		static_cast<Instrument*>(glassClip()->output)->beenEdited();
 +		// The gold knob lights and an open menu follow, as they do for automation
 +		view.notifyParamAutomationOccurred(params);
 +		uiTimerManager.setTimer(TimerName::COMPANION_WAVE, 10); // Answer soon with where everything landed
 +	}
 +}
 +
++/// Locked on another sound: its mod button pair lights on Glass (the sound keeps its own lit pair); the hardware's
++/// gold knobs keep turning what they turned
++PLACE_SDRAM_TEXT void lockedModButton(int32_t button) {
++	Sound* sound = nullptr;
++	ParamManagerForTimeline* params = nullptr;
++	if (button < 0 || button >= kNumModButtons || browserIsOpen()) {
++		return;
++	}
++	if (MIDIInstrument* midi = glassMidi(params); midi != nullptr) {
++		midi->modKnobMode = button;
++		return;
++	}
++	if (!currentSoundAndParams(sound, params)) {
++		return;
++	}
++	uint8_t* mode = sound->getModKnobMode();
++	if (mode != nullptr) {
++		*mode = button;
++	}
++}
++
++/// Locked on another sound: a gold knob sets the param it holds on that sound directly, the way the knob would
++/// (setCurrentValueInResponseToUserInput, so undo, snapshots, scenes, LINK and automation recording see it). Knobs
++/// that hold a patch cable are left alone here.
++PLACE_SDRAM_TEXT void runLockedGold(Sound* sound, ParamManagerForTimeline* params, uint32_t mask) {
++	uint8_t* mode = sound->getModKnobMode();
++	char memory[MODEL_STACK_MAX_SIZE];
++	ModelStackWithThreeMainThings* modelStack = panelModelStack(memory, sound, params);
++	bool any = false;
++	for (int32_t k = 0; k < kNumModButtons * 2; k++) {
++		if (!(mask & (1u << k))) {
++			continue;
++		}
++		const int32_t button = k >> 1;
++		const ParamDescriptor descriptor = sound->modKnobs[button][k & 1].paramDescriptor;
++		if (!descriptor.isJustAParam()) {
++			continue;
++		}
++		if (mode != nullptr) {
++			*mode = button; // Its pair lights, as it would on the hardware
++		}
++		const int32_t p = descriptor.getJustTheParam();
++		ModelStackWithAutoParam* withParam = p >= P::UNPATCHED_START
++		                                         ? modelStack->getUnpatchedAutoParamFromId(p - P::UNPATCHED_START)
++		                                         : modelStack->getPatchedAutoParamFromId(p);
++		if (withParam == nullptr || withParam->autoParam == nullptr) {
++			continue;
++		}
++		const int32_t knobPos = std::clamp<int32_t>(pendingGold[k], -64, 64);
++		const int32_t value = withParam->paramCollection->knobPosToParamValue(knobPos, withParam);
++		if (withParam->autoParam->getCurrentValue() != value) {
++			if (p == P::GLOBAL_DELAY_FEEDBACK) {
++				splitDelayFeedback(modelStack); // As a Glass move of the amount anywhere else
++				withParam = modelStack->getPatchedAutoParamFromId(p);
++			}
++			withParam->autoParam->setCurrentValueInResponseToUserInput(value, withParam);
++			any = true;
++		}
++	}
++	if (any) {
++		static_cast<Instrument*>(glassClip()->output)->beenEdited();
++	}
++	uiTimerManager.setTimer(TimerName::COMPANION_WAVE, 10);
++}
++
++/// The same on a MIDI track: the CC the knob holds, sent out as a turn of the knob sends it
++PLACE_SDRAM_TEXT void runLockedMidiGold(MIDIInstrument* midi, ParamManagerForTimeline* params, uint32_t mask) {
++	char memory[MODEL_STACK_MAX_SIZE];
++	ModelStackWithThreeMainThings* modelStack =
++	    setupModelStackWithThreeMainThingsIncludingNoteRow(memory, currentSong, glassClip(), 0, nullptr, midi, params);
++	for (int32_t k = 0; k < kNumModButtons * 2; k++) {
++		if (!(mask & (1u << k))) {
++			continue;
++		}
++		midi->modKnobMode = k >> 1;
++		ModelStackWithAutoParam* withParam = midi->getParamFromModEncoder(k & 1, modelStack);
++		if (withParam == nullptr || withParam->autoParam == nullptr) {
++			continue; // No CC on it
++		}
++		const int32_t value =
++		    withParam->paramCollection->knobPosToParamValue(std::clamp<int32_t>(pendingGold[k], -64, 64), withParam);
++		if (withParam->autoParam->getCurrentValue() != value) {
++			withParam->autoParam->setCurrentValueInResponseToUserInput(value, withParam);
++		}
++	}
++	uiTimerManager.setTimer(TimerName::COMPANION_WAVE, 10);
++}
++
++/// Put CCs on the gold knobs of the MIDI track Glass shows, as holding a knob and turning SELECT does: only what the
++/// knob turns changes, so automation already recorded stays with its CC
++PLACE_SDRAM_TEXT void runPendingCc() {
++	const uint32_t mask = pendingCcMask;
++	pendingCcMask = 0;
++	ParamManagerForTimeline* params = nullptr;
++	MIDIInstrument* midi = glassMidi(params);
++	if (midi == nullptr) {
++		return; // The track changed since
++	}
++	for (int32_t k = 0; k < kNumModButtons * 2; k++) {
++		if (mask & (1u << k)) {
++			// The mod wheel is its own number inside the Deluge, so CC 1 goes there, as in its own list
++			const int32_t cc = pendingCc[k] == CC_EXTERNAL_MOD_WHEEL ? CC_NUMBER_Y_AXIS : pendingCc[k];
++			midi->modKnobCCAssignments[(k >> 1) * kNumPhysicalModKnobs + (k & 1)] =
++			    std::min<int32_t>(cc, CC_NUMBER_NONE);
++			midi->editedByUser = true;
++		}
++	}
++	if (view.activeModControllableModelStack.modControllable == static_cast<ModControllable*>(midi)) {
++		view.setKnobIndicatorLevels(); // The lights beside the lit pair
++	}
++}
++
++/// CC NAMES (0x61), a part at a time: version, the CC asked from, the CC to ask from next (127 at the end), 1 if the
++/// track hides CCs with no name, how many follow, then each CC and its name from the track's MIDI device file
++constexpr uint8_t kCcNamesHeader[7] = {0xF0, 0x00, 0x21, 0x7B, 0x01, 0x02, 0x61};
++PLACE_SDRAM_TEXT void sendCcNames() {
++	const int32_t from = pendingCcNames;
++	pendingCcNames = -1;
++	ParamManagerForTimeline* params = nullptr;
++	MIDIInstrument* midi = glassMidi(params);
++	if (midi == nullptr || midiStateCable == nullptr) {
++		return;
++	}
++	constexpr int32_t kNamesPerPart = 16;
++	uint8_t body[5 + kNamesPerPart * (3 + kStateNameMax)];
++	int32_t i = 5;
++	int32_t n = 0;
++	int32_t cc = from;
++	for (; cc < kNumRealCCNumbers && n < kNamesPerPart; cc++) {
++		const std::string_view label = midi->getNameFromCC(cc);
++		if (!label.empty()) {
++			char name[kStateNameMax + 1];
++			snprintf(name, sizeof(name), "%.*s", static_cast<int>(label.size()), label.data());
++			body[i++] = cc;
++			i += putName(body + i, name);
++			n++;
++		}
++	}
++	body[0] = kStateVersion;
++	body[1] = from;
++	body[2] = cc < kNumRealCCNumbers ? cc : 127;
++	body[3] = midi->hideUnlabeledCC ? 1 : 0;
++	body[4] = n;
++	sendFramed(*midiStateCable, kCcNamesHeader, false, body, i); // No room: Glass asks again
++}
++
 +/// Gold knobs: the turn a hand on the knob would make to get there, through the Deluge's own knob path (popups, kit
 +/// affect all, notes held for parameter locks, MIDI follow feedback). A knob of another mod button selects that button
 +/// first, as only the lit pair turns.
-+void runPendingGold() {
++PLACE_SDRAM_TEXT void runPendingGold() {
 +	const uint32_t mask = pendingGoldMask;
 +	pendingGoldMask = 0;
 +	Sound* sound = nullptr;
 +	ParamManagerForTimeline* params = nullptr;
-+	if (mask == 0 || browserIsOpen() || !currentSoundAndParams(sound, params)
-+	    || view.activeModControllableModelStack.modControllable != static_cast<ModControllable*>(sound)) {
++	if (mask == 0 || browserIsOpen()) {
++		return;
++	}
++	MIDIInstrument* midi = glassMidi(params);
++	if (midi == nullptr && !currentSoundAndParams(sound, params)) {
++		return;
++	}
++	if (!glassIsHardware()) {
++		if (midi != nullptr) {
++			runLockedMidiGold(midi, params, mask);
++			return;
++		}
++		runLockedGold(sound, params, mask); // Locked on another sound: straight to its params
++		return;
++	}
++	ModControllable* turned = midi != nullptr ? static_cast<ModControllable*>(midi) : sound;
++	if (view.activeModControllableModelStack.modControllable != turned) {
 +		return; // The gold knobs turn something other than the sound GOLD shows (the kit, with affect entire)
 +	}
-+	uint8_t* mode = sound->getModKnobMode();
++	uint8_t* mode = turned->getModKnobMode();
 +	if (mode == nullptr) {
 +		return;
 +	}
@@ -79712,7 +81632,7 @@ index 51a40bfd2..d07537ef8 100644
 +		}
 +		// AUTOSLICE: a slice knob moves in slices, ms or semitones, so go there in those clicks
 +		int32_t clicks;
-+		if (view.sliceKnobClicksTo(sound, params, button, which, pendingGold[k] + 64, &clicks)) {
++		if (sound != nullptr && view.sliceKnobClicksTo(sound, params, button, which, pendingGold[k] + 64, &clicks)) {
 +			if (clicks != 0) {
 +				view.sliceStartOneMsClicks = true;
 +				view.modEncoderAction(which, clicks);
@@ -79780,7 +81700,7 @@ index 51a40bfd2..d07537ef8 100644
 +	int32_t n = 0;
 +	for (; n < kMenuNameMax && n < static_cast<int32_t>(text.size()) && text[n] != '\0'; n++) {
 +		const char c = text[n];
-+		out[1 + n] = (c >= 0x20 && c <= 0x7E) ? c : '?';
++		out[1 + n] = (c >= 0x20 && c <= 0x7E) ? c : c == '\n' ? ' ' : '?';
 +	}
 +	out[0] = n;
 +	return n + 1;
@@ -80460,6 +82380,88 @@ index 51a40bfd2..d07537ef8 100644
 +		}
 +		return;
 +	}
++	if (data[2] == 32) {
++		// 03 20 00 = MIRROR, 03 20 01 <hi> <lo> <row> = LOCK on that track (and kit row, 127 = its selected one)
++		if (len >= 4 && (data[3] == 0 || len >= 7)) {
++			pendingLock = data[3] != 0 ? 1 : 0;
++			pendingLockIndex = data[3] != 0 ? (data[4] << 7) | data[5] : 0;
++			pendingLockRow = data[3] != 0 ? data[6] : 127;
++			uiTimerManager.setTimer(TimerName::COMPANION_PICK, 1);
++		}
++		return;
++	}
++	if (data[2] == 33) {
++		// 33 <button> <how> = one of the row of Deluge buttons (glass_buttons::Id and How)
++		if (len >= 5) {
++			deluge::glass_buttons::queue(data[3], data[4]);
++			uiTimerManager.setTimer(TimerName::COMPANION_PICK, 1);
++		}
++		return;
++	}
++	if (data[2] == 34) {
++		// 34 <button> <knob> <cc> = put that CC on a MIDI track's gold knob (1 upper, 0 lower), numbered as in GOLD
++		if (len >= 6 && data[3] < kNumModButtons && data[4] <= 1 && data[5] < 0x80) { // (not the end byte)
++			const int32_t k = data[3] * 2 + data[4];
++			pendingCc[k] = data[5];
++			pendingCcMask |= 1u << k;
++			uiTimerManager.setTimer(TimerName::COMPANION_PICK, 1);
++		}
++		return;
++	}
++	if (data[2] == 35) {
++		// 35 <cc> = send the names of the MIDI track's CCs, from that one on
++		if (len >= 4 && data[3] < 0x80) {
++			pendingCcNames = std::min<int32_t>(data[3], kNumRealCCNumbers);
++			uiTimerManager.setTimer(TimerName::COMPANION_PICK, 1);
++		}
++		return;
++	}
++	if (data[2] == 36) {
++		// 36 <on> = the mixer page is open (repeat about once a second) or closed
++		if (len >= 4) {
++			const bool was = mixerOn && AudioEngine::audioSampleTimer <= mixerUntil;
++			mixerOn = data[3] != 0;
++			mixerUntil = AudioEngine::audioSampleTimer + 3 * kSampleRate;
++			if (mixerOn && (!was || data[3] == 2)) {
++				mixerCount = -1; // Every strip (2 = asked for again)
++			}
++			if (mixerOn && !uiTimerManager.isTimerSet(TimerName::COMPANION_PANEL)) {
++				uiTimerManager.setTimer(TimerName::COMPANION_PANEL, 1);
++			}
++		}
++		return;
++	}
++	if (data[2] == 37) {
++		// 37 <track> <control> <hi> <lo> = move a mixer control there
++		if (len >= 7 && data[4] < NUM_MIXER_CONTROLS) {
++			queueMixer(data[3], data[4], false, (data[5] << 7) | data[6]);
++			uiTimerManager.setTimer(TimerName::COMPANION_PICK, 1);
++		}
++		return;
++	}
++	if (data[2] == 38) {
++		// 38 <track> <action> = a mixer button: 0 mute, 1 solo, 8 + control back to its default
++		if (len >= 5) {
++			queueMixer(data[3], data[4], true, 0);
++			uiTimerManager.setTimer(TimerName::COMPANION_PICK, 1);
++		}
++		return;
++	}
++	if (data[2] == 31) {
++		// 31 0 <hi> <lo> = from song view, open that session clip in its clip view (as a tap on its pads);
++		// 31 1 <track> <n> = from the arranger, open the clip of that track's n-th instance in the window
++		if (len >= 6) {
++			if (data[3] == 0) {
++				pendingOpenClip = (data[4] << 7) | data[5];
++			}
++			else if (data[3] == 1) {
++				pendingOpenLane = data[4];
++				pendingOpenInstance = data[5];
++			}
++			uiTimerManager.setTimer(TimerName::COMPANION_PICK, 1);
++		}
++		return;
++	}
 +	if (data[2] == 11) {
 +		// 11 <row> = select that kit row and open its sample's waveform (SHIFT + the sample start pad)
 +		if (len >= 4) {
@@ -80576,6 +82578,12 @@ index 51a40bfd2..d07537ef8 100644
 +	midiStateUntil = AudioEngine::audioSampleTimer + 2 * kSampleRate;
 +	if (data[2] == 0 || !wasActive) {
 +		featuresSent = false; // A new page (or a reload) learns the feature level again
++		lastLockLen = 0;      // And the lock state
++	}
++	if (data[2] == 0) {
++		setLock(false, 0, 0); // A new page starts in MIRROR
++		mixerOn = false;      // with the mixer closed
++		lockDropped = false;
 +	}
 +	// Mode 0, or a keepalive that starts a new subscription, sends everything
 +	sendStateIfChanged(data[2] == 0 || !wasActive);
@@ -80586,6 +82594,12 @@ index 51a40bfd2..d07537ef8 100644
 +	if (midiStateCable == nullptr || AudioEngine::audioSampleTimer > midiStateUntil || currentSong == nullptr
 +	    || sdRoutineLock || browserIsOpen()) {
 +		return; // The full state pass starts it again when it's safe
++	}
++	mixerOn = mixerOn && AudioEngine::audioSampleTimer <= mixerUntil;
++	static uint8_t mixerPoll = 0;
++	if (mixerOn && ++mixerPoll >= kMixerPolls) {
++		mixerPoll = 0;
++		sendMixer();
 +	}
 +	if (midiStateCable->sendBufferSpace() >= 360) {
 +		uint8_t panel[sizeof(lastPanel)];
@@ -80604,11 +82618,29 @@ index 51a40bfd2..d07537ef8 100644
 +			sendIfChanged(kSoundHeader, soundBody, soundLen, lastSound, lastSoundLen, false, 0);
 +			soundOpen = soundBody[1] != 0;
 +		}
-+		if (panel[1] == 0 && !soundOpen) {
++		static uint8_t goldPoll = 0;
++		if (goldIsMidi && ++goldPoll >= 3 && midiStateCable->sendBufferSpace() >= kGoldBodyMax + 16) {
++			goldPoll = 0;
++			uint8_t gold[kGoldBodyMax];
++			const int32_t goldLen = buildGold(gold);
++			sendIfChanged(kGoldHeader, gold, goldLen, lastGold, lastGoldLen, false, 0);
++		}
++		if (panel[1] == 0 && !soundOpen && !mixerOn && !goldIsMidi) {
 +			return; // Closed
 +		}
 +	}
 +	uiTimerManager.setTimer(TimerName::COMPANION_PANEL, kPanelPollMs);
++}
++
++bool HIDSysex::glassConnected() {
++	return midiStateCable != nullptr && AudioEngine::audioSampleTimer <= midiStateUntil && currentSong != nullptr;
++}
++
++PLACE_SDRAM_TEXT bool HIDSysex::toggleGlassMixer() {
++	const bool open = !(mixerOn && AudioEngine::audioSampleTimer <= mixerUntil);
++	pendingShowMixer = open ? 1 : 0;
++	sendStateIfChanged(false);
++	return open;
 +}
 +
 +void HIDSysex::sendStateIfChanged(bool force) {
@@ -80643,8 +82675,30 @@ index 51a40bfd2..d07537ef8 100644
 +
 +	// The feature level: once per subscription (requestState clears it), and again next time round if there wasn't room
 +	if (!featuresSent) {
-+		const uint8_t features[2] = {kStateVersion, kFeatureLevel};
-+		featuresSent = sendFramed(*midiStateCable, kFeaturesHeader, false, features, 2);
++		const uint8_t features[5] = {kStateVersion, kFeatureLevel, kBribesVersion[0], kBribesVersion[1],
++		                             kBribesVersion[2]};
++		featuresSent = sendFramed(*midiStateCable, kFeaturesHeader, false, features, sizeof(features));
++	}
++
++	if (pendingShowMixer >= 0) {
++		const uint8_t show[2] = {kStateVersion, static_cast<uint8_t>(pendingShowMixer)};
++		if (sendFramed(*midiStateCable, kShowMixerHeader, false, show, 2)) {
++			pendingShowMixer = -1;
++		}
++		else {
++			uiTimerManager.setTimer(TimerName::COMPANION_WAVE, 40);
++		}
++	}
++
++	// LOCK: on every subscription and when it changes (a dropped lock is reported once)
++	uint8_t lock[sizeof(lastLock)];
++	const int32_t lockLen = buildLock(lock);
++	if (force || lockLen != lastLockLen || memcmp(lock, lastLock, lockLen) != 0) {
++		if (sendFramed(*midiStateCable, kLockHeader, false, lock, lockLen)) {
++			memcpy(lastLock, lock, lockLen);
++			lastLockLen = lockLen;
++			lockDropped = false;
++		}
 +	}
 +
 +	uint8_t rows[kStateMaxRows + 2];
@@ -80790,7 +82844,7 @@ index 51a40bfd2..d07537ef8 100644
  void HIDSysex::sysexReceived(MIDICable& cable, uint8_t* data, int32_t len) {
  	if (len < 3) {
  		return;
-@@ -35,6 +6666,10 @@ void HIDSysex::sysexReceived(MIDICable& cable, uint8_t* data, int32_t len) {
+@@ -35,6 +7628,10 @@ void HIDSysex::sysexReceived(MIDICable& cable, uint8_t* data, int32_t len) {
  		readBlock(cable);
  		break;
  
@@ -80801,7 +82855,7 @@ index 51a40bfd2..d07537ef8 100644
  	default:
  		break;
  	}
-@@ -50,6 +6685,8 @@ void HIDSysex::requestOLEDDisplay(MIDICable& cable, uint8_t* data, int32_t len)
+@@ -50,6 +7647,8 @@ void HIDSysex::requestOLEDDisplay(MIDICable& cable, uint8_t* data, int32_t len)
  	else if (data[2] == 2 || data[2] == 3) {
  		// bool force = (data[4] == 3);
  		bool force = (data[2] == 3);
@@ -80810,7 +82864,7 @@ index 51a40bfd2..d07537ef8 100644
  		midiDisplayCable = &cable;
  		// two seconds
  		midiDisplayUntil = AudioEngine::audioSampleTimer + 2 * kSampleRate;
-@@ -68,6 +6705,30 @@ void HIDSysex::requestOLEDDisplay(MIDICable& cable, uint8_t* data, int32_t len)
+@@ -68,6 +7667,30 @@ void HIDSysex::requestOLEDDisplay(MIDICable& cable, uint8_t* data, int32_t len)
  			send7SegData(cable);
  		}
  	}
@@ -80841,7 +82895,7 @@ index 51a40bfd2..d07537ef8 100644
  	// else if (data[4] == 4) { // SWAP
  	else if (data[2] == 4) { // SWAP
  		deluge::hid::display::swapDisplayType();
-@@ -79,6 +6740,12 @@ void HIDSysex::sendDisplayIfChanged() {
+@@ -79,6 +7702,12 @@ void HIDSysex::sendDisplayIfChanged() {
  	// NB: timer is only used for throttling, under good conditions sending
  	// is driven by the display subsystem only
  	uiTimerManager.unsetTimer(TimerName::SYSEX_DISPLAY);
@@ -80854,7 +82908,7 @@ index 51a40bfd2..d07537ef8 100644
  	if (midiDisplayCable == nullptr || AudioEngine::audioSampleTimer > midiDisplayUntil) {
  		return;
  	}
-@@ -89,10 +6756,12 @@ void HIDSysex::sendDisplayIfChanged() {
+@@ -89,10 +7718,12 @@ void HIDSysex::sendDisplayIfChanged() {
  		return;
  	}
  
@@ -80869,7 +82923,7 @@ index 51a40bfd2..d07537ef8 100644
  		send7SegData(*midiDisplayCable);
  	}
  }
-@@ -236,3 +6905,506 @@ void HIDSysex::readBlock(MIDICable& cable) {
+@@ -236,3 +7867,610 @@ void HIDSysex::readBlock(MIDICable& cable) {
  	                                     // 		device->sendSysex(reply, packed + 7); //
  	cable.sendSysex(reply, packed + 10); //
  }
@@ -81054,7 +83108,7 @@ index 51a40bfd2..d07537ef8 100644
 +
 +/// A panel control touched: the mod button whose gold knobs hold its param lights, so the knobs turn it; with
 +/// SHORTCUT on, its setting opens too, as SHIFT and its shortcut pad would
-+void runPendingTouch() {
++PLACE_SDRAM_TEXT void runPendingTouch() {
 +	const int32_t kind = pendingTouchKind;
 +	const int32_t id = pendingTouchId;
 +	const bool shortcut = pendingTouchShortcut;
@@ -81158,16 +83212,45 @@ index 51a40bfd2..d07537ef8 100644
 +
 +namespace {
 +/// The tablet's other actions. Returns true if one wants to run again.
-+bool runPendingActions() {
++PLACE_SDRAM_TEXT bool runPendingActions() {
 +	if (sdRoutineLock) {
 +		return pendingMarkerType >= 0 || pendingKnobX >= 0 || pendingCommand >= 0 || pendingClip >= 0
-+		       || pendingSection >= 0 || pendingKitRow >= 0 || pendingUsbOutput >= 0 || pendingModButton >= 0
-+		       || pendingPanelMask != 0 || pendingBrophetMask != 0 || pendingWaveMask != 0 || numPendingKnobs != 0
-+		       || pendingGoldMask != 0 || pendingDrumMask != 0 || pendingDrumRow >= 0 || numPendingAuditions != 0
++		       || pendingOpenClip >= 0 || pendingOpenLane >= 0 || pendingSection >= 0 || pendingKitRow >= 0
++		       || pendingUsbOutput >= 0 || pendingModButton >= 0 || pendingPanelMask != 0 || pendingBrophetMask != 0
++		       || pendingWaveMask != 0 || numPendingKnobs != 0 || pendingGoldMask != 0 || pendingCcMask != 0
++		       || pendingCcNames >= 0 || pendingDrumMask != 0 || pendingDrumRow >= 0 || numPendingAuditions != 0
 +		       || pendingTouchKind >= 0 || pendingSoundMask[0] != 0 || pendingSoundMask[1] != 0
-+		       || pendingOpenSetting >= 0;
++		       || pendingOpenSetting >= 0 || pendingLock >= 0 || numPendingMixer != 0
++		       || deluge::glass_buttons::pending();
 +	}
 +	bool again = false;
++	if (pendingLock >= 0) {
++		// First: moves sent after the lock tap were made on the locked sound
++		if (!browserIsOpen()) {
++			setLock(pendingLock == 1, pendingLockIndex, pendingLockRow);
++			refreshPanels = true;
++			HIDSysex::sendStateIfChanged(true); // Everything again, for the locked track (or the hardware's)
++		}
++		else {
++			again = true; // A preset is loading: try again once it's done
++		}
++		if (!again) {
++			pendingLock = -1;
++		}
++	}
++	if (pendingDrumRow >= 0 && lockedOutput() != nullptr) {
++		// Locked: the row is Glass's own choice, the hardware's selected row stays where it is
++		InstrumentClip* clip = currentKitClip();
++		if (clip != nullptr && !browserIsOpen() && pendingDrumRow < clip->noteRows.getNumElements()) {
++			NoteRow* row = clip->noteRows.getElement(pendingDrumRow);
++			if (row != nullptr && row->drum != nullptr && clip->output == lockOutput) {
++				lockDrum = row->drum;
++				refreshPanels = true;
++				uiTimerManager.setTimer(TimerName::COMPANION_WAVE, 10); // Send the new row's state soon
++			}
++		}
++		pendingDrumRow = -1;
++	}
 +	if (pendingDrumRow >= 0) {
 +		// Before the moves: they were made for the row the tablet showed, so a row change first would put them on the
 +		// new one. Moves made after this tap arrive after it.
@@ -81203,9 +83286,20 @@ index 51a40bfd2..d07537ef8 100644
 +		runPendingKnobs();
 +	}
 +	if (pendingModButton >= 0) {
-+		view.modButtonAction(pendingModButton, true);
-+		view.modButtonAction(pendingModButton, false);
++		if (glassIsHardware()) {
++			view.modButtonAction(pendingModButton, true);
++			view.modButtonAction(pendingModButton, false);
++		}
++		else {
++			lockedModButton(pendingModButton); // The locked sound's own lit pair; the hardware's stays
++		}
 +		pendingModButton = -1;
++	}
++	if (pendingCcMask != 0) {
++		runPendingCc();
++	}
++	if (pendingCcNames >= 0) {
++		sendCcNames();
 +	}
 +	if (pendingGoldMask != 0) {
 +		runPendingGold();
@@ -81231,6 +83325,9 @@ index 51a40bfd2..d07537ef8 100644
 +			item->companionSet(value);
 +		}
 +	}
++	if (numPendingMixer != 0) {
++		runPendingMixer();
++	}
 +	if (pendingUsbOutput >= 0) {
 +		int32_t n = 0;
 +		for (Output* o = currentSong != nullptr ? currentSong->firstOutput : nullptr; o != nullptr; o = o->next, n++) {
@@ -81247,6 +83344,11 @@ index 51a40bfd2..d07537ef8 100644
 +		}
 +		pendingUsbOutput = -1;
 +		HIDSysex::sendStateIfChanged(false);
++	}
++	if ((pendingKitRow >= 0 || pendingKnobX >= 0) && !glassIsHardware()) {
++		// Locked on another sound: these open screens on the Deluge for the sound it edits, not the one Glass shows
++		pendingKitRow = -1;
++		pendingKnobX = -1;
 +	}
 +	if (pendingKitRow >= 0) {
 +		InstrumentClip* clip = currentKitClip();
@@ -81296,11 +83398,26 @@ index 51a40bfd2..d07537ef8 100644
 +			playbackHandler.recordButtonPressed();
 +			pendingCommand = -1;
 +			break;
++		case 6: {
++			// SONG: leave the clip (or the menu over it) for song view, or for the arranger if the clip was entered
++			// from there, as the SONG button does. Nothing when already there (the button would then swap song view
++			// and arranger), nor under a browser or picker.
++			UI* root = getRootUI();
++			UI* now = getCurrentUI();
++			if (!pendingCommandDown
++			    && (root == nullptr || root == &sessionView || root == &arrangerView
++			        || (now != root && now != &soundEditor))) {
++				pendingCommand = -1;
++				break;
++			}
++			[[fallthrough]];
++		}
 +		case 2:
 +		case 3: {
 +			// Press, then let go on the next run, like a finger on the button
-+			const deluge::hid::Button button =
-+			    pendingCommand == 2 ? deluge::hid::button::SELECT_ENC : deluge::hid::button::BACK;
++			const deluge::hid::Button button = pendingCommand == 2   ? deluge::hid::button::SELECT_ENC
++			                                   : pendingCommand == 3 ? deluge::hid::button::BACK
++			                                                         : deluge::hid::button::SESSION_VIEW;
 +			const ActionResult result = Buttons::buttonAction(button, !pendingCommandDown, false);
 +			if (result == ActionResult::REMIND_ME_OUTSIDE_CARD_ROUTINE) {
 +				again = true;
@@ -81327,6 +83444,9 @@ index 51a40bfd2..d07537ef8 100644
 +			break;
 +		}
 +	}
++	if (deluge::glass_buttons::pending() && deluge::glass_buttons::run()) {
++		again = true;
++	}
 +	if (pendingClip >= 0) {
 +		if (pendingClip < currentSong->sessionClips.getNumElements()) {
 +			session.toggleClipStatus(currentSong->sessionClips.getClipAtIndex(pendingClip), nullptr, false,
@@ -81334,6 +83454,44 @@ index 51a40bfd2..d07537ef8 100644
 +			uiNeedsRendering(getCurrentUI(), 0xFFFFFFFF, 0xFFFFFFFF);
 +		}
 +		pendingClip = -1;
++	}
++	if (pendingOpenClip >= 0) {
++		// As a short press on the clip's pads in song view. Not while recording to the arranger (the pads refuse too).
++		if (getRootUI() == &sessionView && getCurrentUI() == &sessionView && currentUIMode == UI_MODE_NONE
++		    && playbackHandler.recording != RecordingMode::ARRANGEMENT
++		    && pendingOpenClip < currentSong->sessionClips.getNumElements()) {
++			sessionView.transitionToViewForClip(currentSong->sessionClips.getClipAtIndex(pendingOpenClip));
++		}
++		pendingOpenClip = -1;
++	}
++	if (pendingOpenLane >= 0) {
++		// As a short press on that clip instance in the arranger. The instance is found as ARRANGER counted it: the
++		// track's n-th instance touching the window.
++		if (getRootUI() == &arrangerView && getCurrentUI() == &arrangerView && currentUIMode == UI_MODE_NONE
++		    && playbackHandler.recording != RecordingMode::ARRANGEMENT) {
++			Output* o = currentSong->firstOutput;
++			for (int32_t n = 0; o != nullptr && n < pendingOpenLane; n++) {
++				o = o->next;
++			}
++			if (o != nullptr) {
++				int64_t start;
++				int64_t width;
++				arrangerWindow(start, width);
++				int32_t seen = 0;
++				for (int32_t k = 0; k < o->clipInstances.getNumElements(); k++) {
++					ClipInstance* instance = o->clipInstances.getElement(k);
++					const int64_t a = instance->pos;
++					if (a + instance->length <= start || a >= start + width) {
++						continue;
++					}
++					if (seen++ == pendingOpenInstance) {
++						arrangerView.openClipInstance(o, instance);
++						break;
++					}
++				}
++			}
++		}
++		pendingOpenLane = -1;
 +	}
 +	if (pendingSection >= 0) {
 +		if (pendingSection < kMaxNumSections) {
@@ -81377,7 +83535,7 @@ index 51a40bfd2..d07537ef8 100644
 +	pendingPick = -1;
 +}
 diff --git a/src/deluge/hid/hid_sysex.h b/src/deluge/hid/hid_sysex.h
-index 1bb0b8a2b..eeaee1443 100644
+index 1bb0b8a2b..42f8bf5da 100644
 --- a/src/deluge/hid/hid_sysex.h
 +++ b/src/deluge/hid/hid_sysex.h
 @@ -1,5 +1,6 @@
@@ -81387,7 +83545,7 @@ index 1bb0b8a2b..eeaee1443 100644
  
  namespace HIDSysex {
  void requestOLEDDisplay(MIDICable& cable, uint8_t* data, int32_t len);
-@@ -10,4 +11,23 @@ void sendOLEDDataDelta(MIDICable& cable, bool force);
+@@ -10,4 +11,27 @@ void sendOLEDDataDelta(MIDICable& cable, bool force);
  void send7SegData(MIDICable& cable);
  void sendDisplayIfChanged();
  void readBlock(MIDICable& cable);
@@ -81399,6 +83557,10 @@ index 1bb0b8a2b..eeaee1443 100644
 +/// And 0x5D FEATURES once per subscription: version 0, feature level (1 = the first build that sends it).
 +void requestState(MIDICable& cable, uint8_t* data, int32_t len);
 +void sendStateIfChanged(bool force = false);
++/// Whether a Glass page is listening
++bool glassConnected();
++/// Ask Glass to open its mixer, or to close it if it's open (0x60). Returns true for open.
++bool toggleGlassMixer();
 +/// Just the engine panel (BRUNO106 / BROPHET), from the COMPANION_PANEL UI timer while one is showing
 +void sendPanelIfChanged();
 +/// Copy display text for the companion screen (up to 40 characters) and find which l10n string it is, by pointer
@@ -109005,11 +111167,347 @@ index 052179a8e..5c2acfcf4 100644
  
  private:
  	int32_t multiplier;
+diff --git a/src/image_unpack.c b/src/image_unpack.c
+new file mode 100644
+index 000000000..ef04c8549
+--- /dev/null
++++ b/src/image_unpack.c
+@@ -0,0 +1,298 @@
++/*
++ * Bribeluge: unpacks the SDRAM part of the firmware image at startup.
++ *
++ * scripts/pack_image.py deflates everything that lives in SDRAM (UI code, load/save, strings, unwind tables), so the
++ * .bin the boot loader copies into on-chip RAM stays below the boot loader's own stack. An .elf loaded directly isn't
++ * packed: imageUnpack() then returns false and resetprg copies the sections as before.
++ *
++ * Runs before constructors and before any SDRAM code exists: it must stay in on-chip RAM and call nothing.
++ *
++ * This file is part of The Synthstrom Audible Deluge Firmware, GPL v3 or later (see LICENSE).
++ */
++#include "image_unpack.h"
++
++#define MAX_BITS 15
++
++#define FAST_BITS 10 // Codes up to this long are looked up in one go
++
++struct Huffman {
++	uint16_t count[MAX_BITS + 1];
++	uint16_t symbol[288];
++	uint16_t fast[1 << FAST_BITS]; ///< By the next bits: length << 9 | symbol, or 0 for a longer code
++};
++
++struct Stream {
++	uint8_t const* in;
++	uint8_t const* inEnd;
++	uint8_t* out;
++	uint8_t* outStart;
++	uint8_t* outEnd;
++	uint32_t hold;
++	uint32_t have;
++	uint32_t bad;
++};
++
++static inline void refill(struct Stream* s) {
++	while (s->have <= 24 && s->in < s->inEnd) {
++		s->hold |= (uint32_t)*s->in++ << s->have;
++		s->have += 8;
++	}
++}
++
++static inline uint32_t bits(struct Stream* s, uint32_t need) {
++	if (s->have < need) {
++		refill(s);
++		if (s->have < need) {
++			s->bad = 1;
++			return 0;
++		}
++	}
++	const uint32_t value = s->hold & ((1u << need) - 1);
++	s->hold >>= need;
++	s->have -= need;
++	return value;
++}
++
++static int32_t decodeSlow(struct Stream* s, struct Huffman const* h) {
++	int32_t code = 0;
++	int32_t first = 0;
++	int32_t index = 0;
++	for (uint32_t len = 1; len <= MAX_BITS; len++) {
++		code |= (int32_t)bits(s, 1);
++		const int32_t count = h->count[len];
++		if (code - count < first) {
++			return h->symbol[index + (code - first)];
++		}
++		index += count;
++		first = (first + count) << 1;
++		code <<= 1;
++	}
++	s->bad = 1;
++	return 256;
++}
++
++static inline int32_t decode(struct Stream* s, struct Huffman const* h) {
++	if (s->have < MAX_BITS) {
++		refill(s);
++	}
++	const uint32_t entry = h->fast[s->hold & ((1 << FAST_BITS) - 1)];
++	if (entry != 0 && (entry >> 9) <= s->have) {
++		s->hold >>= entry >> 9;
++		s->have -= entry >> 9;
++		return (int32_t)(entry & 511);
++	}
++	return decodeSlow(s, h);
++}
++
++static void construct(struct Huffman* h, uint8_t const* length, uint32_t n) {
++	uint16_t offsets[MAX_BITS + 1];
++	for (uint32_t len = 0; len <= MAX_BITS; len++) {
++		h->count[len] = 0;
++	}
++	for (uint32_t i = 0; i < n; i++) {
++		h->count[length[i]]++;
++	}
++	offsets[1] = 0;
++	for (uint32_t len = 1; len < MAX_BITS; len++) {
++		offsets[len + 1] = offsets[len] + h->count[len];
++	}
++	for (uint32_t i = 0; i < n; i++) {
++		if (length[i] != 0) {
++			h->symbol[offsets[length[i]]++] = (uint16_t)i;
++		}
++	}
++	h->count[0] = 0;
++
++	for (uint32_t i = 0; i < (1 << FAST_BITS); i++) {
++		h->fast[i] = 0;
++	}
++	uint32_t code = 0;
++	uint32_t index = 0;
++	for (uint32_t len = 1; len <= FAST_BITS; len++) {
++		for (uint32_t i = 0; i < h->count[len]; i++, code++) {
++			// Codes arrive top bit first: turn them round, then fill every entry that starts with this one
++			uint32_t reversed = 0;
++			for (uint32_t bit = 0; bit < len; bit++) {
++				reversed |= ((code >> bit) & 1) << (len - 1 - bit);
++			}
++			const uint16_t entry = (uint16_t)(len << 9 | h->symbol[index++]);
++			for (uint32_t at = reversed; at < (1 << FAST_BITS); at += 1u << len) {
++				h->fast[at] = entry;
++			}
++		}
++		code <<= 1;
++	}
++}
++
++static void codes(struct Stream* s, struct Huffman const* lengths, struct Huffman const* distances) {
++	static const uint16_t lengthBase[29] = {3,  4,  5,  6,  7,  8,  9,  10, 11,  13,  15,  17,  19,  23, 27,
++	                                        31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258};
++	static const uint8_t lengthExtra[29] = {0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2,
++	                                        2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0};
++	static const uint16_t distBase[30] = {1,    2,    3,    4,    5,    7,    9,    13,    17,    25,
++	                                      33,   49,   65,   97,   129,  193,  257,  385,   513,   769,
++	                                      1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577};
++	static const uint8_t distExtra[30] = {0, 0, 0, 0, 1, 1, 2, 2,  3,  3,  4,  4,  5,  5,  6,
++	                                      6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13};
++	while (!s->bad) {
++		int32_t symbol = decode(s, lengths);
++		if (symbol == 256) {
++			return;
++		}
++		if (symbol < 256) {
++			if (s->out >= s->outEnd) {
++				s->bad = 1;
++				return;
++			}
++			*s->out++ = (uint8_t)symbol;
++			continue;
++		}
++		symbol -= 257;
++		if (symbol >= 29) {
++			s->bad = 1;
++			return;
++		}
++		uint32_t len = lengthBase[symbol] + bits(s, lengthExtra[symbol]);
++		symbol = decode(s, distances);
++		if (symbol >= 30) {
++			s->bad = 1;
++			return;
++		}
++		const uint32_t dist = distBase[symbol] + bits(s, distExtra[symbol]);
++		if (s->bad || dist > (uint32_t)(s->out - s->outStart) || len > (uint32_t)(s->outEnd - s->out)) {
++			s->bad = 1;
++			return;
++		}
++		uint8_t const* from = s->out - dist;
++		while (len--) {
++			*s->out++ = *from++;
++		}
++	}
++}
++
++static void storedBlock(struct Stream* s) {
++	bits(s, s->have & 7); // On to the next whole byte
++	const uint32_t len = bits(s, 16);
++	const uint32_t check = bits(s, 16);
++	if (s->bad || len != (check ^ 0xFFFF) || len > (uint32_t)(s->outEnd - s->out)) {
++		s->bad = 1;
++		return;
++	}
++	for (uint32_t i = 0; i < len; i++) {
++		*s->out++ = (uint8_t)bits(s, 8);
++	}
++}
++
++static void fixedBlock(struct Stream* s) {
++	uint8_t length[288];
++	struct Huffman lengths;
++	struct Huffman distances;
++	for (uint32_t i = 0; i < 288; i++) {
++		length[i] = (i < 144) ? 8 : (i < 256) ? 9 : (i < 280) ? 7 : 8;
++	}
++	construct(&lengths, length, 288);
++	for (uint32_t i = 0; i < 30; i++) {
++		length[i] = 5;
++	}
++	construct(&distances, length, 30);
++	codes(s, &lengths, &distances);
++}
++
++static void dynamicBlock(struct Stream* s) {
++	static const uint8_t order[19] = {16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15};
++	uint8_t length[320];
++	struct Huffman lengths;
++	struct Huffman distances;
++	const uint32_t numLengths = bits(s, 5) + 257;
++	const uint32_t numDistances = bits(s, 5) + 1;
++	const uint32_t numCodes = bits(s, 4) + 4;
++	if (numLengths > 286 || numDistances > 30) {
++		s->bad = 1;
++		return;
++	}
++	for (uint32_t i = 0; i < 19; i++) {
++		length[order[i]] = (i < numCodes) ? (uint8_t)bits(s, 3) : 0;
++	}
++	construct(&lengths, length, 19);
++	for (uint32_t i = 0; i < numLengths + numDistances && !s->bad;) {
++		const int32_t symbol = decode(s, &lengths);
++		if (symbol < 16) {
++			length[i++] = (uint8_t)symbol;
++			continue;
++		}
++		uint8_t value = 0;
++		uint32_t repeat;
++		if (symbol == 16) {
++			if (i == 0) {
++				s->bad = 1;
++				return;
++			}
++			value = length[i - 1];
++			repeat = 3 + bits(s, 2);
++		}
++		else if (symbol == 17) {
++			repeat = 3 + bits(s, 3);
++		}
++		else {
++			repeat = 11 + bits(s, 7);
++		}
++		if (i + repeat > numLengths + numDistances) {
++			s->bad = 1;
++			return;
++		}
++		while (repeat--) {
++			length[i++] = value;
++		}
++	}
++	if (s->bad) {
++		return;
++	}
++	construct(&lengths, length, numLengths);
++	construct(&distances, length + numLengths, numDistances);
++	codes(s, &lengths, &distances);
++}
++
++bool imageUnpack(struct PackedImage const* image, uint8_t* out, uint32_t outSize) {
++	if (image->magic != PACKED_IMAGE_MAGIC || image->unpackedSize != outSize
++	    || image->packedSize != ~image->packedSizeCheck) {
++		return false;
++	}
++	struct Stream s = {image->data, image->data + image->packedSize, out, out, out + outSize, 0, 0, 0};
++	uint32_t last;
++	do {
++		last = bits(&s, 1);
++		switch (bits(&s, 2)) {
++		case 0:
++			storedBlock(&s);
++			break;
++		case 1:
++			fixedBlock(&s);
++			break;
++		case 2:
++			dynamicBlock(&s);
++			break;
++		default:
++			s.bad = 1;
++		}
++	} while (!last && !s.bad);
++
++	uint32_t a = 1;
++	uint32_t b = 0;
++	for (uint8_t const* p = out; p < s.out; p++) {
++		a += *p;
++		if (a >= 65521) {
++			a -= 65521;
++		}
++		b += a;
++		if (b >= 65521) {
++			b -= 65521;
++		}
++	}
++	if (s.bad || s.out != s.outEnd || ((b << 16) | a) != image->checksum) {
++		// A damaged image: stop here rather than run it. Flashing again fixes it (the boot loader is untouched).
++		while (1) {
++			__asm__ volatile("nop");
++		}
++	}
++	return true;
++}
+diff --git a/src/image_unpack.h b/src/image_unpack.h
+new file mode 100644
+index 000000000..f2f891da9
+--- /dev/null
++++ b/src/image_unpack.h
+@@ -0,0 +1,18 @@
++#pragma once
++#include <stdbool.h>
++#include <stdint.h>
++
++#define PACKED_IMAGE_MAGIC 0x315A5242u // "BRZ1"
++
++/// What scripts/pack_image.py leaves where the first SDRAM section's load image would be
++struct PackedImage {
++	uint32_t magic;
++	uint32_t unpackedSize;
++	uint32_t packedSize;
++	uint32_t packedSizeCheck; ///< ~packedSize
++	uint32_t checksum;        ///< Adler-32 of the unpacked bytes
++	uint8_t data[];           ///< Raw deflate
++};
++
++/// Unpack to out. False (nothing touched) if this image isn't packed. Never returns if it is damaged.
++bool imageUnpack(struct PackedImage const* image, uint8_t* out, uint32_t outSize);
 diff --git a/src/resetprg.c b/src/resetprg.c
-index 6fd583ca0..b69acc536 100644
+index 6fd583ca0..cb03cf993 100644
 --- a/src/resetprg.c
 +++ b/src/resetprg.c
-@@ -81,7 +81,10 @@ extern void __libc_init_array(void);
+@@ -61,6 +61,7 @@
+ #include "RZA1/uart/sio_char.h" // IWYU pragma: keep false positive, needed for R_INTC_Init
+ #include "definitions.h"        // IWYU pragma: keep false positive, needed for memory limits
+ #include "deluge/deluge.h"
++#include "image_unpack.h"
+ #include <string.h> //memset
+ 
+ #if defined(__thumb2__) || (defined(__thumb__) && defined(__ARM_ARCH_6M__))
+@@ -81,7 +82,10 @@ extern void __libc_init_array(void);
  
  extern uint32_t __reloc_sections_start__;
  extern uint32_t __reloc_sections_end__;
@@ -109021,7 +111519,7 @@ index 6fd583ca0..b69acc536 100644
  extern uint32_t __frunk_bss_start;
  extern uint32_t __frunk_bss_end;
  extern uint32_t __sdram_bss_start;
-@@ -111,8 +114,9 @@ static void emptySection(uint32_t* start, uint32_t* end) {
+@@ -111,8 +115,9 @@ static void emptySection(uint32_t* start, uint32_t* end) {
  	}
  }
  
@@ -109033,7 +111531,7 @@ index 6fd583ca0..b69acc536 100644
  	uint32_t* dst = start;
  	while (dst < end) {
  		*dst = *src; // Copy to SDRAM
-@@ -193,10 +197,21 @@ void resetprg(void) {
+@@ -193,10 +198,30 @@ void resetprg(void) {
  	const uint32_t SDRAM_SIZE = EXTERNAL_MEMORY_END - EXTERNAL_MEMORY_BEGIN;
  	memset((void*)EXTERNAL_MEMORY_BEGIN, 0, SDRAM_SIZE);
  
@@ -109041,10 +111539,19 @@ index 6fd583ca0..b69acc536 100644
 -	relocateSDRAMSection(&__sdram_text_start, &__sdram_text_end);
 -	relocateSDRAMSection(&__sdram_data_start, &__sdram_data_end);
 -	relocateSDRAMSection(&__sdram_rodata_start, &__sdram_rodata_end);
-+	relocateSDRAMSection(&__reloc_sections_start__, &__reloc_sections_end__, &__reloc_sections_load);
-+	relocateSDRAMSection(&__sdram_text_start, &__sdram_text_end, &__sdram_text_load);
-+	relocateSDRAMSection(&__sdram_data_start, &__sdram_data_end, &__sdram_data_load);
-+	relocateSDRAMSection(&__sdram_rodata_start, &__sdram_rodata_end, &__sdram_rodata_load);
++	// Bribes: the released .bin has all of this packed (scripts/pack_image.py). An .elf loaded directly has it plain.
++	uint8_t* const sdramImage = (uint8_t*)&__sdram_text_start;
++	struct PackedImage const* const packed = (struct PackedImage const*)&__sdram_text_load;
++	if (imageUnpack(packed, sdramImage, (uint32_t)((uint8_t*)&__reloc_sections_end__ - sdramImage))) {
++		// Clear it in internal ram, as below: the heap goes there
++		memset((void*)packed, 0, sizeof(struct PackedImage) + packed->packedSize);
++	}
++	else {
++		relocateSDRAMSection(&__reloc_sections_start__, &__reloc_sections_end__, &__reloc_sections_load);
++		relocateSDRAMSection(&__sdram_text_start, &__sdram_text_end, &__sdram_text_load);
++		relocateSDRAMSection(&__sdram_data_start, &__sdram_data_end, &__sdram_data_load);
++		relocateSDRAMSection(&__sdram_rodata_start, &__sdram_rodata_end, &__sdram_rodata_load);
++	}
 +
 +	// Relocated instructions were written through the data cache. Make them
 +	// visible to instruction fetch before constructors can call UI methods.
@@ -111100,7 +113607,7 @@ index 000000000..d801dfeea
 +	CHECK(Patch::isUsedBy(Patch::SNAPPY_DECAY, Engine::TIA));
 +}
 diff --git a/website/src/content/docs/features/community_features.mdx b/website/src/content/docs/features/community_features.mdx
-index ee946b0b2..e6157f6f3 100644
+index ee946b0b2..d958a25b6 100644
 --- a/website/src/content/docs/features/community_features.mdx
 +++ b/website/src/content/docs/features/community_features.mdx
 @@ -794,6 +794,48 @@ Here is a list of features that have been added to the firmware as a list, group
@@ -111160,7 +113667,7 @@ index ee946b0b2..e6157f6f3 100644
      1. Connect Deluge to norns with a USB cable for MIDI.
      2. Install [Midigrid](https://llllllll.co/t/midigrid-use-launchpads-midi-grid-controllers-with-norns/42336/) on your norns, turn on the mod, set to 128 grid size.
      3. Turn on two features in the `COMMUNITY FEATURES` menu (via `SETTINGS > COMMUNITY FEATURES`): "Highlight
-@@ -1327,6 +1368,27 @@ for the Lumi Keys Studio Edition, described below.
+@@ -1327,6 +1368,47 @@ for the Lumi Keys Studio Edition, described below.
    - While Lumi has limited options for MPE separation, it will be configured to align with the dominant MPE range
      defined on the Deluge (upper or lower dominant).
  
@@ -111185,10 +113692,30 @@ index ee946b0b2..e6157f6f3 100644
 +  - An M-VAVE FM-1 with the BribeFM1 firmware can play synth and kit tracks for the Deluge over USB.
 +  - See [FM-1 Satellite](/features/fm1_satellite) for details.
 +
++## 4.13 - Bribeluge Glass: Mixer, Lock and Deluge Buttons <Badge text="Bribeluge v1.81" variant="tip" />
++
++These work with [Bribeluge Glass](https://www.thisisbribery.com/bribeluge/glass/), the browser page that talks to the
++Deluge over USB. Without Glass connected nothing here changes how the Deluge behaves.
++
++- **Mixer.** Every track in the song as a channel strip on Glass, working both ways: level, pan, filter, reverb, delay,
++  saturation, mute and solo.
++  - In Song View (rows or grid) and Arranger View, hold the :key[Level/Pan] mod button and press :key[Keyboard] to open
++    or close it on Glass. The display shows `MIX` or `SONG` (OLED: `Glass mixer` / `Glass song`). With no Glass
++    connected the combination does what it did before.
++- **Lock.** Glass stays on one track while you work on another on the Deluge. The lock goes when the track is deleted or
++  another song is loaded.
++- **Deluge buttons.** `SONG`, `CLIP`, `BACK`, `UNDO`, `REDO`, `SELECT` (with `SHIFT`), `SYNTH`, `KIT`, `MIDI`, `CV` and
++  `AUDIO`. The track types change the current track, open its types or presets, or make a new track.
++  - `BACK` goes up one level and never undoes.
++- **Gold knobs on MIDI tracks.** Glass shows the 16 gold knobs of a MIDI track with the CC each one sends, named from the
++  track's [MIDI device definition file](#472---saveload-midi-cc-labels--midi-device-definition-file) if it has one, and
++  can put a CC, pitch bend, channel pressure or the mod wheel on any of them. It's saved with the song, as when you
++  choose it on the Deluge (hold the gold knob and turn :key[Select]).
++
  ## 5. Community Features Menu (aka Runtime Settings)
  
  In the main menu of the Deluge (accessed by pressing both "SHIFT" + the "SELECT" encoder) there is
-@@ -1374,6 +1436,8 @@ Note: these settings are saved to `SETTINGS/CommunityFeatures.XML` on your SD ca
+@@ -1374,6 +1456,8 @@ Note: these settings are saved to `SETTINGS/CommunityFeatures.XML` on your SD ca
    - With the "7SEG" mode, the deluge will boot with the emulated display.
    - This option is technically available also on deluge with 7SEG hardware. But as you need an external display to
      render the OLED screen, it is of more limited use.
@@ -111197,7 +113724,7 @@ index ee946b0b2..e6157f6f3 100644
  - `KB View Sidebar Menu Exit (EXIT)` <Badge text="c1.1" variant="tip" />
    - When On, while in the `SETTINGS` or `SOUND` menu of `KEYBOARD VIEW`, pressing the top left sidebar pad will immediately exit the menu.
  - `Launch Event Playhead (PLAY)` <Badge text="c1.2" variant="tip" />
-@@ -1400,6 +1464,9 @@ Note: these settings are saved to `SETTINGS/CommunityFeatures.XML` on your SD ca
+@@ -1400,6 +1484,9 @@ Note: these settings are saved to `SETTINGS/CommunityFeatures.XML` on your SD ca
    - `Off` disables the coloured shortcut overlay.
    - `On - Menu only (MENU)` (default) shows it while holding Shift in a sound editing menu.
    - `On - Menu + Clip (FULL)` also shows it while holding Shift in instrument and audio clip views.
@@ -111206,6 +113733,20 @@ index ee946b0b2..e6157f6f3 100644
 +    is on. Off by default. See [FM-1 Satellite](/features/fm1_satellite).
  
  ## 6. Sysex Handling
+ 
+@@ -1412,6 +1499,13 @@ centric features.
+   debugging. (`./dbt sysex-logging <port_number>`)
+ - (#295) <Badge text="c1.0" variant="tip" /> Load firmware over USB. As this could be a security risk, it must be enabled in community feature
+   settings. (`./dbt loadfw <port_number> <hex_key> <firmware_file_path>`)
++- Bribeluge v1.81: the messages behind [Glass](#413---bribeluge-glass-mixer-lock-and-deluge-buttons) are listed at
++  [thisisbribery.com/bribeluge/glass](https://www.thisisbribery.com/bribeluge/glass/#protocol). New in this version, after
++  the display header `F0 00 21 7B 01 02`:
++  - To the Deluge: `03 1F` open a clip, `03 20` mirror or lock, `03 21` a button, `03 22` put a CC on a MIDI track's gold
++    knob, `03 23` ask for CC names, `03 24` to `03 26` the mixer.
++  - From the Deluge: `5D` now ends with the feature level (4) and the Bribeluge version, `5E` lock, `5F` mixer, `60` show
++    the mixer, `61` CC names.
+ 
+ ## 7. Compiletime settings
  
 diff --git a/website/src/content/docs/features/drum_synth.mdx b/website/src/content/docs/features/drum_synth.mdx
 new file mode 100644

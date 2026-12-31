@@ -1,6 +1,6 @@
 <a id="readme-top"></a>
 
-# BRIBELUGE: Deluge Bribes FW beta 1.81.2
+# BRIBELUGE: Deluge Bribes FW beta 1.81.3
 
 > **Contributing and beta testing:** anyone is welcome to contribute and beta test. Please send bug reports and feature requests through the [Issues](https://github.com/thisisbribery/deluge-bribes-v1/issues) tab, and code changes through [Pull requests](https://github.com/thisisbribery/deluge-bribes-v1/pulls). Fair warning: I'm not overly responsive, and this won't turn into a wild free-for-all feature set. It's designed to be a contained set of instruments. Open to input though! This repo is for Bribeluge only: to contribute to the Deluge firmware itself, go to the [community firmware](https://github.com/SynthstromAudible/DelugeFirmware) ([delugecommunity.com](https://delugecommunity.com/)).
 
@@ -10,7 +10,7 @@ I build Bribeluge for those who want more wonk, more destruction options, more s
 
 **Built on the community firmware:** Bribeluge is a set of additions. The firmware underneath is the work of Rohan Hill and Synthstrom Audible, who made the Deluge and open sourced its firmware, and of the volunteers who have built the [Deluge Community Firmware](https://delugecommunity.com/) since. Anything Bribeluge does that isn't in the numbered list below is theirs, not mine: see the community firmware's own [feature list](https://github.com/SynthstromAudible/DelugeFirmware/blob/v1.3.1/docs/community_features.md). More in [Design and credit](#design-and-credit).
 
-**Source code (GPL-3.0):** the complete source, with the community firmware's full history and contributors, is at [thisisbribery/DelugeFirmware](https://github.com/thisisbribery/DelugeFirmware), a fork of the community firmware. This release is tag [`bribes-beta-1.81.2`](https://github.com/thisisbribery/DelugeFirmware/tree/bribes-beta-1.81.2), the exact commit the bin was built from, and a full source download on the [beta 1.81.2 release](https://github.com/thisisbribery/deluge-bribes-v1/releases/tag/beta-1.81.2). See [Source code](#source-code).
+**Source code (GPL-3.0):** the complete source, with the community firmware's full history and contributors, is at [thisisbribery/DelugeFirmware](https://github.com/thisisbribery/DelugeFirmware), a fork of the community firmware. This release is tag [`bribes-beta-1.81.3`](https://github.com/thisisbribery/DelugeFirmware/tree/bribes-beta-1.81.3), the exact commit the bin was built from, and a full source download on the [beta 1.81.3 release](https://github.com/thisisbribery/deluge-bribes-v1/releases/tag/beta-1.81.3). See [Source code](#source-code).
 
 What Bribeluge adds:
 
@@ -40,7 +40,7 @@ What Bribeluge adds:
 24. **[BROPHET](#24-brophet):** A two-oscillator poly synth engine from Pro-54, the open source port of NI's Pro-53: sync, poly mod, analog drift, its filter in every LPF list, and all 512 Pro-53 programs.
 25. **[Pan spread](#25-pan-spread):** Each note of a poly synth gets its own place in the stereo field, like a poly synth's voice pan spread, no unison needed.
 26. **[BRUNO106](#26-bruno106):** A Juno-style poly synth engine from Ultramaster KR-106: one DCO with saw, pulse, sub and noise, its IR3109 filter in every LPF list, the four position HPF with bass boost, and BRUNO CHORUS as a Mod FX type on any track.
-27. **[BRIBELUGE GLASS](#27-bribeluge-glass):** A phone or tablet screen for the Deluge over USB: the display spelled out in full, engine drawings, every knob it shows turnable from the screen and following the Deluge (main settings, engine controls, switches and gold knobs), waveforms with draggable markers, picture pickers, a song view you can tap, the Deluge's menus whole page by touch, every setting of the sound laid out below the panels, picture pickers for the engine, oscillator, crush, saturation and master clip types, and a hardware-style panel for every engine: BRUNO106 (Juno-style sliders), BROPHET (Prophet-style knobs), wavetable synths (a 3D view of the table with every note moving through it), every other synth and drum engine, and the Deluge's own SUBTRACTIVE, FM and RINGMOD, all working both ways, and every track's USB bus.
+27. **[BRIBELUGE GLASS](#27-bribeluge-glass):** A phone or tablet screen for the Deluge over USB: the display spelled out in full, engine drawings, every knob it shows turnable from the screen and following the Deluge (main settings, engine controls, switches and gold knobs), waveforms with draggable markers, picture pickers, a song view you can tap, the Deluge's menus whole page by touch, every setting of the sound laid out below the panels, picture pickers for the engine, oscillator, crush, saturation and master clip types, and a hardware-style panel for every engine: BRUNO106 (Juno-style sliders), BROPHET (Prophet-style knobs), wavetable synths (a 3D view of the table with every note moving through it), every other synth and drum engine, and the Deluge's own SUBTRACTIVE, FM and RINGMOD, all working both ways, and every track's USB bus. A mixer for the whole song, a lock that keeps Glass on one track, the Deluge's own buttons, and the gold knobs of MIDI tracks.
 28. **[Master clip](#28-master-clip):** A clipper or limiter at the very end of the song: five curves and a lookahead limiter, with drive and a ceiling, so the output never hits the Deluge's harsh digital clip.
 29. **[SHIFT](#29-shift):** A three-band frequency shifter as a Mod FX type on any track: each band moves by its own number of hertz, so harmonics stop lining up. Feedback shifts it again on every pass.
 30. **[TRIBE](#30-tribe):** An 808 / 909 drum machine: eight voices, each with an 808 > 909 knob that blends smoothly from one machine to the other, every knob centred on the real machine, extras after Hexinverter's Mutant drums, and eleven kits. Never more CPU than the Cyc engines.
@@ -75,11 +75,11 @@ Names in **bold capitals** in brackets are what the 7-segment display shows.
 
 **Everything in one zip:** the firmware, every preset below and the steps for putting them on the SD card download together from [thisisbribery.com/bribeluge](https://www.thisisbribery.com/bribeluge/#download). The files here are the same ones, piece by piece.
 
-[`firmware/deluge-bribes-beta-1.81.2.bin`](firmware/deluge-bribes-beta-1.81.2.bin)
+[`firmware/deluge-bribes-beta-1.81.3.bin`](firmware/deluge-bribes-beta-1.81.3.bin)
 
-SHA-256: `228f5b7d15f7a2723a223e412cc2c3201c0f455026998536ebb1b349e8e939c5`
+SHA-256: `edfd7d938886cbc4389aa9762f9b6ffc2ea65e75ef3ed0bd8dfa1d939f6a7120`
 
-**For the [FM-1 satellite](#48-fm-1-satellite):** BribeFM1 beta 1.81.2, the firmware for the FM-1, is at [thisisbribery.com/bribeluge/fm1](https://www.thisisbribery.com/bribeluge/fm1/) with its installer, and [on GitHub](https://github.com/thisisbribery/bribefm1/releases/tag/beta-1.81.2).
+**For the [FM-1 satellite](#48-fm-1-satellite):** BribeFM1 beta 1.81.3, the firmware for the FM-1, is at [thisisbribery.com/bribeluge/fm1](https://www.thisisbribery.com/bribeluge/fm1/) with its installer, and [on GitHub](https://github.com/thisisbribery/bribefm1/releases/tag/beta-1.81.3).
 
 Presets (optional), copied to the same place on the SD card:
 
@@ -117,7 +117,7 @@ Presets (optional), copied to the same place on the SD card:
 
 ## Install
 
-1. Copy `deluge-bribes-beta-1.81.2.bin` to the top level of the Deluge's SD card. Remove any other `.bin` files from the top level.
+1. Copy `deluge-bribes-beta-1.81.3.bin` to the top level of the Deluge's SD card. Remove any other `.bin` files from the top level.
 2. Turn the Deluge off.
 3. Hold **SHIFT** and switch the Deluge on. Let go once it starts loading the new firmware.
 
@@ -1602,14 +1602,15 @@ The Juno's two-line BBD chorus, as a **Mod FX** type (**BRUNO CHORUS**) on any t
 
 A second screen for the Deluge on a phone or tablet, over USB. It runs in the browser: **[thisisbribery.com/bribeluge/glass](https://www.thisisbribery.com/bribeluge/glass/)** (source: [thisisbribery/bribes-companion](https://github.com/thisisbribery/bribes-companion)).
 
-It talks plain USB MIDI. The display mirror is the Deluge Community firmware's screen-over-SysEx feature (started by bfredl), and STOCK mode's knobs are the community firmware's MIDI Follow; Bribeluge adds its own SysEx messages under the same header. Credits and the full message list are on the [Glass page](https://www.thisisbribery.com/bribeluge/glass/#credits).
+It talks plain USB MIDI. The display mirror is the Deluge Community firmware's screen-over-SysEx feature (started by bfredl), and Bribeluge adds its own SysEx messages under the same header. Credits and the full message list are on the [Glass page](https://www.thisisbribery.com/bribeluge/glass/#credits).
 
 ### What it shows
 
-- **Top bar:** Play, Record, the tempo, the Deluge's display mirrored (7SEG or OLED, switchable; the Deluge's own display stays on either way), Back, the select knob left and right, and a big SELECT button.
+- **Top bar:** Play, Record, the tempo and the Deluge's display mirrored (7SEG or OLED, switchable; the Deluge's own display stays on either way). Under it, **MIRROR** and **LOCK** and [the Deluge's buttons](#the-deluges-buttons).
 - **Readout:** whatever the display shows, spelled out in full English (no four letter abbreviations), with a menu item's name and value side by side.
 - **Track:** a drawing of the engine, the main settings as knobs (greyed out where the Deluge would say **CANT**), and each engine's own controls and switches: a drum engine's controls, the 303's knobs and filter. They work both ways: drag a knob up or down with a finger or the mouse and the Deluge follows, as if you'd turned it there; turn it on the Deluge and the knob moves. Tap a knob without dragging and it opens on the Deluge. Tap a switch to step it to its next setting. Every engine gets its own panel (below, and [Engine panels](#33-engine-panels)).
 - **Gold knobs:** the two knobs of each of the eight mod buttons, with the lit pair glowing. Drag one to turn it: if its mod button isn't lit, the Deluge lights it first, as only the lit pair turns. It goes through the Deluge's own knob, so the value popup, affect all on a kit and holding notes for parameter locks work as with your hand on it. A knob on a patch cable covers its whole range, -50 to +50. On an [AUTOSLICE](#46-autoslice) row the slice knobs read the slice, the slice start in ms and the pitch in semitones, and dragging them moves in those steps. Tap a pair to light its mod button.
+- **Gold knobs of a MIDI track:** the CC each one sends and its value, and a list to put a CC on one. See [Gold knobs on MIDI tracks](#gold-knobs-on-midi-tracks).
 - **Kits:** every row's engine, and a list of the kit's sample rows that light as they play. Tap one to open its sample's waveform.
 - **Pickers and browsers:** SHIFT + SYNTH and SHIFT + KIT as picture tiles, preset folders as a scrollable list. Tap to choose, tap again to load. Choosing an engine, an oscillator type or a crush, saturation or master clip type gets picture tiles too: see [Picture pickers](#picture-pickers).
 - **Follows the Deluge:** the screen goes where the Deluge goes, so there's nothing to scroll to find. A menu, SHIFT + SYNTH, SHIFT + KIT, a browser, a waveform or the song view opens at the top with its selection in view. Choose a new kit or synth, or change track, and the page centres on its main panel, ready to play. Back out of a menu without changing anything and you're where you left off. Open a setting on the Deluge and its knob scrolls into view.
@@ -1617,7 +1618,42 @@ It talks plain USB MIDI. The display mirror is the Deluge Community firmware's s
 - **Menus:** whenever a menu is open on the Deluge (SELECT in a clip, the song menu, SHIFT + SELECT settings), Glass shows it whole page: every open level side by side as columns, like a file browser. Tap any entry at any level and the Deluge goes straight there (it goes back up to that level, turns to the entry and presses SELECT, faster than you can on the select knob), and the NAV column lists the menu's top level so any section is one tap away. A setting being edited gets its own column with its value large, **-10**, **-**, **+** and **+10**, and its choices as tiles when it has named ones. **Back** and **Close menu** sit at the top. When the menu closes, Glass goes back to what it showed before. A single setting opened from a shortcut pad (or by tapping a knob on Glass) doesn't take over the page. On an OLED Deluge with horizontal menus, the setting highlighted on a page (MASTER, ENV, FILTER and so on) gets the value column, and tapping another entry moves the highlight there.
 - **Waveforms:** audio clips, sample markers and Start offset, full width with every playing note's playhead. Drag the start, loop and end markers, or the offset.
 - **USB audio:** the USB audio mode, whether the computer is recording the Deluge or playing into it, a map of the four channel pairs with the tracks on each, and every track's USB bus to tap, at the bottom of the track and song views. See [USB multitrack audio](#37-usb-multitrack-audio).
-- **Song:** rows view and grid view in the pads' order, each clip with its steps, playhead, the pads' colours and the section pads' glow by track type. Tap a clip or a section to launch it. The arranger shows the same stretch of the song as the pads, with the playhead.
+- **Song:** rows view and grid view in the pads' order, each clip with its steps, playhead, the pads' colours and the section pads' glow by track type. Tap a clip to open it (in grid view, hold it), its launch pad to launch it (in grid view, tap it), or a section to launch that. The arranger shows the same stretch of the song as the pads, with the playhead.
+
+### Mixer
+
+Every track in the song side by side, from **MIXER** on the song page. It works both ways: move something on the Deluge and it moves here. Needs v1.81, as do the lock, the buttons and the MIDI gold knobs below.
+
+- **From the Deluge:** in song view or the arranger, hold the **LEVEL/PAN** gold knob button and press **KEYBOARD**. The same again goes back to the song. The display says **MIX** or **SONG** (**Glass mixer** or **Glass song** on OLED). In a kit clip the same buttons open the [kit mixer](#32-kit-mixer).
+- **Each strip, bottom to top:** level, pan, filter (one bar: the high-pass comes in from the left, the low-pass from the right), reverb, delay, saturation, then **M** (mute), **S** (solo) and the track's name. The faders have the tracks' colours on the Deluge. Tap a name to open that track.
+- **Moving things:** drag anywhere on a fader or bar and it moves from where it is. Slide your finger off across it for finer moves, and double tap to put it back to its default.
+- **Mute and solo** act at once. They don't wait for the bar as the Deluge's pads do.
+- **Several clips:** a move changes the track in all of its clips by the same amount, so launching another clip doesn't jump the level.
+- **MIDI and CV tracks** have mute and solo only. There are no level meters.
+
+### Lock
+
+Glass normally follows the Deluge. That's **MIRROR**. Press **LOCK** and it stays on the page it's showing, a synth's panel for example, while you work on another track on the Deluge. Everything you move on Glass still goes to the locked track.
+
+- **LOCK** glows while it's on. Press it again, or **MIRROR**, to go back to following.
+- It lets go by itself if you delete the track or load another song.
+
+### The Deluge's buttons
+
+A row of buttons under the top bar, in the order the Deluge has them.
+
+- **SONG** goes to song view, and from there to the arranger. **CLIP** goes to the clip, from menus and browsers too.
+- **SELECT** and the arrows beside it are the select knob. **SHIFT** goes with the next press: **SHIFT** then **SELECT** opens the settings.
+- **SYNTH** and **KIT** open a list: change this track, or make a new one, plain, from the presets or by type. **MIDI**, **CV** and **AUDIO** do the same with what they have, and in song view they make a new track straight away.
+- **BACK** goes up one level. It never undoes. **UNDO** and **REDO** are separate buttons.
+
+### Gold knobs on MIDI tracks
+
+On a MIDI track Glass shows its sixteen gold knobs with the CC each one sends and its value, 0 to 127. Drag one and the CC goes out. The names come from the track's MIDI device file if it has one.
+
+- **To put a CC on a knob:** tap an empty knob, or the name of one that has a CC, and pick from the list. Pitch bend, the mod wheel and channel pressure are there too, and **NONE** clears it.
+- It's the same as holding the gold knob and turning **SELECT** on the Deluge, and it's saved with the song.
+- The CC rows of a [MIDI kit](#16-midi-kits) aren't covered.
 
 ### Every setting of the sound
 
@@ -1634,7 +1670,7 @@ Below the gold knobs, Glass lays out every setting of the synth or kit row being
 - **SIDE:** sidechain send, ducking and shape, the compressor (mode, amount, ratio, attack, release, blend and HPF, with [BR-OTT](#40-br-ott)), the arpeggiator's rate and gate, and the stutter: [mode](#36-stutter-modes), rate, mix, variation, direction and quantize.
 - **MASTER:** the song's master clip type, drive and ceiling.
 - **Only what applies:** a setting the sound doesn't have is left out, and a block with nothing left goes too. A drum engine kit row shows no oscillators, FM modulators only show on FM, wavetable position only on a wavetable, pan spread only on a poly sound.
-- This takes the place of the main settings knobs while it shows. In STOCK mode Glass shows those knobs instead.
+- This takes the place of the main settings knobs while it shows.
 
 ### Picture pickers
 
@@ -1693,12 +1729,14 @@ At the bottom of the track and song views: the USB audio mode, whether the compu
 ### Good to know
 
 - It needs a browser with Web MIDI: Chrome or Edge on Android, Windows, macOS or Linux. Safari, and every browser on iPhone and iPad, doesn't have it.
+- It needs Bribeluge on the Deluge. On other firmware, or an old Bribeluge, a line across the top says so and links to the latest.
 - The Deluge only sends Glass's messages while Glass is connected, and DEx and other editors keep working alongside it.
 - To charge a tablet while it's connected you need a USB-C hub with Power Delivery pass-through; not every tablet charges while it powers a USB device.
 
 <details>
 <summary>Changelog</summary>
 
+- **v1.81:** the [mixer](#mixer), the [lock](#lock), [the Deluge's buttons](#the-deluges-buttons) and [gold knobs on MIDI tracks](#gold-knobs-on-midi-tracks). In song view and the arranger you can open a clip by tapping it (hold it in grid view). MIDI and CV tracks are named by their channel. A line across the top says when your firmware is out of date. *Removed:* the CLASSIC style, and STOCK mode, so Glass no longer works with the plain community firmware.
 - **v1.77:** the USB block follows the community firmware's buses: one tap picks a track's bus.
 - **v1.76:** on an [AUTOSLICE](#46-autoslice) row the gold knobs read the slice, the slice start in ms and the pitch in semitones; *fixed:* dragging them overshot.
 - **v1.72:** *Fixed:* after dragging the [BRASH101](#44-brash101) ENV sliders or graph, the amp envelope stopped following the Deluge. The delay Time knobs on the 303, BRIBERSAW and CHIP panels now go up for a longer delay, like BRASH101's. Glass learns from the Deluge how it numbers its filter and oscillator lists, so older firmware gets the right filter when you pick one (on v1.65 and older it works this out by itself). The BRIBELUGE CONNECTED animation waits for Bribeluge to answer, so a Deluge on other firmware doesn't get it, and it's skipped when your device asks for reduced motion.
@@ -2136,7 +2174,7 @@ The computer's own volume control works for the Deluge: the Deluge turns the com
 - Bribeluge keeps its USB AUDIO settings in a different place in the Deluge's memory from the community firmware's, so they don't carry over if you go back and forth.
 - Kits are routed as a whole, not row by row.
 - **Windows:** MULTITRACK shows up as an ordinary 8-channel (7.1) input and a 4-channel (quad) output; the channels are really the stereo pairs above. The Windows side hasn't been confirmed on a Windows machine yet: reports welcome in [Issues](https://github.com/thisisbribery/deluge-bribes-v1/issues).
-- The full details, including latency and recording from the computer, are on the [USB audio page](https://github.com/thisisbribery/DelugeFirmware/blob/bribes-beta-1.81.2/website/src/content/docs/features/usb_audio.mdx) in the source.
+- The full details, including latency and recording from the computer, are on the [USB audio page](https://github.com/thisisbribery/DelugeFirmware/blob/bribes-beta-1.81.3/website/src/content/docs/features/usb_audio.mdx) in the source.
 
 USB audio is the community firmware's, by m-m-adams, merged after v1.3.0 and in Bribeluge ahead of a community release. Its multitrack mode grew out of sticknobills' [USB Multitrack Audio 2.0](https://github.com/sticknobills/DelugeFirmware/releases/tag/USB-Multitrack-Audio). See [Design and credit](#design-and-credit).
 
@@ -2626,7 +2664,7 @@ An M-VAVE FM-1 running my BribeFM1 firmware plays synth and kit tracks for the D
 
 **Jump to:** [Setting it up](#setting-up-the-satellite) · [What goes across](#what-goes-across) · [When it's full](#when-its-full) · [Timing](#satellite-timing) · [Its screen](#the-fm-1s-screen)
 
-The FM-1 firmware and the installer are at [thisisbribery.com/bribeluge/fm1](https://www.thisisbribery.com/bribeluge/fm1/), which can also put M-VAVE's own firmware back. While BribeFM1 is on, the FM-1 is a satellite only. The two have the same number: BribeFM1 beta 1.81.2 goes with Bribeluge beta 1.81.2. With another version the Deluge shows **OLD** and plays everything itself.
+The FM-1 firmware and the installer are at [thisisbribery.com/bribeluge/fm1](https://www.thisisbribery.com/bribeluge/fm1/), which can also put M-VAVE's own firmware back. While BribeFM1 is on, the FM-1 is a satellite only. The two have the same number: BribeFM1 beta 1.81.3 goes with Bribeluge beta 1.81.3. If a pair doesn't match, the Deluge shows **OLD** and plays everything itself. BribeFM1 1.81.3 is the same file as 1.81.2 with the new number, so if you already have 1.81.2 there's nothing to install.
 
 ### Setting up the satellite
 
@@ -2758,6 +2796,7 @@ The trip there and back takes about 11 ms. Sequenced notes are sent early to mak
 | **SETTINGS > Community Features > FM-1 satellite** | An FM-1 on USB can play tracks for the Deluge, **ON** or **OFF** (**SATL**) |
 | Sound menu > **Satellite** / **Satellite out** | The FM-1 plays this track (**SATL**), and where it comes out (**OUT**) |
 | **SETTINGS > Community Features > 7SEG text** | **7SEG**: four letter names. **SCROLL**: the four letter name flashes three times, then the full name scrolls (**TEXT**) |
+| **In song view or the arranger: hold LEVEL/PAN + press KEYBOARD** | Open the mixer on Glass, or go back to the song (Glass) |
 | **In a kit clip: hold LEVEL/PAN + press KEYBOARD** | Kit mixer: each row's pads show and set its level, left at the bottom of the knob, right at the top. The same again goes back to the steps (Kit mixer) |
 | **SHIFT + turn the delay Amount gold knob** | Delay feedback, 0 to 50. The knob on its own still sets the delay amount (Delay feedback and tone) |
 | **SHIFT + turn the delay Rate gold knob** | Delay tone: lowpass to the left, flat in the middle, highpass to the right (Delay feedback and tone) |
@@ -2812,6 +2851,7 @@ My approach to Bribeluge isn't to stack features on top of the Deluge's existing
 
 Newest first: what changed in each release, why, and what it taught me.
 
+- **v1.81: Glass mixer.** [Glass](#27-bribeluge-glass) gets a [mixer](#mixer) with a strip for every track in the song, a [lock](#lock) that keeps it on one track while you play another, [the Deluge's buttons](#the-deluges-buttons), so you can get around and make tracks from the screen, and the [gold knobs of MIDI tracks](#gold-knobs-on-midi-tracks), with a list to choose each one's CC. Hold LEVEL/PAN and press KEYBOARD in song view or the arranger to open the mixer from the Deluge. Glass also says when your firmware is out of date. The firmware file is about 450 KB smaller, as part of it is now packed and unpacks when the Deluge starts. *Removed:* Glass's CLASSIC style and its STOCK mode for the plain community firmware. *Why:* balancing a song on the Deluge means opening every track in turn. MIDI gold knobs on Glass were a request from fuzzi. *Learned:* the Deluge can only start a firmware file up to a certain size, and beta 1.81.2 was 161 bytes short of it.
 - **v1.81: FM-1 satellite.** An M-VAVE FM-1 with my BribeFM1 firmware [plays synth and kit tracks](#48-fm-1-satellite) for the Deluge over USB, and can put them out of its own output as outputs 3 and 4. It's off until you turn it on in Community Features. *Fixed:* pulling out a USB device in the middle of a send could stop all USB MIDI until a restart; on 7-segment Deluges the dot of a switch that's on went out while its name scrolled; and pop-up lists didn't scroll in the OLED picture [Glass](#27-bribeluge-glass) shows for a 7-segment Deluge. *Changed:* while it isn't busy, the Deluge makes its audio in slightly bigger pieces, which takes less work. *Why:* busy songs run out of CPU, and the FM-1 is a small box with a decent chip and a USB port. *Learned:* the trip there and back takes about 11 ms, so the Deluge has to read the song ahead and send each note early.
 - **v1.81: 303 V2.** A second voice for the [303](#303-v2), beside the first, with the same knobs, pads, menus and Shikaka Piranha. Accents build when they come close together and spill into the notes after, the bass is thinner and the squeal comes forward with Resonance, the square changes shape with the pitch, and accents stay short whatever Decay is. It sits just before the 303 in SHIFT + SYNTH and SYNTH MODE, comes with 11 presets, and has its own stamp on [Glass](#33-engine-panels). The 303 and songs saved with it are unchanged. *Fixed:* SHIFT + SYNTH on a MIDI, CV or empty kit track opened one type past your default synth type, so a default of 303 opened BROOG. *Why:* our 303's accents were the same every time, and on a 303 they pile up. *Learned:* the accent circuit's capacitor takes longer than a note to empty, and that's the climb. It moves slowly enough to work out once every four samples, so V2 costs 0.15 to 0.6% of my Deluge more than the 303.
 - **v1.80: Performance.** The Bribe synths and drum engines cost a lot less CPU, and busy songs hold more voices. On my Deluge, against the community firmware's 1.3.0 on the same song, sampled kits use about 22% less CPU, stock synths 10 to 15% less, and a mix of two kits and a synth holds 41 voices where it held 32. BRUNO106, BRASH101, BROPHET, BROOG and CHIP now hold more voices than the stock synth in a fast 64th-note arp. When a chord asks for more than the Deluge can start at once, the extra notes wait a moment instead of being cut. *New:* **SETTINGS > RENDER HEADROOM** (**HEAD**), from the community firmware, counts how close the audio comes to dropping out. *Fixed:* [mono sequencer](#4-mono-sequencer) and 303 lines wider than the grid came back blank after a reload, and undo after a transpose could leave wrong notes; clicks when the low-pass filter comes in mid-note, when START OFFSET jumps and when SATURATE is turned off; and Autofill's pitched hits starting late. *Changed:* the Cyc engines, BRIBERSAW's stereo filter and a few BRUNO106 presets (Resonance Funk, FX Rise 2, Pulsating Thump, Wacky LFO Resonance) sound slightly different. Your songs load as they were. **Still heavy:** DX7 holds about half the voices of the other synths, and BRINGS fewer again. BROOG, BROPHET, BRUNO106 and BRASH101 with a basic patch are now close to a stock synth, or under it, and every drum kit costs less than recordings of its own sounds. Thanks to vhs for the mixed-song reports, to ilovesteak for pushing me to test against the nightly, and to m-m-adams, whose community firmware work on voice starting, filters and oscillators is a big part of this. *Why:* the engines used too much CPU to fit in a full song. *Learned:* timing changes on a computer didn't predict the Deluge (one was 42% faster on a Mac and 6% faster on the Deluge), so every figure here was measured on my own unit. How I tested, and all the numbers, are on the [performance page](https://www.thisisbribery.com/bribeluge/performance/).
