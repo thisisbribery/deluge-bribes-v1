@@ -1,6 +1,6 @@
 <a id="readme-top"></a>
 
-# BRIBELUGE: Deluge Bribes FW beta 1.81.5
+# BRIBELUGE: Deluge Bribes FW beta 1.81.6
 
 > **Contributing and beta testing:** anyone is welcome to contribute and beta test. Please send bug reports and feature requests through the [Issues](https://github.com/thisisbribery/deluge-bribes-v1/issues) tab, and code changes through [Pull requests](https://github.com/thisisbribery/deluge-bribes-v1/pulls). Fair warning: I'm not overly responsive, and this won't turn into a wild free-for-all feature set. It's designed to be a contained set of instruments. Open to input though! This repo is for Bribeluge only: to contribute to the Deluge firmware itself, go to the [community firmware](https://github.com/SynthstromAudible/DelugeFirmware) ([delugecommunity.com](https://delugecommunity.com/)).
 
@@ -10,7 +10,7 @@ I build Bribeluge for those who want more wonk, more destruction options, more s
 
 **Built on the community firmware:** Bribeluge is a set of additions. The firmware underneath is the work of Rohan Hill and Synthstrom Audible, who made the Deluge and open sourced its firmware, and of the volunteers who have built the [Deluge Community Firmware](https://delugecommunity.com/) since. Anything Bribeluge does that isn't in the numbered list below is theirs, not mine: see the community firmware's own [feature list](https://github.com/SynthstromAudible/DelugeFirmware/blob/v1.3.1/docs/community_features.md). More in [Design and credit](#design-and-credit).
 
-**Source code (GPL-3.0):** the complete source, with the community firmware's full history and contributors, is at [thisisbribery/DelugeFirmware](https://github.com/thisisbribery/DelugeFirmware), a fork of the community firmware. This release is tag [`bribes-beta-1.81.5`](https://github.com/thisisbribery/DelugeFirmware/tree/bribes-beta-1.81.5), the exact commit the bin was built from, and a full source download on the [beta 1.81.5 release](https://github.com/thisisbribery/deluge-bribes-v1/releases/tag/beta-1.81.5). See [Source code](#source-code).
+**Source code (GPL-3.0):** the complete source, with the community firmware's full history and contributors, is at [thisisbribery/DelugeFirmware](https://github.com/thisisbribery/DelugeFirmware), a fork of the community firmware. This release is tag [`bribes-beta-1.81.6`](https://github.com/thisisbribery/DelugeFirmware/tree/bribes-beta-1.81.6), the exact commit the bin was built from, and a full source download on the [beta 1.81.6 release](https://github.com/thisisbribery/deluge-bribes-v1/releases/tag/beta-1.81.6). See [Source code](#source-code).
 
 What Bribeluge adds:
 
@@ -76,11 +76,11 @@ Names in **bold capitals** in brackets are what the 7-segment display shows.
 
 **Everything in one zip:** the firmware, every preset below and the steps for putting them on the SD card download together from [thisisbribery.com/bribeluge](https://www.thisisbribery.com/bribeluge/#download). The files here are the same ones, piece by piece.
 
-[`firmware/deluge-bribes-beta-1.81.5.bin`](firmware/deluge-bribes-beta-1.81.5.bin)
+[`firmware/deluge-bribes-beta-1.81.6.bin`](firmware/deluge-bribes-beta-1.81.6.bin)
 
-SHA-256: `2f440b996cf3dafdc35a491be34a8927dda4c78df4dfd0c9e8bcbef01949fd0e`
+SHA-256: `92596d4946230ec1aa9e78f6ab715b1ab32d3cbe1d251beea7acfa95bfd95d9a`
 
-**For the [FM-1 satellite](#48-fm-1-satellite):** BribeFM1 beta 1.81.5, the firmware for the FM-1, is at [thisisbribery.com/bribeluge/fm1](https://www.thisisbribery.com/bribeluge/fm1/) with its installer, and [on GitHub](https://github.com/thisisbribery/bribefm1/releases/tag/beta-1.81.5).
+**For the [FM-1 satellite](#48-fm-1-satellite):** BribeFM1 beta 1.81.6, the firmware for the FM-1, is at [thisisbribery.com/bribeluge/fm1](https://www.thisisbribery.com/bribeluge/fm1/) with its installer, and [on GitHub](https://github.com/thisisbribery/bribefm1/releases/tag/beta-1.81.6).
 
 Presets (optional), copied to the same place on the SD card:
 
@@ -118,7 +118,7 @@ Presets (optional), copied to the same place on the SD card:
 
 ## Install
 
-1. Copy `deluge-bribes-beta-1.81.5.bin` to the top level of the Deluge's SD card. Remove any other `.bin` files from the top level.
+1. Copy `deluge-bribes-beta-1.81.6.bin` to the top level of the Deluge's SD card. Remove any other `.bin` files from the top level.
 2. Turn the Deluge off.
 3. Hold **SHIFT** and switch the Deluge on. Let go once it starts loading the new firmware.
 
@@ -2182,7 +2182,7 @@ The computer's own volume control works for the Deluge: the Deluge turns the com
 - Bribeluge keeps its USB AUDIO settings in a different place in the Deluge's memory from the community firmware's, so they don't carry over if you go back and forth.
 - Kits are routed as a whole, not row by row.
 - **Windows:** MULTITRACK shows up as an ordinary 8-channel (7.1) input and a 4-channel (quad) output; the channels are really the stereo pairs above. The Windows side hasn't been confirmed on a Windows machine yet: reports welcome in [Issues](https://github.com/thisisbribery/deluge-bribes-v1/issues).
-- The full details, including latency and recording from the computer, are on the [USB audio page](https://github.com/thisisbribery/DelugeFirmware/blob/bribes-beta-1.81.5/website/src/content/docs/features/usb_audio.mdx) in the source.
+- The full details, including latency and recording from the computer, are on the [USB audio page](https://github.com/thisisbribery/DelugeFirmware/blob/bribes-beta-1.81.6/website/src/content/docs/features/usb_audio.mdx) in the source.
 
 USB audio is the community firmware's, by m-m-adams, merged after v1.3.0 and in Bribeluge ahead of a community release. Its multitrack mode grew out of sticknobills' [USB Multitrack Audio 2.0](https://github.com/sticknobills/DelugeFirmware/releases/tag/USB-Multitrack-Audio). See [Design and credit](#design-and-credit).
 
@@ -2672,7 +2672,7 @@ An M-VAVE FM-1 running my BribeFM1 firmware plays synth and kit tracks for the D
 
 **Jump to:** [Setting it up](#setting-up-the-satellite) · [What goes across](#what-goes-across) · [When it's full](#when-its-full) · [Timing](#satellite-timing) · [Its screen](#the-fm-1s-screen)
 
-The FM-1 firmware and the installer are at [thisisbribery.com/bribeluge/fm1](https://www.thisisbribery.com/bribeluge/fm1/), which can also put M-VAVE's own firmware back. While BribeFM1 is on, the FM-1 is a satellite only. The two have the same number: BribeFM1 beta 1.81.5 goes with Bribeluge beta 1.81.5. If a pair doesn't match, the Deluge shows **OLD** and plays everything itself. BribeFM1 1.81.5 is the same file as 1.81.2 to 1.81.4 with the new number, so if you already have one of those there's nothing to install.
+The FM-1 firmware and the installer are at [thisisbribery.com/bribeluge/fm1](https://www.thisisbribery.com/bribeluge/fm1/), which can also put M-VAVE's own firmware back. While BribeFM1 is on, the FM-1 is a satellite only. The two have the same number: BribeFM1 beta 1.81.6 goes with Bribeluge beta 1.81.6. BribeFM1 1.81.6 is new: it plays tracks with [PALM](#49-palm) on. If you have 1.81.2 to 1.81.5 on your FM-1 everything still works, but a track with PALM on plays on the Deluge until you update it. An FM-1 that's too old to talk to shows **OLD**, and the Deluge plays everything itself.
 
 ### Setting up the satellite
 
@@ -2695,8 +2695,8 @@ Both are saved with the song. Without an FM-1, the song plays on the Deluge.
 - **Synths:** Subtractive, FM, Ring mod, DX7, 303, 303 V2, BRINGS (without unison), BROPHET, BRUNO106, BROOG, BRASH101, BRIBERSAW and CHIP.
 - **Drum engines:** TRIBE, LXR, Cyc, GIN, ULTRAKIK, DXIA and DIIA.
 - **On kit rows:** every drum engine, plus Subtractive, FM, Ring mod, DX7, BRIBERSAW and CHIP. The 303, BRINGS, BROPHET, BRUNO106, BROOG and BRASH101 only go across as synth tracks, and a row with its own mod effect, delay, arpeggiator or unison stays on the Deluge.
-- **Of each sound:** oscillators, envelopes, most LFOs, filters, saturation, crush, bass and treble, and the compressor.
-- **What stays on the Deluge:** samples, wavetables, audio inputs and synths with [PALM](#49-palm) on. So do delay, reverb, mod FX and stutter: they work on satellite tracks as usual, but not on tracks sent to the FM-1's own output. The compressor stays too on a track with mod FX or delay, as it comes after them.
+- **Of each sound:** oscillators, envelopes, most LFOs, filters, saturation, PALM, crush, bass and treble, and the compressor.
+- **What stays on the Deluge:** samples, wavetables and audio inputs. So do delay, reverb, mod FX and stutter: they work on satellite tracks as usual, but not on tracks sent to the FM-1's own output. The compressor stays too on a track with mod FX or delay, as it comes after them.
 
 How much CPU comes back depends on the song. One of my test songs goes from 85% to 44% with the FM-1 plugged in.
 
@@ -2772,7 +2772,7 @@ The switch is saved with the sound and the amount with each clip. Automation, pa
 - On a clean patch with the LPF open, a new note briefly brightens older ones that are still ringing. They share one filter, which is what keeps it cheap.
 - Undo brings the amount back but leaves PALM on at 50, which sounds the same as **OFF**.
 - Kits don't have it. On [Glass](#27-bribeluge-glass) it's in the menu, with no control of its own yet.
-- The [FM-1](#48-fm-1-satellite) doesn't have it, so a satellite track with PALM on plays on the Deluge until you turn it off.
+- The [FM-1](#48-fm-1-satellite) plays it too, from BribeFM1 beta 1.81.6, for under 1% of its CPU a track. With an older one, a satellite track with PALM on plays on the Deluge until you turn it off.
 - Firmware without PALM plays the sound open, and drops PALM if you save there.
 
 [Back to top](#readme-top)
@@ -2913,7 +2913,7 @@ My approach to Bribeluge isn't to stack features on top of the Deluge's existing
 
 Newest first: what changed in each release, why, and what it taught me.
 
-- **v1.81: PALM.** A [palm mute](#49-palm) for synths and both 303s: one control that makes notes short and dark, on a second press of the LPF MORPH pad. It's off until you turn it on. Put it on a gold knob and ride it, or lock it per step for chugs. On a 303 accents poke through and slides lift it. *Why:* metal rhythm guitar flicks between muted and open notes, and doing that on a synth meant locking an envelope and a filter on every step. *Learned:* one filter for each note made an eight note patch cost about 59% more. One filter for the whole track sounds right for about 11%.
+- **v1.81: PALM.** A [palm mute](#49-palm) for synths and both 303s: one control that makes notes short and dark, on a second press of the LPF MORPH pad. It's off until you turn it on. Put it on a gold knob and ride it, or lock it per step for chugs. On a 303 accents poke through and slides lift it. The FM-1 satellite plays it too. *Why:* metal rhythm guitar flicks between muted and open notes, and doing that on a synth meant locking an envelope and a filter on every step. *Learned:* one filter for each note made an eight note patch cost about 59% more. One filter for the whole track sounds right for about 11%.
 - **v1.81: Pasting mono lines.** *Fixed:* pasting a [mono sequencer](#copying-a-line) or 303 line dropped its octaves and slides, and so did loading one from a pattern file. Both keep them now. Thanks to vhs for asking about it. *Learned:* a step's octave and slide sit in the note's release velocity, which the Deluge copies and saves but never put back on paste.
 - **v1.81: Glass mixer.** [Glass](#27-bribeluge-glass) gets a [mixer](#mixer) with a strip for every track in the song, a [lock](#lock) that keeps it on one track while you play another, [the Deluge's buttons](#the-deluges-buttons), so you can get around and make tracks from the screen, and the [gold knobs of MIDI tracks](#gold-knobs-on-midi-tracks), with a list to choose each one's CC. Hold LEVEL/PAN and press KEYBOARD in song view or the arranger to open the mixer from the Deluge. Glass also says when your firmware is out of date. The firmware file is about 450 KB smaller, as part of it is now packed and unpacks when the Deluge starts. *Removed:* Glass's CLASSIC style and its STOCK mode for the plain community firmware. *Why:* balancing a song on the Deluge means opening every track in turn. MIDI gold knobs on Glass were a request from fuzzi. *Learned:* the Deluge can only start a firmware file up to a certain size, and beta 1.81.2 was 161 bytes short of it.
 - **v1.81: FM-1 satellite.** An M-VAVE FM-1 with my BribeFM1 firmware [plays synth and kit tracks](#48-fm-1-satellite) for the Deluge over USB, and can put them out of its own output as outputs 3 and 4. It's off until you turn it on in Community Features. *Fixed:* pulling out a USB device in the middle of a send could stop all USB MIDI until a restart; on 7-segment Deluges the dot of a switch that's on went out while its name scrolled; and pop-up lists didn't scroll in the OLED picture [Glass](#27-bribeluge-glass) shows for a 7-segment Deluge. *Changed:* while it isn't busy, the Deluge makes its audio in slightly bigger pieces, which takes less work. *Why:* busy songs run out of CPU, and the FM-1 is a small box with a decent chip and a USB port. *Learned:* the trip there and back takes about 11 ms, so the Deluge has to read the song ahead and send each note early.

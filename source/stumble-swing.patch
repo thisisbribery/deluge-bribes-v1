@@ -74683,7 +74683,7 @@ index 10a7a48c3..b9a9b31ac 100644
  
 diff --git a/src/deluge/hid/bribes_version.h b/src/deluge/hid/bribes_version.h
 new file mode 100644
-index 000000000..38452797c
+index 000000000..5f27260ce
 --- /dev/null
 +++ b/src/deluge/hid/bribes_version.h
 @@ -0,0 +1,12 @@
@@ -74698,7 +74698,7 @@ index 000000000..38452797c
 +
 +/// The Bribeluge version, as Glass is told it (FEATURES, 0x5D) to say when a newer one is out. CHANGE IT IN EVERY
 +/// RELEASE: left behind, Glass calls the newest firmware out of date. The release checklist has it.
-+constexpr uint8_t kBribesVersion[3] = {1, 81, 5};
++constexpr uint8_t kBribesVersion[3] = {1, 81, 6};
 diff --git a/src/deluge/hid/buttons.cpp b/src/deluge/hid/buttons.cpp
 index 21f193b96..3284a0f1a 100644
 --- a/src/deluge/hid/buttons.cpp
@@ -103419,10 +103419,10 @@ index 000000000..6803fb001
 +} // namespace deluge::share
 diff --git a/src/deluge/processing/sound/share_link.cpp b/src/deluge/processing/sound/share_link.cpp
 new file mode 100644
-index 000000000..f7b996bbf
+index 000000000..ac3f43a64
 --- /dev/null
 +++ b/src/deluge/processing/sound/share_link.cpp
-@@ -0,0 +1,3864 @@
+@@ -0,0 +1,3879 @@
 +/*
 + * Copyright © 2026 thisisbribery
 + *
@@ -103754,7 +103754,8 @@ index 000000000..f7b996bbf
 +	uint32_t until;
 +};
 +std::array<Held, 12> heldBack{};
-+std::array<uint8_t, 2> coreLoad{}; ///< The FM-1's cores', %
++uint8_t coreLoad = 0;   ///< The FM-1's, %
++bool palmThere = false; ///< Its tracks have PALM: an FM-1 from before beta 1.81.6 hasn't
 +int32_t numEarly = 0;
 +int64_t aheadTick = 0; ///< The last one looked at
 +bool aheadRunning = false;
@@ -103935,9 +103936,14 @@ index 000000000..f7b996bbf
 +	return (slot.held[0] | slot.held[1] | slot.held[2] | slot.held[3]) != 0;
 +}
 +
-+/// The files a sound plays are on our card, so it has to play them. And PALM is only done here
++/// Whether the other machine has PALM, if the sound wants it. (The computer's voices haven't)
++bool palmPlayable(Sound const& sound) {
++	return !sound.palmInUse() || (satellite && palmThere);
++}
++
++/// The files a sound plays are on our card, so it has to play them
 +PLACE_SDRAM_TEXT bool shareable(Sound const& sound) {
-+	if (sound.palmInUse()) {
++	if (!palmPlayable(sound)) {
 +		return false;
 +	}
 +	if (sound.synthMode == SynthMode::TB303) {
@@ -104471,7 +104477,8 @@ index 000000000..f7b996bbf
 +			automated |= bits;
 +		}
 +	}
-+	for (int32_t p : {(int32_t)params::UNPATCHED_PORTAMENTO, (int32_t)params::UNPATCHED_SATURATION}) {
++	for (int32_t p : {(int32_t)params::UNPATCHED_PORTAMENTO, (int32_t)params::UNPATCHED_SATURATION,
++	                  (int32_t)params::UNPATCHED_PALM}) {
 +		automated |= knobs.getUnpatchedParamSetSummary()->whichParamsAreAutomated[p >> 5] >> (p & 31) & 1u;
 +	}
 +	return automated == 0 && (slot.chain == 0 || (chains[slot.chain - 1].synced && !fxMoves(knobs)));
@@ -104511,11 +104518,17 @@ index 000000000..f7b996bbf
 +	}
 +	UnpatchedParamSet* unpatched = paramManager->getUnpatchedParamSet();
 +	for (int32_t p = 0; p < params::UNPATCHED_SOUND_MAX_NUM; p++) {
-+		if (satellite && p != params::UNPATCHED_PORTAMENTO && p != params::UNPATCHED_SATURATION) {
-+			continue; // (the FM-1's voices have no use for the others)
-+		}
 +		if (p == params::UNPATCHED_PALM) {
-+			continue; // (a shared sound has it off: see shareable())
++			if (!satellite || !palmThere || levels != nullptr) {
++				continue; // (a shared sound has it off, and a kit's row hasn't got it)
++			}
++			if (!sound.palmInUse()) {
++				push1(UNPATCHED, p, deluge::dsp::PalmDamper::kOpenParam, slot.unpatched[p]);
++				continue;
++			}
++		}
++		else if (satellite && p != params::UNPATCHED_PORTAMENTO && p != params::UNPATCHED_SATURATION) {
++			continue; // (the FM-1's voices have no use for the others)
 +		}
 +		AutoParam& param = unpatched->params[p];
 +		push1(UNPATCHED, p,
@@ -104738,8 +104751,8 @@ index 000000000..f7b996bbf
 +	if (paramManager == nullptr || !paramManager->containsAnyMainParamCollections()) {
 +		return 0;
 +	}
-+	if (sound.palmInUse()) {
-+		return 0; // (the FM-1's voices haven't got it)
++	if (!palmPlayable(sound)) {
++		return 0;
 +	}
 +	if (sound.synthMode == SynthMode::TB303) {
 +		return write303Setup(sound, paramManager, 0, setup);
@@ -105164,7 +105177,7 @@ index 000000000..f7b996bbf
 +                             bool kit) {
 +	if (whose.chain == 0) {
 +		// (one that's been given back waits a while, and so do all while it's near full)
-+		if (stages.useful != 0 && !isHeldBack(&of) && std::max(coreLoad[0], coreLoad[1]) < 65) {
++		if (stages.useful != 0 && !isHeldBack(&of) && coreLoad < 65) {
 +			takeChain(whose, kit);
 +		}
 +		return;
@@ -105246,7 +105259,7 @@ index 000000000..f7b996bbf
 +	// Full: the effects go back before it has to let notes go, one at a time, the dearest first. (Not the ones on its
 +	// own output, which has them from nowhere else)
 +	static uint32_t gaveBackAt = 0;
-+	if (std::max(coreLoad[0], coreLoad[1]) < 80 || now() - gaveBackAt < kSampleRate / 2) {
++	if (coreLoad < 80 || now() - gaveBackAt < kSampleRate / 2) {
 +		return;
 +	}
 +	Values* most = nullptr;
@@ -107248,10 +107261,12 @@ index 000000000..f7b996bbf
 +		if (satellite) {
 +			rowsHeard(data[2]); // (then its version, its load, its second core's, and the notes it's let go early)
 +			cutNotes = data[6];
-+			coreLoad = {data[4], data[5]};
-+			mirrorWanted = data[7] == 1; // (it's on GLO)
-+			linesWanted = data[7] == 2;  // (SEL)
-+			if (!cutNotesKnown) {        // (it may have been on, and counting, before this Deluge was)
++			coreLoad = data[4];
++			palmThere = (data[5] & 1) != 0; // (0 from those before, and older ones' second core's load, which never
++			                                // got here: they have another version)
++			mirrorWanted = data[7] == 1;    // (it's on GLO)
++			linesWanted = data[7] == 2;     // (SEL)
++			if (!cutNotesKnown) {           // (it may have been on, and counting, before this Deluge was)
 +				cutNotesKnown = true;
 +				cutNotesSeen = cutNotes;
 +				cutNotesFrom = now();
@@ -107466,10 +107481,10 @@ index 000000000..e8dc31554
 +} // namespace deluge::share
 diff --git a/src/deluge/processing/sound/share_setup.cpp b/src/deluge/processing/sound/share_setup.cpp
 new file mode 100644
-index 000000000..8b1e024e3
+index 000000000..9fe39550b
 --- /dev/null
 +++ b/src/deluge/processing/sound/share_setup.cpp
-@@ -0,0 +1,418 @@
+@@ -0,0 +1,419 @@
 +/*
 + * Copyright © 2026 thisisbribery
 + *
@@ -107510,7 +107525,8 @@ index 000000000..8b1e024e3
 +              && params::LOCAL_OSC_A_PITCH_ADJUST == 29 && params::LOCAL_LFO_LOCAL_FREQ_1 == 34
 +              && params::LOCAL_ENV_0_ATTACK == 36 && params::LOCAL_ENV_0_DECAY == 40
 +              && params::LOCAL_ENV_0_RELEASE == 44 && params::FIRST_GLOBAL == 48 && params::GLOBAL_LFO_FREQ_1 == 55
-+              && params::UNPATCHED_PORTAMENTO == 30 && params::UNPATCHED_SATURATION == 13);
++              && params::UNPATCHED_PORTAMENTO == 30 && params::UNPATCHED_SATURATION == 13
++              && params::UNPATCHED_PALM == 31);
 +static_assert(util::to_underlying(PatchSource::LFO_GLOBAL_1) == 0 && util::to_underlying(PatchSource::SIDECHAIN) == 2
 +              && util::to_underlying(PatchSource::ENVELOPE_0) == 3 && util::to_underlying(PatchSource::LFO_LOCAL_1) == 7
 +              && util::to_underlying(PatchSource::X) == 9 && util::to_underlying(PatchSource::VELOCITY) == 12
@@ -110702,7 +110718,7 @@ index 5f4a82450..80c6a6798 100644
  
  const Sound::ActiveVoice& Sound::getLowestPriorityVoice() const {
 diff --git a/src/deluge/processing/sound/sound.h b/src/deluge/processing/sound/sound.h
-index 504b075f1..666e44418 100644
+index 504b075f1..a2ab6f330 100644
 --- a/src/deluge/processing/sound/sound.h
 +++ b/src/deluge/processing/sound/sound.h
 @@ -18,6 +18,12 @@
@@ -110833,7 +110849,7 @@ index 504b075f1..666e44418 100644
 +	static void palmChanged(ModelStackWithAutoParam const* modelStack, int32_t value);
 +	/// Synths only: a kit row hasn't got PALM. (The 303 has its own, inside: see Open303)
 +	[[nodiscard]] bool hasPalm() const { return !isDrum(); }
-+	/// Whether its voices need PALM, on or not at the top: then no other machine can play them (share_link.h)
++	/// Whether its voices need PALM, on or not at the top: then the computer can't play them (share_link.h)
 +	[[nodiscard]] bool palmInUse() const { return palmOn && hasPalm(); }
 +	deluge::dsp::PalmRoute palmRoute = deluge::dsp::PalmRoute::UNDECIDED;
 +	/// Settles palmRoute, from the first voice PALM bites on. `lpfIsOut`: that voice does without its LPF
@@ -115471,10 +115487,10 @@ index 000000000..b38d7dc54
 +The drum synth code is licensed GPL-3.0-only, with the additional terms in the LXR firmware's NOTICE.md: it is marked as a modified version, and no rights to the Erica Synths or LXR trademarks are granted.
 diff --git a/website/src/content/docs/features/fm1_satellite.mdx b/website/src/content/docs/features/fm1_satellite.mdx
 new file mode 100644
-index 000000000..d1b55ba70
+index 000000000..acad2fe1a
 --- /dev/null
 +++ b/website/src/content/docs/features/fm1_satellite.mdx
-@@ -0,0 +1,86 @@
+@@ -0,0 +1,87 @@
 +---
 +title: FM-1 Satellite
 +---
@@ -115517,13 +115533,14 @@ index 000000000..d1b55ba70
 +
 +- Every synth type that doesn't use samples: subtractive, FM, ring mod, DX7, CHIP, the 303s, and Bribeluge's own synths
 +  and drum engines.
-+- For each voice: oscillators, envelopes, LFOs, filters and saturation. For a track, kit row or whole kit it can also do
++- For each voice: oscillators, envelopes, LFOs, filters, saturation and PALM. For a track, kit row or whole kit it can also do
 +  bitcrushing, bass and treble, and the compressor.
 +
 +These stay on the Deluge:
 +
 +- Samples, wavetables and audio inputs. A kit can mix sample rows with rows the FM-1 plays.
-+- A synth with [PALM](/features/synth_instruments#palm-v181) on. It goes back to the FM-1 when PALM is off.
++- A synth with [PALM](/features/synth_instruments#palm-v181) on, if the FM-1 has BribeFM1 older than beta 1.81.6. It goes
++  back to the FM-1 when PALM is off.
 +- Delay, reverb, mod FX and stutter. They work on satellite tracks as usual, except on tracks sent to the FM-1's own
 +  output, which don't get them.
 +- The compressor of a track that has mod FX or delay on, as it comes after them.
@@ -115563,7 +115580,7 @@ index 000000000..d1b55ba70
 +- `GLO`: the Deluge's screen as on an OLED Deluge, on 7SEG models too.
 diff --git a/website/src/content/docs/features/synth_instruments.mdx b/website/src/content/docs/features/synth_instruments.mdx
 new file mode 100644
-index 000000000..89d06d78d
+index 000000000..5270456fe
 --- /dev/null
 +++ b/website/src/content/docs/features/synth_instruments.mdx
 @@ -0,0 +1,54 @@
@@ -115618,7 +115635,7 @@ index 000000000..89d06d78d
 +
 +**On the 303s** PALM works on the 303's own envelopes and filter. Accents get a lighter palm, by as much as the **Accent** knob has them. A slide lifts the palm, so the note sounds even after a hard mute, and rings on longer than a picked one. Drive comes after it.
 +
-+Synths only: kit rows don't have it. The FM-1 doesn't have it either, so a satellite track with PALM on plays on the Deluge.
++Synths only: kit rows don't have it. A satellite track keeps it on the FM-1, which needs BribeFM1 beta 1.81.6 or later. With an older one, the track plays on the Deluge while PALM is on.
 +
 +The sound saves `palmOn` and the clip saves `palm`, only when it's on or has been moved. Firmware without PALM plays the sound open, and drops it if the song is saved there. The synths' side is `dsp/palm.h`, the 303's is in `Open303`, and the feel they share is `dsp/palm_feel.h`.
 diff --git a/website/src/content/docs/features/usb_audio.mdx b/website/src/content/docs/features/usb_audio.mdx
