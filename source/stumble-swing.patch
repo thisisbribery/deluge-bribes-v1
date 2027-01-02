@@ -74683,7 +74683,7 @@ index 10a7a48c3..b9a9b31ac 100644
  
 diff --git a/src/deluge/hid/bribes_version.h b/src/deluge/hid/bribes_version.h
 new file mode 100644
-index 000000000..5f27260ce
+index 000000000..4bdf7c7cd
 --- /dev/null
 +++ b/src/deluge/hid/bribes_version.h
 @@ -0,0 +1,12 @@
@@ -74698,7 +74698,7 @@ index 000000000..5f27260ce
 +
 +/// The Bribeluge version, as Glass is told it (FEATURES, 0x5D) to say when a newer one is out. CHANGE IT IN EVERY
 +/// RELEASE: left behind, Glass calls the newest firmware out of date. The release checklist has it.
-+constexpr uint8_t kBribesVersion[3] = {1, 81, 6};
++constexpr uint8_t kBribesVersion[3] = {1, 81, 7};
 diff --git a/src/deluge/hid/buttons.cpp b/src/deluge/hid/buttons.cpp
 index 21f193b96..3284a0f1a 100644
 --- a/src/deluge/hid/buttons.cpp
@@ -84998,6 +84998,21 @@ index 386bcb16d..591629157 100644
  	}
  
  	// directly access the parameter from the CC number
+diff --git a/src/deluge/io/midi/midi_transpose.cpp b/src/deluge/io/midi/midi_transpose.cpp
+index 2504099c6..7939cd39c 100644
+--- a/src/deluge/io/midi/midi_transpose.cpp
++++ b/src/deluge/io/midi/midi_transpose.cpp
+@@ -58,8 +58,9 @@ void doTranspose(bool on, int32_t newNoteOrCC) {
+ 			doRender = true;
+ 		}
+ 		if (doRender) {
++			// No UI is open while a song loads or swaps in, and transpose notes can play then
+ 			RootUI* rootUI = getRootUI();
+-			if (rootUI->getUIContextType() == UIType::INSTRUMENT_CLIP) {
++			if (rootUI != nullptr && rootUI->getUIContextType() == UIType::INSTRUMENT_CLIP) {
+ 				switch (rootUI->getUIType()) {
+ 				case UIType::KEYBOARD_SCREEN:
+ 					uiNeedsRendering(rootUI, 0xFFFFFFFF, 0);
 diff --git a/src/deluge/io/midi/r_usb_pmidi_descriptor.c b/src/deluge/io/midi/r_usb_pmidi_descriptor.c
 index 753db1c3a..b10e2d9d8 100644
 --- a/src/deluge/io/midi/r_usb_pmidi_descriptor.c
